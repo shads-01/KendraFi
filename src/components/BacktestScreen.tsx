@@ -1,32 +1,59 @@
 "use client";
 
 import { useState } from "react";
-import { BACKTEST_FEATURES, SYNTHETIC_COHORTS, type ViewId } from "../data/kendraData";
+import monteCarloResults from "../../api/data/monte_carlo_results.json";
+import { BACKTEST_FEATURES, SYNTHETIC_COHORTS, type UiLang, type ViewId } from "../data/kendraData";
 import { StackedBarChart, type BarRow, type LegendItem } from "./StackedBarChart";
 import { Icon } from "./Icons";
 
 interface BacktestScreenProps {
   onNavigate: (view: ViewId) => void;
+  lang?: UiLang;
 }
 
-export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
+export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps) {
+  const isBn = lang === "bn";
+  const [selectedShockPct, setSelectedShockPct] = useState<number>(10);
+  const stressScenarios = monteCarloResults.monsoon_stress_scenarios;
+  const activeStress =
+    stressScenarios.find((s) => s.shock_pct === selectedShockPct) ??
+    stressScenarios.find((s) => s.shock_pct === 10) ??
+    stressScenarios[0];
+  const cvMetrics = monteCarloResults.cross_validation_5fold;
+
+  const isBaselineShock = selectedShockPct === 10;
+  const displayedSoloAuc = isBaselineShock
+    ? monteCarloResults.solo_mfs_baseline.roc_auc
+    : activeStress.solo_auc;
+  const displayedKendraAuc = isBaselineShock
+    ? monteCarloResults.kendrafi_fate_protocol.roc_auc
+    : activeStress.kendra_auc;
+  const displayedUpliftPct = isBaselineShock
+    ? monteCarloResults.empirical_uplifts.relative_auc_uplift_pct
+    : activeStress.auc_uplift_pct;
+  const displayedSoloLoss = activeStress.solo_net_loss_pct;
+  const displayedKendraLoss = activeStress.kendra_net_loss_pct;
+  const displayedNplDrop = activeStress.npl_reduction_pct;
+  const displayedPeerAbsorb = Math.max(0, Number((displayedSoloLoss - displayedKendraLoss).toFixed(2)));
+  const displayedSolventPct = Math.max(0, Number((100 - displayedSoloLoss).toFixed(2)));
+
   const nplLegend: LegendItem[] = [
-    { label: "Solvent Repaid", color: "#7E95B1" },
-    { label: "Peer Guaranteed", color: "#3653A5" },
-    { label: "Net Bank Loss", color: "#C0502B", pattern: "hatch", hatchColor: "#C0502B" },
+    { label: isBn ? "নিয়মিত পরিশোধ" : "Solvent Repaid", color: "#7E95B1" },
+    { label: isBn ? "প্রতিবেশী জামিন" : "Peer Guaranteed", color: "#3653A5" },
+    { label: isBn ? "নিট ব্যাংক ক্ষতি" : "Net Bank Loss", color: "#C0502B", pattern: "hatch", hatchColor: "#C0502B" },
   ];
 
   const nplRows: BarRow[] = [
     {
       id: "solo-mfs",
       label: "Solo MFS",
-      totalValueFormatted: "27.21% Loss",
+      totalValueFormatted: `${displayedSoloLoss.toFixed(2)}% Loss`,
       segments: [
         {
           id: "solo-sol",
           label: "Solvent Repayments",
-          sharePct: 72.79,
-          formattedValue: "72.8% (৳163.8M)",
+          sharePct: displayedSolventPct,
+          formattedValue: `${displayedSolventPct.toFixed(1)}%`,
           color: "#7E95B1",
           pattern: "solid",
           description: "Solo borrowers without mutual support or co-guarantor safety nets.",
@@ -34,8 +61,8 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
         {
           id: "solo-npl",
           label: "Net Bank Loss (NPL)",
-          sharePct: 27.21,
-          formattedValue: "27.21% (৳61.2M)",
+          sharePct: displayedSoloLoss,
+          formattedValue: `${displayedSoloLoss.toFixed(2)}% Loss`,
           color: "#C0502B",
           pattern: "hatch",
           hatchColor: "#C0502B",
@@ -46,13 +73,13 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
     {
       id: "kendrafi",
       label: "KendraFi",
-      totalValueFormatted: "10.68% Loss",
+      totalValueFormatted: `${displayedKendraLoss.toFixed(2)}% Loss`,
       segments: [
         {
           id: "kf-sol",
           label: "Solvent Repayments",
-          sharePct: 72.79,
-          formattedValue: "72.8% (৳163.8M)",
+          sharePct: displayedSolventPct,
+          formattedValue: `${displayedSolventPct.toFixed(1)}%`,
           color: "#7E95B1",
           pattern: "solid",
           description: "Baseline organic solvent merchant cashflows.",
@@ -60,21 +87,21 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
         {
           id: "kf-peer",
           label: "Peer Guaranteed",
-          sharePct: 16.53,
-          formattedValue: "16.53% (৳37.2M)",
+          sharePct: displayedPeerAbsorb,
+          formattedValue: `${displayedPeerAbsorb.toFixed(2)}% Absorbed`,
           color: "#3653A5",
           pattern: "solid",
-          description: "Syndicate co-signers absorb 60.76% of stressed loans via session collateral.",
+          description: `Syndicate co-signers absorb ${displayedNplDrop.toFixed(2)}% net bank loss via session collateral.`,
         },
         {
           id: "kf-npl",
           label: "Net Residual Loss",
-          sharePct: 10.68,
-          formattedValue: "10.68% (৳24.0M)",
+          sharePct: displayedKendraLoss,
+          formattedValue: `${displayedKendraLoss.toFixed(2)}% Loss`,
           color: "#C0502B",
           pattern: "hatch",
           hatchColor: "#C0502B",
-          description: "Net institutional default loss reduced by 60.76% (from 27.21% to 10.68%).",
+          description: `Net institutional default loss reduced by ${displayedNplDrop.toFixed(2)}% (from ${displayedSoloLoss.toFixed(2)}% to ${displayedKendraLoss.toFixed(2)}%).`,
         },
       ],
     },
@@ -170,11 +197,18 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
       {/* Header */}
       <header className="kf-workspace-header">
         <div>
-          <span className="kf-eyebrow-text">Credit Model Study · Karwan Bazar Wholesale Data</span>
-          <h1 className="kf-workspace-title">5,000-Shop Risk &amp; Repayment Study</h1>
+          <span className="kf-eyebrow-text">
+            {isBn
+              ? "ক্রেডিট মডেল সমীক্ষা · কারওয়ান বাজার পাইকারি ডেটা"
+              : "Credit Model Study · Karwan Bazar Wholesale Data"}
+          </span>
+          <h1 className="kf-workspace-title">
+            {isBn ? "৫,০০০ দোকানের ঝুঁকি ও পরিশোধ সমীক্ষা" : "5,000-Shop Risk & Repayment Study"}
+          </h1>
           <p className="kf-workspace-sub">
-            Tested across 1,000 five-shop groups in Dhaka, comparing peer-backed wholesale loans
-            against standard mobile nano-loan apps.
+            {isBn
+              ? "৫-ফোল্ড GroupKFold আউট-অফ-স্যাম্পল যাচাই এবং বন্যাকালীন ধাক্কা (৫%–৩৫%) সহ ১,০০০ দলের তুলনামূলক বিশ্লেষণ।"
+              : "Out-of-sample validated via 5-fold GroupKFold across 1,000 five-shop groups in Dhaka with 5%–35% monsoon stress sweeps."}
           </p>
         </div>
         <button
@@ -184,7 +218,15 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
         >
           <Icon name="bolt" size={16} />
           <span>
-            Open <em className="kf-btn-word">Live Workspace</em>
+            {isBn ? (
+              <>
+                লাইভ <em className="kf-btn-word">ওয়ার্কস্পেস</em> খুলুন
+              </>
+            ) : (
+              <>
+                Open <em className="kf-btn-word">Live Workspace</em>
+              </>
+            )}
           </span>
         </button>
       </header>
@@ -193,47 +235,120 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
       <section className="kf-kpi-grid" aria-label="Backtest headline metrics">
         <article className="kf-kpi-card">
           <div className="kf-kpi-head">
-            <span>Discrimination (ROC-AUC)</span>
-            <span className="kf-badge kf-badge--valid">+21.96% Lift</span>
+            <span>{isBn ? "ঝুঁকি পৃথকীকরণ (ROC-AUC)" : "Discrimination (ROC-AUC)"}</span>
+            <span className="kf-badge kf-badge--valid">+{displayedUpliftPct.toFixed(2)}% Lift</span>
           </div>
-          <strong className="kf-kpi-num kf-tabular">0.8769</strong>
+          <strong className="kf-kpi-num kf-tabular">{displayedKendraAuc.toFixed(4)}</strong>
           <div className="kf-kpi-compare">
-            vs Solo MFS Baseline: <strong className="kf-tabular">0.7190</strong>
+            {isBn ? "একক MFS বেসলাইন:" : "vs Solo MFS Baseline:"}{" "}
+            <strong className="kf-tabular">{displayedSoloAuc.toFixed(4)}</strong>
+          </div>
+        </article>
+
+        <article className="kf-kpi-card">
+          <div className="kf-kpi-head">
+            <span>5-Fold GroupKFold AUC</span>
+            <span className="kf-badge kf-badge--info">
+              ±{cvMetrics.kendra_roc_auc_std.toFixed(4)} σ
+            </span>
+          </div>
+          <strong className="kf-kpi-num kf-tabular">
+            {cvMetrics.kendra_roc_auc_mean.toFixed(4)}
+          </strong>
+          <div className="kf-kpi-compare">
+            Solo CV Mean: <strong className="kf-tabular">{cvMetrics.solo_roc_auc_mean.toFixed(4)}</strong>
           </div>
         </article>
 
         <article className="kf-kpi-card">
           <div className="kf-kpi-head">
             <span>Precision-Recall (PR-AUC)</span>
-            <span className="kf-badge kf-badge--info">+0.2330 Gain</span>
+            <span className="kf-badge kf-badge--info">
+              +{(monteCarloResults.kendrafi_fate_protocol.pr_auc - monteCarloResults.solo_mfs_baseline.pr_auc).toFixed(4)} Gain
+            </span>
           </div>
-          <strong className="kf-kpi-num kf-tabular">0.8233</strong>
+          <strong className="kf-kpi-num kf-tabular">
+            {monteCarloResults.kendrafi_fate_protocol.pr_auc.toFixed(4)}
+          </strong>
           <div className="kf-kpi-compare">
-            vs Solo MFS Baseline: <strong className="kf-tabular">0.5903</strong>
+            vs Solo MFS Baseline:{" "}
+            <strong className="kf-tabular">
+              {monteCarloResults.solo_mfs_baseline.pr_auc.toFixed(4)}
+            </strong>
           </div>
         </article>
 
         <article className="kf-kpi-card">
           <div className="kf-kpi-head">
-            <span>Brier Calibration Error</span>
-            <span className="kf-badge kf-badge--valid">−33.71% Error</span>
+            <span>{isBn ? "নিট ব্যাংক খেলাপি ক্ষতি" : "Net Institutional NPL"}</span>
+            <span className="kf-badge kf-badge--valid">−{displayedNplDrop.toFixed(2)}% Loss</span>
           </div>
-          <strong className="kf-kpi-num kf-tabular">0.1338</strong>
+          <strong className="kf-kpi-num kf-tabular">{displayedKendraLoss.toFixed(2)}%</strong>
           <div className="kf-kpi-compare">
-            vs Solo MFS Baseline: <strong className="kf-tabular">0.2018</strong>
+            vs Solo MFS Baseline: <strong className="kf-tabular">{displayedSoloLoss.toFixed(2)}%</strong>
           </div>
         </article>
+      </section>
 
-        <article className="kf-kpi-card">
-          <div className="kf-kpi-head">
-            <span>Net Institutional NPL</span>
-            <span className="kf-badge kf-badge--valid">−60.76% Loss</span>
+      {/* Out-of-Sample Monsoon Macro Stress Sweep + Confusion Matrix Strip */}
+      <section className="kf-card" aria-label="Macro monsoon stress-test sweeps">
+        <div className="kf-simulator-top">
+          <div>
+            <span className="kf-meta-label">
+              {isBn ? "ম্যাক্রো বন্যাকালীন স্ট্রেস টেস্ট (আউট-অফ-স্যাম্পল)" : "Covariant Monsoon Shock Stress-Test (Out-of-Sample)"}
+            </span>
+            <h2 className="kf-card-title-lg">
+              {isBn
+                ? `${selectedShockPct}% বন্যার ধাক্কায় পোর্টফোলিও সহনশীলতা`
+                : `Portfolio Resilience at ${selectedShockPct}% Regional Flood Shock`}
+            </h2>
           </div>
-          <strong className="kf-kpi-num kf-tabular">10.68%</strong>
-          <div className="kf-kpi-compare">
-            vs Solo MFS Baseline: <strong className="kf-tabular">27.21%</strong>
+
+          <div className="kf-segmented" role="group" aria-label="Select monsoon shock severity">
+            {stressScenarios.map((sc) => (
+              <button
+                key={sc.shock_pct}
+                type="button"
+                aria-pressed={selectedShockPct === sc.shock_pct}
+                className={selectedShockPct === sc.shock_pct ? "is-active" : ""}
+                onClick={() => setSelectedShockPct(sc.shock_pct)}
+              >
+                {sc.shock_pct}% Shock
+              </button>
+            ))}
           </div>
-        </article>
+        </div>
+
+        <div className="kf-stress-grid">
+          <div className="kf-stress-cell">
+            <span>AUC Uplift vs Solo App</span>
+            <strong className="kf-tabular kf-text-valid">+{activeStress.auc_uplift_pct.toFixed(2)}%</strong>
+            <small className="kf-tabular">
+              {activeStress.kendra_auc.toFixed(4)} vs {activeStress.solo_auc.toFixed(4)}
+            </small>
+          </div>
+          <div className="kf-stress-cell">
+            <span>Bank Loss Reduction</span>
+            <strong className="kf-tabular kf-text-valid">−{activeStress.npl_reduction_pct.toFixed(2)}%</strong>
+            <small className="kf-tabular">
+              {activeStress.kendra_net_loss_pct.toFixed(2)}% vs {activeStress.solo_net_loss_pct.toFixed(2)}%
+            </small>
+          </div>
+          <div className="kf-stress-cell">
+            <span>Peer Stake Cushion</span>
+            <strong className="kf-tabular">{activeStress.peer_absorption_pct.toFixed(2)}%</strong>
+            <small>Stressed obligations absorbed locally</small>
+          </div>
+          <div className="kf-stress-cell">
+            <span>Held-Out Test Confusion (n=1,000)</span>
+            <strong className="kf-tabular">
+              TP {cvMetrics.confusion_matrix_test.tp} · TN {cvMetrics.confusion_matrix_test.tn}
+            </strong>
+            <small className="kf-tabular">
+              FP {cvMetrics.confusion_matrix_test.fp} · FN {cvMetrics.confusion_matrix_test.fn}
+            </small>
+          </div>
+        </div>
       </section>
 
       {/* Interactive ROC / PR Simulator */}
@@ -390,11 +505,17 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
             <div className="kf-chart-legend">
               <span>
                 <i className="kf-swatch kf-swatch--kendra" /> KendraFi Group Model (
-                {curveMode === "roc" ? "0.8769" : "0.8233"})
+                {curveMode === "roc"
+                  ? displayedKendraAuc.toFixed(4)
+                  : monteCarloResults.kendrafi_fate_protocol.pr_auc.toFixed(4)}
+                )
               </span>
               <span>
                 <i className="kf-swatch kf-swatch--base" /> Solo Loan App (
-                {curveMode === "roc" ? "0.7190" : "0.5903"})
+                {curveMode === "roc"
+                  ? displayedSoloAuc.toFixed(4)
+                  : monteCarloResults.solo_mfs_baseline.pr_auc.toFixed(4)}
+                )
               </span>
               <span>
                 <i className="kf-swatch kf-swatch--op" /> Selected Cutoff (τ ={" "}
@@ -473,7 +594,7 @@ export function BacktestScreen({ onNavigate }: BacktestScreenProps) {
           <div style={{ marginBottom: "20px" }}>
             <StackedBarChart
               title="Portfolio Loss Absorption"
-              subtitle="1,000 Kendras (5,000 merchants) · −60.76% Net Loss Reduction"
+              subtitle={`1,000 Kendras (5,000 merchants) · ${selectedShockPct}% Monsoon Shock · −${displayedNplDrop.toFixed(2)}% Net Loss Reduction`}
               legend={nplLegend}
               rows={nplRows}
               labelWidth={72}

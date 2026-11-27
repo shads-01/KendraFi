@@ -5,6 +5,7 @@ Isolates multimodal transcription (Gemini 2.5 Flash / Whisper) strictly within T
 Enforces Rule 1 (Zero LLM Math) and Rule 3 (Zero-Trust Perception & x402 Counterparty Guardrails).
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
+import httpx
 from web3 import Web3
 
 from api.core.schemas import (
@@ -170,6 +172,159 @@ def get_active_persona_for_scenario(scenario: str) -> Dict[str, Any]:
     return PERSONAS["AGT-01"]
 
 
+BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+
+SUPPLIER_BY_ID: Dict[str, str] = {
+    meta["supplier_id"]: addr for addr, meta in KNOWN_KYB_SUPPLIERS.items()
+}
+
+
+def _normalize_bangla_digits(text: str) -> str:
+    return (text or "").translate(BANGLA_DIGITS)
+
+
+def _rule_based_bangla_extract(
+    raw_text: str,
+    borrower_agent_id: str = "AGT-01",
+    supplier_id_override: Optional[str] = None,
+    amount_override: Optional[float] = None,
+    tenor_override: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Extracts raw untrusted invoice fields from Bangla or English free text."""
+    norm = _normalize_bangla_digits(raw_text)
+    lower = norm.lower()
+
+    # Check if explicit 0x address appears in user text (important so unknown 0x addresses reach x402 check)
+    addr_match = re.search(r"0x[a-fA-F0-9]{40}", norm)
+    sup_id = supplier_id_override
+    sup_wallet = None
+
+    if not sup_id:
+        if any(k in lower for k in ("মেঘনা", "meghna", "rice", "চাল", "oil", "তেল")):
+            sup_id = "MEGHNA-01"
+        elif any(k in lower for k in ("ইসলামপুর", "islampur", "fabric", "cloth", "কাপড়")):
+            sup_id = "ISLAMPUR-02"
+        elif any(k in lower for k in ("শ্যামলী", "shyamoli", "spice", "মসলা", "agro")):
+            sup_id = "SHYAMOLI-03"
+        elif any(k in lower for k in ("স্কয়ার", "square", "pharma", "medicine", "ওষুধ")):
+            sup_id = "SQUARE-04"
+        elif addr_match:
+            sup_id = "UNREGISTERED-COUNTERPARTY"
+        else:
+            sup_id = "MEGHNA-01"
+
+    if addr_match:
+        sup_wallet = addr_match.group(0)
+    else:
+        sup_wallet = SUPPLIER_BY_ID.get(sup_id, "0xDead00000000000000000000000000000000Beef")
+
+    # Amount extraction (supports 60,000 / 60000 / 45k)
+    amount_bdt = amount_override
+    if amount_bdt is None:
+        k_match = re.search(r"\b(\d+(?:\.\d+)?)\s*k\b", lower)
+        num_matches = re.findall(r"\b(\d{1,3}(?:,\d{3})+|\d{4,7})(?:\.\d+)?\b", norm)
+        if k_match:
+            amount_bdt = float(k_match.group(1)) * 1000.0
+        elif num_matches:
+            cleaned = [float(m.replace(",", "")) for m in num_matches]
+            # Prefer plausible loan size >= 1000 BDT
+            plausible = [v for v in cleaned if v >= 1000.0]
+            amount_bdt = plausible[0] if plausible else 45000.0
+        else:
+            amount_bdt = 45000.0
+
+    # Tenor extraction
+    tenor_days = tenor_override
+    if tenor_days is None:
+        t_match = re.search(r"(\d{1,3})\s*(?:days?|day|দিন|দিনের)", lower)
+        tenor_days = max(1, min(180, int(t_match.group(1)))) if t_match else 30
+
+    item_summary = "Custom Bangla/English inventory restock order"
+    if any(k in lower for k in ("চাল", "rice")):
+        item_summary = "Miniket Rice wholesale inventory lot"
+    elif any(k in lower for k in ("কাপড়", "cloth", "fabric")):
+        item_summary = "Islampur woven textile restock lot"
+    elif any(k in lower for k in ("ওষুধ", "medicine", "pharma")):
+        item_summary = "Essential pharmacy medical supplies"
+
+    return {
+        "borrower_agent_id": borrower_agent_id,
+        "supplier_wallet": sup_wallet,
+        "supplier_id": sup_id,
+        "amount_bdt": float(round(amount_bdt, 2)),
+        "tenor_days": int(tenor_days),
+        "raw_ocr_text": raw_text.strip() or f"Custom restock request for {amount_bdt:.0f} BDT ({tenor_days} days)",
+        "item_summary": item_summary,
+    }
+
+
+def parse_custom_request_with_ai(
+    raw_text: str,
+    borrower_agent_id: str = "AGT-01",
+    supplier_id_override: Optional[str] = None,
+    amount_override: Optional[float] = None,
+    tenor_override: Optional[int] = None,
+) -> Tuple[Union[ExtractedInvoiceIntent, RawPerceptionDict], str]:
+    """
+    Tier-0 Live Multimodal Extractor.
+    Uses Gemini 2.5 Flash REST API when GEMINI_API_KEY is configured to extract ONLY untrusted
+    raw invoice fields (strict Rule 1: Zero LLM Math). Falls back gracefully to deterministic
+    Bangla/English NLP sandbox when no API key is configured or offline.
+    """
+    parsed = _rule_based_bangla_extract(
+        raw_text=raw_text,
+        borrower_agent_id=borrower_agent_id,
+        supplier_id_override=supplier_id_override,
+        amount_override=amount_override,
+        tenor_override=tenor_override,
+    )
+    source = "BANGLA_NLP_SANDBOX"
+
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if gemini_key and len(gemini_key) > 10 and "your" not in gemini_key.lower() and not os.getenv("PYTEST_CURRENT_TEST"):
+        try:
+            prompt = (
+                "Extract ONLY raw untrusted invoice fields as JSON from the merchant text below. "
+                "NEVER compute DSCR, risk scores, interest, or credit approvals.\n"
+                "Valid suppliers: MEGHNA-01 (0x71c0000000000000000000000000000000000a91), "
+                "ISLAMPUR-02 (0x82D0000000000000000000000000000000000B42), "
+                "SHYAMOLI-03 (0x93E0000000000000000000000000000000000c18), "
+                "SQUARE-04 (0xA4f0000000000000000000000000000000000D77).\n"
+                "Return strict JSON keys: supplier_id, supplier_wallet, amount_bdt, tenor_days, item_summary.\n"
+                f"Text: {raw_text}"
+            )
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
+            body = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0},
+            }
+            with httpx.Client(timeout=8.0) as client:
+                resp = client.post(url, json=body)
+                if resp.status_code == 200:
+                    cand = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    llm_json = json.loads(cand)
+                    if supplier_id_override is None and llm_json.get("supplier_id"):
+                        parsed["supplier_id"] = str(llm_json["supplier_id"])
+                    if llm_json.get("supplier_wallet") and not re.search(r"0x[a-fA-F0-9]{40}", raw_text):
+                        parsed["supplier_wallet"] = str(llm_json["supplier_wallet"])
+                    if amount_override is None and isinstance(llm_json.get("amount_bdt"), (int, float)):
+                        parsed["amount_bdt"] = float(llm_json["amount_bdt"])
+                    if tenor_override is None and isinstance(llm_json.get("tenor_days"), int):
+                        parsed["tenor_days"] = max(1, min(180, int(llm_json["tenor_days"])))
+                    if llm_json.get("item_summary"):
+                        parsed["item_summary"] = str(llm_json["item_summary"])[:180]
+                    source = "GEMINI_2_5_FLASH"
+        except Exception as exc:
+            logger.warning("Gemini live extraction unavailable; using Bangla NLP sandbox: %s", exc)
+
+    # Preserve exact raw text so Tier-0 injection scanner inspects every original character
+    parsed["raw_ocr_text"] = raw_text.strip() or parsed["raw_ocr_text"]
+    try:
+        return ExtractedInvoiceIntent(**parsed), source
+    except Exception:
+        return RawPerceptionDict(parsed), source
+
+
 def parse_bangla_audio_and_receipt(
     scenario_or_payload: Union[str, Dict[str, Any]]
 ) -> Union[ExtractedInvoiceIntent, RawPerceptionDict]:
@@ -272,8 +427,6 @@ def create_zero_trust_intercept_logs(
     """
     Creates immutable ZeroTrustInterceptLog instances for detected security violations.
     """
-    import hashlib
-
     raw_bytes = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     digest = hashlib.sha256(raw_bytes).hexdigest()
     now_iso = datetime.now(timezone.utc).isoformat()

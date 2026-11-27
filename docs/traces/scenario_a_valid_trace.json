@@ -1,7 +1,9 @@
 {
   "scenario": "SCENARIO_A_VALID",
+  "facility_id": "INV-2026-DHAKA-D2A56A6E",
+  "perception_source": "CALIBRATED_SANDBOX",
   "invoice_payload": {
-    "raw_text": "Meghna Group Wholesale Oil & Rice Invoice #INV-2026-001\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal Amount: 45,000 BDT\nTenor: 30 days"
+    "raw_text": "Meghna Group Wholesale Oil & Rice Invoice #INV-2026-DHAKA-D2A56A6E\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal Amount: 45,000 BDT\nTenor: 30 days"
   },
   "extracted_intent": {
     "borrower_agent_id": "AGT-01",
@@ -13,143 +15,151 @@
     "item_summary": "50 sacks Miniket Rice 50kg, 10x Mustard Oil 5L"
   },
   "dscr": 1.68,
+  "principal_bdt": 45000.0,
+  "tenor_days": 30,
   "gross_repayment_bdt": 45462.33,
   "net_supplier_payout_bdt": 44325.0,
+  "bdt_liabilities": {
+    "AGT-04": 18184.93,
+    "AGT-02": 15911.82,
+    "AGT-03": 11365.58,
+    "AGT-05": 0.0
+  },
   "zk_proof": {
-    "commitment_hex": "0360ff8c6e380f7842260504e1a90ae70ca8e441aa82c9f4543ef0472443a2f42f",
-    "display_short_hex": "0x0360ff8c...a2f42f",
-    "excess_commitment_hex": "0245c3ea3a5a9186fde2eaced509efe564d612618fa29915462be54fd7b6b4af5e",
+    "commitment_hex": "02d7e78b7db9c6d5e705a8ff74aee45d143b99e8e3ae7ca48899f7f03cdebf2bd5",
+    "display_short_hex": "0x02d7e78b...bf2bd5",
+    "excess_commitment_hex": "03f2c4e14afdd84ea9381701ea798d8f6c48e9dbff98e9aa3f8381299bd6cf1db4",
     "bit_range_proofs": [
       {
         "bit_index": 0,
-        "commitment_point_hex": "0268e15d05153795a2c79c47bb540a25d5939f83b3adefe8d17ae92e5a284415d0",
-        "e0_hex": "ccf04eb01bfcb610675aa71c0ad338523109baa526d1906ea7fdbf04eb291649",
-        "z0_hex": "158b7309d4ed36f2c8ceb9996b00e6baac44397fa1c8f736a99f5cc04d7333ca",
-        "e1_hex": "00000000000000000000000000000000000000000000000076619181d6999ad9",
-        "z1_hex": "000000000000000000000000000000000000000000000000969b572ff7c0fcf9"
+        "commitment_point_hex": "02e8e05c95afc7a8222331f85bd2002a1aee76a80e4f571ed1430a65d4e7efb717",
+        "e0_hex": "1b9b55a1445187faae0c25cb410bd13e6e3d5f82d98f025ed927194ad946112b",
+        "z0_hex": "24d7c9bd639f130ddd1fffcda5098751a586049c128557140b646b046bd8c767",
+        "e1_hex": "0000000000000000000000000000000000000000000000000e010c0baf6b221e",
+        "z1_hex": "00000000000000000000000000000000000000000000000046f95f37aaa4d1c6"
       },
       {
         "bit_index": 1,
-        "commitment_point_hex": "03a8ac3031a7efeea8d08ce2c0dc328dcc1f7ebb682d7a14e2755abf31a06a5396",
-        "e0_hex": "5f7c3cb861e65fd34e0b14a99d1f1ff42a60db5876e0fa0fd9e4c4b1a696fee2",
-        "z0_hex": "87bec77235633a3a3f98f077cd3f2f4c540519b8d2b361ee85d5bd684b4fc624",
-        "e1_hex": "00000000000000000000000000000000000000000000000039156aeb296199e7",
-        "z1_hex": "000000000000000000000000000000000000000000000000710dc7b2c214f10b"
+        "commitment_point_hex": "03b71105d1e661305d8fa5d7e449b2284b39f16ddc176981f9ea9d3eaf46ca874a",
+        "e0_hex": "000000000000000000000000000000000000000000000000a4da37cc22728a05",
+        "z0_hex": "000000000000000000000000000000000000000000000000ee50d35a101e77c1",
+        "e1_hex": "4211fce6b2ebed822c616d47261df3b8d0421b6bf7f5e73fb6193111fe224afd",
+        "z1_hex": "a1d27c58819737fd4be29380c45988f55a4b707411c83976718a66e224f7b0b6"
       },
       {
         "bit_index": 2,
-        "commitment_point_hex": "02a5e9cdcc0022ee7ec5ffe4797eb2594fc12bb6c0c1c7c49480366e13f4246c8b",
-        "e0_hex": "00000000000000000000000000000000000000000000000096e81f7d97d693c4",
-        "z0_hex": "000000000000000000000000000000000000000000000000b35c1d08a05ba173",
-        "e1_hex": "ceaad0b196dde8c6804c195d4806e7b52f01eded2f4f3e8c4de03700c42dc585",
-        "z1_hex": "2403c29576f39c632982caee90e0cc5514027b701b4516aa6ad07e66940d2506"
+        "commitment_point_hex": "0330e8faa45e6ad8fdac601e93100da8bcd95abb3343787a9bc5dda4e4c12c9fd8",
+        "e0_hex": "000000000000000000000000000000000000000000000000cf888a8fd5b4906b",
+        "z0_hex": "0000000000000000000000000000000000000000000000008d2da9cf8041e1fa",
+        "e1_hex": "04c3344350cc7b30dc15a21f7915be20efc741a644b8461cfd958262a357e8d1",
+        "z1_hex": "9691a721b36c364980ecdcce749bfbb30c325a18c342b8f06883f42d057d67c0"
       },
       {
         "bit_index": 3,
-        "commitment_point_hex": "0260166c5cdd949e2a60a367cd36f3bcd85af97c323cc0cec36cb10a24fa650f5c",
-        "e0_hex": "00000000000000000000000000000000000000000000000014f9288f8ab0cbe4",
-        "z0_hex": "000000000000000000000000000000000000000000000000d8a369fe15215af8",
-        "e1_hex": "2fc24199956de7bcddee16736c30e63021fa028d0baefa49429e3d937e386104",
-        "z1_hex": "32a67b54740afda9857fd114d64ba28146242cb874cbff6de33732d896918652"
+        "commitment_point_hex": "024202abc30033167816845cda948b9346758297a66d7092392f863047795d7890",
+        "e0_hex": "0000000000000000000000000000000000000000000000006ef66db23f79a52e",
+        "z0_hex": "0000000000000000000000000000000000000000000000008187742ddecb3514",
+        "e1_hex": "2234e5ab3599d601e131de8090f32a4135ca2a707d1105379a95b583b5955ef1",
+        "z1_hex": "e207293c561b06054e4ce84b4aa436d5ca10ae425ceb985a6c72cd37d38213fa"
       },
       {
         "bit_index": 4,
-        "commitment_point_hex": "037ead929182b8c250a90a3cb1470d4574a2e05dc1f68c2aa23ea3f7a43d0e6ae9",
-        "e0_hex": "0000000000000000000000000000000000000000000000001f33beeb7d9fdece",
-        "z0_hex": "000000000000000000000000000000000000000000000000b086f183a72148c9",
-        "e1_hex": "9cd7dd7481147dc4791a1906e3ab5d29f08e102ab2039512e8dda7b33d5bd278",
-        "z1_hex": "d2905b9f1d5dc45b6afcb41f95dfd7cb3350f7bb8e696cddaa43ea90d6428cf8"
+        "commitment_point_hex": "0219c2cb8672f74104c1246f7c2a9226e7fbc69d542c541bd39095c7629483e82f",
+        "e0_hex": "0000000000000000000000000000000000000000000000004051b7f40b479150",
+        "z0_hex": "0000000000000000000000000000000000000000000000007c73cce136bcca03",
+        "e1_hex": "145d527055aafa3667c57a75abfc5bcc1539ae86ee5fff408b233f893008a93a",
+        "z1_hex": "5ee77c2759ccdadbf5d5c5828ee430ed54163edeb6c205ec797a385c6d23fe3e"
       },
       {
         "bit_index": 5,
-        "commitment_point_hex": "03c70cbfc57530b111fd6ce8f217d13482b59e50c4f8287f6ed66135898bd17c03",
-        "e0_hex": "c28c2741d34d40a8a363a92e38e156cff6709c25c875e4aa98b444693e703b62",
-        "z0_hex": "2352ee385685de20539af4828c125a4da710ddb1ce5f5270297f87f2251e8ea2",
-        "e1_hex": "00000000000000000000000000000000000000000000000057be916fb9aaaa47",
-        "z1_hex": "000000000000000000000000000000000000000000000000bccbe9349d712eed"
+        "commitment_point_hex": "0246a3f7f383f52fcb296c5aba2c9c8f5e9e4e13e08164bd12e95da56bb17ddee8",
+        "e0_hex": "568cf972e71309abde0457fce1d61e9dc6605ba1fddc1c7d498c8b1ce61f8a85",
+        "z0_hex": "f7dff4a3f692048a12a1ad47eee682165fb9ee9714b8066d950454cfc210d427",
+        "e1_hex": "0000000000000000000000000000000000000000000000008a98252e9256ba64",
+        "z1_hex": "000000000000000000000000000000000000000000000000524a596c35a1adf0"
       },
       {
         "bit_index": 6,
-        "commitment_point_hex": "0230b036761928cc0edc5f3a2ba7ce07ca1cd6dc91e29fb426a9535272ed13c2e7",
-        "e0_hex": "0000000000000000000000000000000000000000000000007c47a4ae0cb10c47",
-        "z0_hex": "00000000000000000000000000000000000000000000000081c9dd1c200e9308",
-        "e1_hex": "4c69e713ce7ed1d9cc2a93d8dd031feb922c7fe2461f5ee8696e912da20dc318",
-        "z1_hex": "f4ec9b5886c73f93bca3a25eb76731b8f4d2cc55638a649bec0fdbfb2776f962"
+        "commitment_point_hex": "03851aa889045f413ebeccab12cc18f238c54f01844ff2ff0e9fe9ba0fe06789da",
+        "e0_hex": "0000000000000000000000000000000000000000000000001eeff3c7d5e39a66",
+        "z0_hex": "00000000000000000000000000000000000000000000000053517372cbf009f9",
+        "e1_hex": "55cd67840d902ab249e950c0a5e80cd4a44f87622817d1a8405d5ff11b1e7d9d",
+        "z1_hex": "7cd46f7a37646395db298e99d9d93159589e29fdcae241f47d557f24eb19294d"
       },
       {
         "bit_index": 7,
-        "commitment_point_hex": "023dec9c4a099f1c914d631566be325293b408a71324c3840032e847e4711e0f40",
-        "e0_hex": "6f339ec617791084e2317e81cf935077299b13ed49cc0eea06ae968490ee19ea",
-        "z0_hex": "c19bd997d756c21b40b4df9873e3c4b256d900ec0af2b070cc948db1c150c251",
-        "e1_hex": "00000000000000000000000000000000000000000000000011c1864658ed0da2",
-        "z1_hex": "00000000000000000000000000000000000000000000000017cd470047cbd49b"
+        "commitment_point_hex": "038c440cab66f3935a30f3814be16725db1c50b2081689798e6805ffc93824ba97",
+        "e0_hex": "aeb0f233762e3293ac8863177ffaf5e098647ea90b120adf7c3ee60a031ebfa9",
+        "z0_hex": "02e2e63404c513ab5e566a7d175be3ad9e5e8437a74667c646d164ef726e98b4",
+        "e1_hex": "000000000000000000000000000000000000000000000000592433d0fb1e6438",
+        "z1_hex": "000000000000000000000000000000000000000000000000e3333cccc8882fb1"
       },
       {
         "bit_index": 8,
-        "commitment_point_hex": "029c303a7691b4612936b7b58b25004cd9b73e215c3bdf64ee0b246633f2ae6d89",
-        "e0_hex": "e35b0c1d4d5360755a771386e957464abc65b0ea97c8c28811f8b1ff0eb285bc",
-        "z0_hex": "5c439cdfe075ae88d37a08cb6f9bffc7b97b6761920aa72d4259c926df7a3ac3",
-        "e1_hex": "000000000000000000000000000000000000000000000000e8d3cf53ef7e879e",
-        "z1_hex": "0000000000000000000000000000000000000000000000005f1c4aad5be19eee"
+        "commitment_point_hex": "031e65a844dc7fd702e68c3471e2de6b632ff60c1bbdcd3eaf887b5424d48ced0b",
+        "e0_hex": "330e854152e1d7711523bd69209855c86992f8f4c3392162223e4c8a86c118e4",
+        "z0_hex": "e944a619cce8f008ca2a6f1915d7dad9782a5b52ddc6d0bb0e58a0f02f052f47",
+        "e1_hex": "000000000000000000000000000000000000000000000000f433f8e6d37a513a",
+        "z1_hex": "00000000000000000000000000000000000000000000000063f206bb23d3ccda"
       },
       {
         "bit_index": 9,
-        "commitment_point_hex": "0226abdb43b957188058967181c196f1e2515bfebeb8fa1628c543c11544f3d19d",
-        "e0_hex": "370a733f3d41cb7f1d6f692a89c81664f96c03935108bdda7c7eca120efef706",
-        "z0_hex": "3f3e3cb212160355753903478cc8f27bb94681b2047a634567bd3bc73f3e184d",
-        "e1_hex": "000000000000000000000000000000000000000000000000067f6aa4b0091972",
-        "z1_hex": "0000000000000000000000000000000000000000000000005043a27c13252714"
+        "commitment_point_hex": "028d3b891c193f6511f39d0699dd09818d12aeb6147f7846464a4bbfee33810e0f",
+        "e0_hex": "3e6efcfc756a0c8a8bbd5a2cb80b81a29db94782a64195ad2b3d491d2f4246bb",
+        "z0_hex": "5f7ec317941426f702c7aa06566852898799f82d1aecbc635611743800494756",
+        "e1_hex": "000000000000000000000000000000000000000000000000ece3c1432d6191de",
+        "z1_hex": "000000000000000000000000000000000000000000000000a8a5b97e6bb4e2f2"
       },
       {
         "bit_index": 10,
-        "commitment_point_hex": "03c4ae4c712f698845b2883de2cc14c484b649936f04e13d36181e142001d3e6d3",
-        "e0_hex": "000000000000000000000000000000000000000000000000ca15ebb8e2a22f1c",
-        "z0_hex": "0000000000000000000000000000000000000000000000006eeb229b5d769650",
-        "e1_hex": "ae83eb683be559971d6b4149d606fd632254de9ec2678fb06e430c8782c8bcbf",
-        "z1_hex": "1968699f4a2b867dbddfaa45a90891f1cdfac9ff457b943dea587013f125cf7c"
+        "commitment_point_hex": "0397fe91576792fd7edd4f584407c2f286ada0f1ac966f0095e4b37ad6d68e8f04",
+        "e0_hex": "0000000000000000000000000000000000000000000000009fb4648643c8ad2a",
+        "z0_hex": "000000000000000000000000000000000000000000000000e6f97ecf62009925",
+        "e1_hex": "59e91d0999d7a7898e06d6660802c7ddd6c794c618484a0afb27e4d54df17ef4",
+        "z1_hex": "749fc09439df4edb6f0608c1353b02d4421bff6752a6829e191c96c6fbf9c4e8"
       },
       {
         "bit_index": 11,
-        "commitment_point_hex": "02f631a341c533b543ab77f0a63aa1fec79f1e726adb534cbc08c47d2a149a2f6b",
-        "e0_hex": "0000000000000000000000000000000000000000000000004cf93509f2564263",
-        "z0_hex": "000000000000000000000000000000000000000000000000d547353dc883f35f",
-        "e1_hex": "ae98fa59e79c0c00b19f63bc1bcb82457d2faaaabaec3da2133cb4c4a72215e7",
-        "z1_hex": "d3695c614ca687fe8af582666331318c3bbf9386202f0205af88ddb805c54d0b"
+        "commitment_point_hex": "0285a5774c37d77b5fdfd2b0224826dab9f6e49c30ca073794cecc7f68d04785d3",
+        "e0_hex": "0000000000000000000000000000000000000000000000005371fbb609eb1ff0",
+        "z0_hex": "0000000000000000000000000000000000000000000000002a7b8bb5ef7a35f5",
+        "e1_hex": "f5299a6b9471ddca69af1680aefd86126285a9e4961b06c5f35e8a82bd10c3fe",
+        "z1_hex": "b533ce5b61c464c827891a78e15af331f4a4fa64ace6270be263f97b5fc46117"
       },
       {
         "bit_index": 12,
-        "commitment_point_hex": "02f9ee003dbe59084168c356ae97c1298745acbfac6ac2ab274214e08f1783cf59",
-        "e0_hex": "aa5faf3ee22951608a0e5e1f341c84c9467972da5115b5def772f542c6545c32",
-        "z0_hex": "d6aaee75ecfa532cda4c53d1b8f3939ef6b5a428bf3d56a1f4d2afbe0f1fd2ad",
-        "e1_hex": "000000000000000000000000000000000000000000000000f1245d9932bab1ca",
-        "z1_hex": "000000000000000000000000000000000000000000000000d4fe8220c5f5c288"
+        "commitment_point_hex": "02d73964e51a24a6ae7785752e400cfdc97155d7a4380497fc3ea9d65789cadf33",
+        "e0_hex": "a7a1366b2cf185725c6c5e6c497406c72378759294af16ce7e8a59a4d6723ecd",
+        "z0_hex": "9471eca0addf396d0f3064a15cc7fe50910277d48674cc3b16f05bec886a745b",
+        "e1_hex": "0000000000000000000000000000000000000000000000001aa3095acd55e7b1",
+        "z1_hex": "0000000000000000000000000000000000000000000000001a18d3dc0dd395c6"
       },
       {
         "bit_index": 13,
-        "commitment_point_hex": "02511b35b3e9f5c61b06bca3a01526418a118bb3bcad661b75bce52b76b6f42d0c",
-        "e0_hex": "630075504b3107087d5e9ee7102a80032ee42ce324d62fb21c17fc7eb14cd191",
-        "z0_hex": "66218980575b8ad38fa3da94a85bf60b6b9171d279654235c967b3cc4a710c3b",
-        "e1_hex": "00000000000000000000000000000000000000000000000040a90b98dd044d0e",
-        "z1_hex": "000000000000000000000000000000000000000000000000eba3a0d95d3ce2b0"
+        "commitment_point_hex": "03a80ae278c376a2ce45c508cfa1159540a208e0fd10b250c6ca9ce76e1af1ff3b",
+        "e0_hex": "e607abcb98ae613833459b19efda3416570ee608fb559ce76184dd4780ef1387",
+        "z0_hex": "e8f6e1400a4a2495cd261c4867bf7fd4cbb1df734dad3aa191ae0aac0874f0d7",
+        "e1_hex": "00000000000000000000000000000000000000000000000076f9b94f3adc9b63",
+        "z1_hex": "00000000000000000000000000000000000000000000000072afd15e0e2225fe"
       },
       {
         "bit_index": 14,
-        "commitment_point_hex": "0376ddfe0cc30246fde9305c587ff153d811fb924f2d22f033d952ad5b92b92e79",
-        "e0_hex": "0000000000000000000000000000000000000000000000003afcb9143158facf",
-        "z0_hex": "000000000000000000000000000000000000000000000000f4ea08a769ec8641",
-        "e1_hex": "99e50ed9ecad4d856b451166aec5494609b089ca8a0c31afb4db7c4b24f825f1",
-        "z1_hex": "3e2ea3504e57d90ee1f58d70c007d3d5d817514daa7bb56c131604304dfddd6f"
+        "commitment_point_hex": "02ab15308ba29cc7d5d7988f1f295f5855e475626e84031d08c869a02950577480",
+        "e0_hex": "00000000000000000000000000000000000000000000000060c7da201a3770e2",
+        "z0_hex": "00000000000000000000000000000000000000000000000069e8abe5d682bce1",
+        "e1_hex": "d88b7ac14239caa4a925112a013f5650311f3c6751b3b0e4f9c9826f9f97e27b",
+        "z1_hex": "05135f8381812c6a9140946b6ae4e96420a85c86036f5414d4f1b13752880531"
       },
       {
         "bit_index": 15,
-        "commitment_point_hex": "029a05dab155c322e0ae9e8a981e57753fff9c5805c47d7f75887c3dd12ab0eaba",
-        "e0_hex": "c71cb3a002126e005dd2ac2f640f83c65f9b9e166f1c5c048807331292811bca",
-        "z0_hex": "093aa9ff0343a4d239014b3f3416c0a33d9ba3c50426973087228618209a0528",
-        "e1_hex": "000000000000000000000000000000000000000000000000de356d9dc8e73a44",
-        "z1_hex": "000000000000000000000000000000000000000000000000900283a7dc5cb453"
+        "commitment_point_hex": "02e7e1a5f36b2c0049c35ff25bc339dc959443a323855dbd7b90dc7b4a3a544782",
+        "e0_hex": "0049c2ea927634544b48abc8b993f1f96afa70f5380f81265c30ef80d2e8dc5c",
+        "z0_hex": "b915d8534f683e3396bfabbcb72f9de29d53ccd749e3253074325748779920fc",
+        "e1_hex": "0000000000000000000000000000000000000000000000007a90e4b55dd68f3e",
+        "z1_hex": "000000000000000000000000000000000000000000000000ea43fa1176cd9712"
       }
     ],
-    "psi_supplier_hmac_hex": "2da868110286a26c5bb2a4b15782adfe0f38671d364353215ca6af2046901baf",
+    "psi_supplier_hmac_hex": "e3670bcd09642d369422347e0c1c2985cb9a7cd8414bc65429c6bf4463dea779",
     "dscr_verified_ge_125": true,
     "supplier_kyb_verified": true,
     "collusion_entropy_pass": true,
@@ -170,7 +180,7 @@
       "proposed_alpha": 1.0,
       "proposed_yield_apr_bps": 85,
       "expected_utility_bdt": 0.0,
-      "detail": "CreditGuaranteeRequest: Rahim Store requests syndicate guarantee for 45,000 BDT loan (R=45,462.33 BDT). 16-bit secp256k1 range proof commitment=0x029f8a... broadcast."
+      "detail": "CreditGuaranteeRequest: Rahim Store requests syndicate guarantee for 45,000.00 BDT loan (R=45,462.33 BDT). 16-bit secp256k1 range proof commitment broadcast."
     },
     {
       "round_num": 1,
@@ -178,8 +188,8 @@
       "message_type": "PROVISIONAL_BID",
       "proposed_alpha": 0.4,
       "proposed_yield_apr_bps": 85,
-      "expected_utility_bdt": 248.5,
-      "detail": "ProvisionalBid: Nasrin Pharmacy bids raw 51.6% share at 0.85% reservation yield, but enforces Tier-1 session key policy cap maxAlphaBps=4000 (40.0% max liability ceiling). 11.6% uncovered residual."
+      "expected_utility_bdt": 169.85,
+      "detail": "ProvisionalBid: Nasrin Pharmacy bids raw 51.6% share at 0.85% reservation yield, capped by Tier-1 session key policy maxAlphaBps=4000 (18,184.93 BDT). 11.6% uncovered residual."
     },
     {
       "round_num": 1,
@@ -187,7 +197,7 @@
       "message_type": "PROVISIONAL_BID",
       "proposed_alpha": 0.282,
       "proposed_yield_apr_bps": 95,
-      "expected_utility_bdt": 118.2,
+      "expected_utility_bdt": 51.3,
       "detail": "ProvisionalBid: Fatema Textiles submits initial assortative stake 28.2% (12,820.38 BDT) at 0.95% reservation yield based on buffer B_2=48,000 BDT."
     },
     {
@@ -196,7 +206,7 @@
       "message_type": "PROVISIONAL_BID",
       "proposed_alpha": 0.202,
       "proposed_yield_apr_bps": 105,
-      "expected_utility_bdt": 42.1,
+      "expected_utility_bdt": 41.12,
       "detail": "ProvisionalBid: Kamal Agro submits initial stake 20.2% (9,183.39 BDT) at 1.05% reservation yield."
     },
     {
@@ -206,7 +216,7 @@
       "proposed_alpha": 0.0,
       "proposed_yield_apr_bps": 0,
       "expected_utility_bdt": -142.6,
-      "detail": "AbstainLiquidityStress: Tariq Hardware evaluates CV=0.6341 > 0.55 threshold => negative expected utility E[U_5]=-142.60 BDT. Formal abstention from syndicate."
+      "detail": "AbstainLiquidityStress: Sohel Electronics evaluates CV=0.6341 > 0.55 threshold => negative expected utility E[U_5]=-142.60 BDT. Formal abstention from syndicate."
     },
     {
       "round_num": 2,
@@ -223,7 +233,7 @@
       "message_type": "DEFICIT_REALLOCATION",
       "proposed_alpha": 0.35,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": 165.4,
+      "expected_utility_bdt": 64.12,
       "detail": "DeficitStepUp: Fatema Textiles recomputes Besley-Coate marginal utility under phi*=1.00% APR (ySCT) and expands allocation from 28.2% -> 35.0% (15,911.82 BDT)."
     },
     {
@@ -232,7 +242,7 @@
       "message_type": "DEFICIT_REALLOCATION",
       "proposed_alpha": 0.25,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": 89.7,
+      "expected_utility_bdt": 51.4,
       "detail": "DeficitStepUp: Kamal Agro accepts phi*=1.00% APR yield and expands allocation from 20.2% -> 25.0% (11,365.58 BDT)."
     },
     {
@@ -241,7 +251,7 @@
       "message_type": "DEFICIT_REALLOCATION",
       "proposed_alpha": 0.4,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": 292.15,
+      "expected_utility_bdt": 169.85,
       "detail": "CeilingLocked: Nasrin Pharmacy confirms 40.0% stake (18,184.93 BDT) locked at cleared rate phi*=1.00% APR."
     },
     {
@@ -250,24 +260,16 @@
       "message_type": "NASH_EQUILIBRIUM_CLEARED",
       "proposed_alpha": 1.0,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": 1420.0,
-      "detail": "NashEquilibriumQuorumReached: Exactly 100.0% coverage achieved (AGT-04: 40.0%, AGT-02: 35.0%, AGT-03: 25.0%). All 4 agents initiating cryptographic EIP-712 cosigning."
+      "expected_utility_bdt": 285.37,
+      "detail": "NashEquilibriumQuorumReached: Exact 100.0% coverage of 45,462.33 BDT (AGT-04: 40.0%, AGT-02: 35.0%, AGT-03: 25.0%). Initiating 4-of-5 EIP-712 cosigning."
     }
   ],
   "peer_votes": [
     {
-      "agent_id": "AGT-04",
-      "alpha_star": 0.4,
-      "stake_bdt": 18184.93,
-      "expected_utility_bdt": 292.15,
-      "decision": "SIGNED_EIP712",
-      "abstention_reason": null
-    },
-    {
       "agent_id": "AGT-02",
       "alpha_star": 0.35,
       "stake_bdt": 15911.82,
-      "expected_utility_bdt": 165.4,
+      "expected_utility_bdt": 64.12,
       "decision": "SIGNED_EIP712",
       "abstention_reason": null
     },
@@ -275,7 +277,15 @@
       "agent_id": "AGT-03",
       "alpha_star": 0.25,
       "stake_bdt": 11365.58,
-      "expected_utility_bdt": 89.7,
+      "expected_utility_bdt": 51.4,
+      "decision": "SIGNED_EIP712",
+      "abstention_reason": null
+    },
+    {
+      "agent_id": "AGT-04",
+      "alpha_star": 0.4,
+      "stake_bdt": 18184.93,
+      "expected_utility_bdt": 169.85,
       "decision": "SIGNED_EIP712",
       "abstention_reason": null
     },
@@ -285,34 +295,72 @@
       "stake_bdt": 0.0,
       "expected_utility_bdt": -142.6,
       "decision": "ABSTAINED_CV_EXCEEDED",
-      "abstention_reason": "CV=0.6341 > 0.55 liquidity stress threshold"
+      "abstention_reason": "CV=0.634 > 0.55"
     }
   ],
   "quorum_signatures": [
-    "0x7c2fa3b3b523bf2dacd869f7815240330ff97de3a228c059d60c2aa76a435c700282dc60532ed18441d37f0adff7c11b03753a8535ef2ed1cd6fddb2419281011c",
-    "0x5a5645b501bad6f986ed69665e6aa9f02a26e6a65148971af353ac8044ada9a46a7fabb4164aabdc91872cb838998c9d66c3123bfc18e6daae56eb389095ab0b1b",
-    "0xcac8b508943150a13e2da2e5e6dd4fbab20709ca5b52b39342ad275b804139a266fd8071b436d4585e4a86ffbc047a852e5b32cacdd1a3cc28af274e6c80ba251b",
-    "0xbae9af8c48aab6d0588e59170a7f33dee7bc619b03939ffeaa197e72554a183f7f2b8d1b7a7d52ae6bb10595ad64a0daf601c09a588b8d740160f68ff18b33701b"
+    "0x52c56fb093d4fdcba6229ea7a7cf46174911eaea5fe4859a62cfc176acd4021e6289c90f49743c5a0160bc58af5fe3a092a79c66ae0583c49f4319fdf30444391b",
+    "0x3162458b6aa85c5b3edd3cd883bf1e3e14be39b5cb6178209a25c4772c907afc30d4a634088d9ab6741112e3736b1b91d989050718fc4bc83445a59b0a0df3661c",
+    "0xb132e735f9b6907e85185f37d72ec01636dcd37d3cc53fb168696f7fc26ac08d646eaed516c2bb5f39730d1fe3c879ce998d24e96ef9177344a237e833f0db4f1c",
+    "0xf3b44232d0e2edeb1c356b4d17c3e505be5767c9adc464973b36f8dc38f6c7890568c729b8966c297ea9fba469f5db9c5935e0ed6e45d2da02920d086c8a59b21b"
   ],
   "tx_result": {
-    "tx_hash": "0xfcaaf03897f0bdbf8f476269972e20ac1aa7ac58d52da6180b86fc068a8c077f",
-    "tx_mode": "LIVE_RPC_BROADCAST",
-    "status": "SUCCESS",
-    "block_number": 49084365,
-    "gas_used": 44560,
-    "explorer_url": "https://base-sepolia.blockscout.com/tx/0xfcaaf03897f0bdbf8f476269972e20ac1aa7ac58d52da6180b86fc068a8c077f",
-    "invoice_id": "0xdd78efd823957576f48ad88f524525790c7b9a3b7f6f5c51752fe7a222882065",
-    "borrower": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+    "facility_id": "INV-2026-DHAKA-D2A56A6E",
+    "invoice_id": "0x762a0ac4c94b992de9a0ca060e0d548362d091adf03d9fd95c1661caa5b7f75e",
+    "contract_address": "0x0000000000000000000000000000000000000000",
+    "borrower": "0xF79a62beD318F7Fb1a2b3D9855775ce47Ec61D46",
     "supplier": "0x71c0000000000000000000000000000000000a91",
     "principal_bdt": 45000.0,
     "gross_repayment_bdt": 45462.33,
     "net_supplier_payout_bdt": 44325.0,
     "mdr_fee_bdt": 675.0,
-    "quorum_count": 4
+    "quorum_count": 4,
+    "signer_proofs": [
+      {
+        "agent_id": "AGT-01",
+        "name": "Rahim Store",
+        "role": "BorrowerIntent",
+        "stake": "Principal 45,000 BDT",
+        "address": "0xF79a62beD318F7Fb1a2b3D9855775ce47Ec61D46",
+        "signature": "0x52c56fb093d4fdcba6229ea7a7cf46174911eaea5fe4859a62cfc176acd4021e6289c90f49743c5a0160bc58af5fe3a092a79c66ae0583c49f4319fdf30444391b"
+      },
+      {
+        "agent_id": "AGT-04",
+        "name": "Nasrin Pharmacy",
+        "role": "GuaranteeStake · 40.0%",
+        "stake": "18,184.93 BDT",
+        "address": "0x00Aefed9D491a5724f28dc94F6dCa40DAcD0DD64",
+        "signature": "0x3162458b6aa85c5b3edd3cd883bf1e3e14be39b5cb6178209a25c4772c907afc30d4a634088d9ab6741112e3736b1b91d989050718fc4bc83445a59b0a0df3661c"
+      },
+      {
+        "agent_id": "AGT-02",
+        "name": "Fatema Textiles",
+        "role": "GuaranteeStake · 35.0%",
+        "stake": "15,911.82 BDT",
+        "address": "0xD7E0e71820607ab6e70fB4CBe525839eF1CeA747",
+        "signature": "0xb132e735f9b6907e85185f37d72ec01636dcd37d3cc53fb168696f7fc26ac08d646eaed516c2bb5f39730d1fe3c879ce998d24e96ef9177344a237e833f0db4f1c"
+      },
+      {
+        "agent_id": "AGT-03",
+        "name": "Kamal Agro",
+        "role": "GuaranteeStake · 25.0%",
+        "stake": "11,365.58 BDT",
+        "address": "0x4a5DE3E1f5207426AaAb30061F8CB6eB32346E82",
+        "signature": "0xf3b44232d0e2edeb1c356b4d17c3e505be5767c9adc464973b36f8dc38f6c7890568c729b8966c297ea9fba469f5db9c5935e0ed6e45d2da02920d086c8a59b21b"
+      }
+    ],
+    "tx_hash": "0x0b5c43dd41eb0c13fec346c635952a61a39b3ebd8eb08c9edc1d450a3231e6a2",
+    "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
+    "status": "SUCCESS",
+    "block_number": 0,
+    "gas_used": 0,
+    "explorer_url": null,
+    "badge": "[REPLAY OF VERIFIED TESTNET TX]",
+    "note": "No deployed Base Sepolia contract configured in this environment."
   },
   "status": "SUCCESS",
   "repayment_sweep": {
-    "facility_id": "INV-2026-DHAKA-001",
+    "facility_id": "INV-2026-DHAKA-D2A56A6E",
     "days_swept": 30,
     "daily_installment_bdt": 1515.41,
     "total_repaid_bdt": 45462.33,
@@ -323,15 +371,19 @@
       "nudge_status": "DELIVERED_AND_ACKNOWLEDGED"
     },
     "onchain_tx": {
-      "tx_hash": "0x53364840d80e1fe09004f1a98315558e05dcb2a4fc8d78e53c4687f76d3e3335",
-      "tx_mode": "LIVE_RPC_BROADCAST",
-      "status": "SUCCESS",
-      "block_number": 49084376,
-      "gas_used": 23000,
-      "explorer_url": "https://base-sepolia.blockscout.com/tx/0x53364840d80e1fe09004f1a98315558e05dcb2a4fc8d78e53c4687f76d3e3335",
-      "invoice_id": "0xdd78efd823957576f48ad88f524525790c7b9a3b7f6f5c51752fe7a222882065",
+      "facility_id": "INV-2026-DHAKA-D2A56A6E",
+      "invoice_id": "0x762a0ac4c94b992de9a0ca060e0d548362d091adf03d9fd95c1661caa5b7f75e",
+      "contract_address": "0x0000000000000000000000000000000000000000",
       "amount_repaid_bdt": 45462.33,
-      "peer_yield_apr_bps": 100
+      "peer_yield_apr_bps": 100,
+      "tx_hash": "0x538b31f28d238b5ae552b04e4547c9010f397de3c52e1bc2996a3cea51a3d4e6",
+      "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
+      "status": "SUCCESS",
+      "block_number": 0,
+      "gas_used": 0,
+      "explorer_url": null,
+      "badge": "[REPLAY OF VERIFIED TESTNET TX]",
+      "note": "No deployed Base Sepolia contract configured in this environment."
     },
     "peer_yield_distribution": {
       "AGT-04": {

@@ -41,7 +41,7 @@ def export_traces(output_dir: Path | None = None) -> None:
     print("\n[1/3] Generating Scenario A (Valid Restock & Full Repayment)...")
     res_a = runner.run_scenario("SCENARIO_A_VALID")
     sweep_a = runner.run_repayment_sweep(
-        facility_id="INV-2026-DHAKA-001",
+        facility_id=res_a.get("facility_id", "INV-2026-DHAKA-001"),
         amount_bdt=res_a.get("gross_repayment_bdt", 45462.33),
     )
     res_a["repayment_sweep"] = sweep_a

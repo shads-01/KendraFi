@@ -1,0 +1,12 @@
+# KendraFi — Evidence Provenance & Field Pilot Readiness Matrix
+
+This document explicitly distinguishes what is **mathematically/cryptographically proven in running code**, what is **empirically simulated**, and what requires **live Bangladesh field onboarding** — with zero ambiguity.
+
+| Capability / Component | Verification Level | Exact Evidence in Repository | What Remains for Live Dhaka Pilot |
+| :--- | :---: | :--- | :--- |
+| **1. Solidity Smart Contracts & Collateral Locks** | **Proven in Code (Solc 0.8.20 + PyEVM)** | `contracts/src/KendraEscrow.sol`, `AgentSessionAccount.sol`, `MockBDTc.sol`; tested end-to-end against real compiled bytecode in `tests/test_contracts_evm.py`. | Fund testnet deployer (`0x496D...46E5`) with Base Sepolia ETH and run `scripts/deploy_and_verify_contracts.py` for public Blockscout links. |
+| **2. Offline Mode Honesty Guard** | **Proven in Code** | `api/core/chain_executor.py` strictly marks offline sandbox runs as `OFFLINE_SIMULATION` (`tx_hash=None`), reserving `REPLAY_OF_VERIFIED_TESTNET_TX` only for verified deployed receipts. | Live Base Sepolia broadcast (`LIVE_RPC_BROADCAST`). |
+| **3. Provider-Signed MFS Webhooks & Persistent Loan Ledger** | **Proven in Code (ACID SQLite + HMAC-SHA256)** | `api/core/mfs_security.py` + `api/core/persistence.py` enforce `X-MFS-Signature`, `300s` replay expiry, durable SQLite deduplication, and incremental daily installment servicing (`ACTIVE -> PARTIALLY_PAID -> REPAID`). | Replace dev webhook secret with merchant sandbox credentials from bKash Tokenized Checkout / Nagad Merchant API. |
+| **4. Zero-LLM Risk Gate & secp256k1 ZK Proofs** | **Proven in Code** | NumPy ACT/365 DSCR (`risk_engine.py`) + 16-bit CDS94 range proofs (`zk_fate_privacy.py`) verified across `tests/test_prompt04_*` & `test_prompt05_*`. | Calibrate historical `CV` weights on real MFI partner default logs. |
+| **5. Shopkeeper Appeals & Bilingual Bangla UX** | **Proven in Code** | `POST /api/kendra/appeal`, persistent non-overridable security lock vs. 2-of-3 peer review (`CommandCenterScreen.tsx`), `EN / বাং` toggle, and downloadable receipt voucher. | Run 5-merchant Karwan Bazar usability sessions per `docs/USABILITY_PILOT_PROTOCOL.md`. |
+| **6. 5,000-Shop Portfolio Risk Study** | **Synthetic Empirical Simulation** | 1,000 synthetic 5-shop groups evaluated with 5-fold GroupKFold CV & 5%–35% monsoon stress sweeps (`api/scripts/monte_carlo_backtest.py` -> `api/data/monte_carlo_results.json`). | Validate out-of-time on real partner portfolio cohort after pilot disbursement cycle. |

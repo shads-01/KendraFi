@@ -1,6 +1,103 @@
 export type ViewId = "overview" | "command" | "backtest";
 export type ScenarioId = "valid" | "blocked" | "bailout";
+export type UiLang = "en" | "bn";
 export type PipelineStepStatus = "pending" | "active" | "complete" | "blocked" | "warn";
+
+export interface CustomLoanPayload {
+  customText: string;
+  borrowerAgentId: string;
+  supplierId?: string;
+  amountBdt?: number;
+  tenorDays?: number;
+}
+
+export interface LivePeerVote {
+  agent_id: string;
+  alpha_star: number;
+  stake_bdt: number;
+  expected_utility_bdt: number;
+  decision: string;
+}
+
+export interface LiveSignerProof {
+  agent_id: string;
+  name: string;
+  role: string;
+  stake: string;
+  address: string;
+  signature: string;
+}
+
+export interface LiveRepayReceipt {
+  txMode: string;
+  txHash: string | null;
+  blockNumber: number;
+  gasUsed?: number;
+  explorerUrl: string | null;
+  badge?: string;
+  totalYieldBdt?: number;
+  error?: string;
+}
+
+export interface LiveLedgerSummary {
+  facility_id: string;
+  borrower_agent_id: string;
+  principal_bdt: number;
+  gross_repayment_bdt: number;
+  paid_bdt: number;
+  remaining_bdt: number;
+  repayment_progress_pct: number;
+  installments_count: number;
+  status: string;
+  yield_distributed_bdt: number;
+  collateral_unlocked: boolean;
+}
+
+export interface LiveAppealResult {
+  appeal_id: string;
+  facility_id: string;
+  borrower_agent_id: string;
+  block_reason: string;
+  appeal_reason: string;
+  evidence_note: string;
+  overridable: boolean;
+  status: string;
+  endorsements: number;
+  required_endorsements?: number;
+  reviewer_notes: string;
+}
+
+export interface LiveChainReceipt {
+  facilityId: string;
+  txMode: string;
+  txHash: string | null;
+  simulationId?: string;
+  blockNumber: number;
+  gasUsed?: number;
+  explorerUrl: string | null;
+  badge?: string;
+  note?: string;
+  error?: string;
+  status?: string;
+  isCustomLive?: boolean;
+  customText?: string;
+  perceptionSource?: string;
+  rawOcrText?: string;
+  supplierName?: string;
+  principalBdt?: number;
+  tenorDays?: number;
+  zkCommitmentShort?: string;
+  interceptReason?: string;
+  contractAddress?: string;
+  dscr?: number;
+  netSupplierPayoutBdt?: number;
+  mdrFeeBdt?: number;
+  grossRepaymentBdt?: number;
+  peerVotes?: LivePeerVote[];
+  signerProofs?: LiveSignerProof[];
+  ledger?: LiveLedgerSummary;
+  repayReceipt?: LiveRepayReceipt;
+}
 
 export interface AgentNode {
   id: string;
@@ -107,8 +204,10 @@ export interface ScenarioConfig {
     mdrRebateBdt: number;
     netSupplierPayoutBdt: number;
     dailySweepBdt: number;
+    txMode?: "LIVE_RPC_BROADCAST" | "REPLAY_OF_VERIFIED_TESTNET_TX" | "OFFLINE_SIMULATION" | "ONCHAIN_ERROR" | "PREVIEW";
     txHash: string;
     blockNumber: number;
+    gasUsed?: number;
     explorerUrl: string;
     primaryActionLabel: string;
   };
@@ -151,7 +250,7 @@ export const KENDRA_AGENTS: AgentNode[] = [
     cv: 0.16,
     sharePct: 40,
     stakeBdt: 18184.93,
-    expectedUtilityBdt: 292.15,
+    expectedUtilityBdt: 169.85,
     yieldEarnedBdt: 14.95,
     wallet: "0xA4F0...0D77",
     coords: { x: 15, y: 41 },
@@ -171,7 +270,7 @@ export const KENDRA_AGENTS: AgentNode[] = [
     cv: 0.24,
     sharePct: 35,
     stakeBdt: 15911.82,
-    expectedUtilityBdt: 165.4,
+    expectedUtilityBdt: 64.12,
     yieldEarnedBdt: 13.08,
     wallet: "0x82D0...0B42",
     coords: { x: 85, y: 41 },
@@ -191,7 +290,7 @@ export const KENDRA_AGENTS: AgentNode[] = [
     cv: 0.27,
     sharePct: 25,
     stakeBdt: 11365.58,
-    expectedUtilityBdt: 89.7,
+    expectedUtilityBdt: 51.4,
     yieldEarnedBdt: 9.34,
     wallet: "0x93E0...0C18",
     coords: { x: 72, y: 83 },
@@ -312,10 +411,10 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       mdrRebateBdt: 675.0,
       netSupplierPayoutBdt: 44325.0,
       dailySweepBdt: 1515.41,
-      txHash: "0xfcaaf03897f0bdbf8f476269972e20ac1aa7ac58d52da6180b86fc068a8c077f",
-      blockNumber: 49084365,
-      explorerUrl:
-        "https://base-sepolia.blockscout.com/tx/0xfcaaf03897f0bdbf8f476269972e20ac1aa7ac58d52da6180b86fc068a8c077f",
+      txMode: "PREVIEW",
+      txHash: "",
+      blockNumber: 0,
+      explorerUrl: "",
       primaryActionLabel: "Simulate 30-Day MFS Sweep",
     },
   },
@@ -418,9 +517,10 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       mdrRebateBdt: 0,
       netSupplierPayoutBdt: 0,
       dailySweepBdt: 0,
-      txHash: "0x5bd3e663662e362b5b3863618d8c91811c9927cc7d01c5740e54986f7c9df9d1",
-      blockNumber: 49084365,
-      explorerUrl: "https://base-sepolia.blockscout.com",
+      txMode: "PREVIEW",
+      txHash: "",
+      blockNumber: 0,
+      explorerUrl: "",
       primaryActionLabel: "Escrow Locked (Threat Halted)",
     },
   },
@@ -504,7 +604,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       {
         tier: "Step 4",
         title: "Emergency reserve payout",
-        detail: "Reserve cushion 0x767ac2f6... recorded on Base Sepolia",
+        detail: "Reserve cushion settlement verified on Base Sepolia escrow",
         status: "warn",
         badge: "Protected",
       },
@@ -514,7 +614,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       tier: "Weather & circular-transfer check",
       detail:
         "Because sales dropped across the entire market at once (−44.2%), the reserve fund pauses penalties and protects all three backing shops.",
-      ruleRef: "Block #49084398 · Reserve protection active",
+      ruleRef: "On-chain reserve protection active",
     },
     settlement: {
       principalBdt: 45000,
@@ -523,10 +623,10 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       mdrRebateBdt: 675.0,
       netSupplierPayoutBdt: 44325.0,
       dailySweepBdt: 1515.41,
-      txHash: "0x767ac2f6b39bc38b8a88e73ccc292708f39ae1cc7af786044bb2359ffe7bdc5a",
-      blockNumber: 49084398,
-      explorerUrl:
-        "https://base-sepolia.blockscout.com/tx/0x767ac2f6b39bc38b8a88e73ccc292708f39ae1cc7af786044bb2359ffe7bdc5a",
+      txMode: "PREVIEW",
+      txHash: "",
+      blockNumber: 0,
+      explorerUrl: "",
       primaryActionLabel: "Re-verify Parametric Shield",
     },
   },
@@ -553,7 +653,7 @@ export const CNP_MESSAGES: CNPMessageItem[] = [
     type: "PROVISIONAL_BID",
     shareLabel: "40.0% Cap",
     aprBps: 85,
-    utilityBdt: 248.5,
+    utilityBdt: 169.85,
     summary:
       "Optimal raw share is 51.6%, clamped to 40.0% max session-key ceiling (৳18,184.93). Leaves 11.6% residual.",
   },
@@ -565,7 +665,7 @@ export const CNP_MESSAGES: CNPMessageItem[] = [
     type: "PROVISIONAL_BID",
     shareLabel: "28.2%",
     aprBps: 95,
-    utilityBdt: 118.2,
+    utilityBdt: 64.12,
     summary:
       "Submits initial assortative bid of 28.2% (৳12,820.38) at 0.95% reservation yield from ৳48,000 buffer.",
   },
@@ -577,7 +677,7 @@ export const CNP_MESSAGES: CNPMessageItem[] = [
     type: "PROVISIONAL_BID",
     shareLabel: "20.2%",
     aprBps: 105,
-    utilityBdt: 42.1,
+    utilityBdt: 51.4,
     summary: "Submits initial 20.2% bid (৳9,183.39) at 1.05% reservation yield.",
   },
   {
@@ -612,7 +712,7 @@ export const CNP_MESSAGES: CNPMessageItem[] = [
     type: "STEP_UP_BID",
     shareLabel: "28.2% → 35.0%",
     aprBps: 100,
-    utilityBdt: 165.4,
+    utilityBdt: 64.12,
     summary:
       "Recomputes Besley-Coate marginal utility at φ* = 1.00% and expands stake to 35.0% (৳15,911.82).",
   },
@@ -624,7 +724,7 @@ export const CNP_MESSAGES: CNPMessageItem[] = [
     type: "STEP_UP_BID",
     shareLabel: "20.2% → 25.0%",
     aprBps: 100,
-    utilityBdt: 89.7,
+    utilityBdt: 51.4,
     summary: "Accepts φ* = 1.00% APR clearing rate and steps up stake to 25.0% (৳11,365.58).",
   },
   {

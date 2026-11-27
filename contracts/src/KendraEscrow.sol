@@ -86,6 +86,7 @@ contract KendraEscrow is ReentrancyGuard {
         bytes32 invoiceId;
         address borrower;
         address supplier;
+        address funder;
         uint256 principal;
         uint256 grossRepayment;
         uint256 amountRepaid;
@@ -118,9 +119,12 @@ contract KendraEscrow is ReentrancyGuard {
     uint256 public constant WHOLESALER_MDR_BPS = 150; // 1.50% supplier early-settlement discount
     uint256 public constant PEER_YIELD_APR_BPS = 100; // 1.00% APR micro-guarantee yield (ySCT)
 
+    uint256 public bailoutReserveBalance;
     mapping(address => bool) public isKYBSupplier;
     mapping(address => address) public agentSessionSigner;
     mapping(bytes32 => Facility) public facilities;
+    mapping(address => uint256) public guarantorAvailableCollateral;
+    mapping(bytes32 => uint256[3]) public collateralLockedAmounts;
     mapping(address => uint256) public syndicateCreditMultiplierBps;
     mapping(address => uint256) public totalYieldEarned;
 
@@ -138,6 +142,11 @@ contract KendraEscrow is ReentrancyGuard {
         uint256 mdrFee
     );
 
+    event CollateralDeposited(address indexed guarantor, uint256 amount, uint256 newAvailableBalance);
+    event CollateralWithdrawn(address indexed guarantor, uint256 amount, uint256 remainingBalance);
+    event BailoutReserveFunded(address indexed funder, uint256 amount, uint256 newReserveBalance);
+    event CapitalReturnedToFunder(bytes32 indexed invoiceId, address indexed funder, uint256 amount);
+    event ReserveReimbursementPaid(bytes32 indexed invoiceId, address indexed funder, uint256 amount);
     event CollateralLocked(bytes32 indexed invoiceId, address indexed guarantor, uint256 stakeAmount);
     event CollateralUnlocked(bytes32 indexed invoiceId, address indexed guarantor, uint256 stakeAmount, uint256 yieldPaid);
     event RepaymentReceived(bytes32 indexed invoiceId, address indexed payer, uint256 amount, uint256 totalRepaid);
@@ -191,6 +200,61 @@ contract KendraEscrow is ReentrancyGuard {
     }
 
     // ==============================================================================
+    // GUARANTOR COLLATERAL VAULT & RESERVE FUNDING (REAL ERC-20 LOCKING)
+    // ==============================================================================
+
+    function depositCollateral(address guarantor, uint256 amount) external nonReentrant {
+        require(guarantor != address(0), "KendraEscrow: ZERO_GUARANTOR");
+        require(amount > 0, "KendraEscrow: ZERO_AMOUNT");
+        require(
+            bdtcToken.transferFrom(msg.sender, address(this), amount),
+            "KendraEscrow: COLLATERAL_DEPOSIT_FAILED"
+        );
+        guarantorAvailableCollateral[guarantor] += amount;
+        emit CollateralDeposited(guarantor, amount, guarantorAvailableCollateral[guarantor]);
+    }
+
+    function depositCollateralWithPermit(
+        address guarantor,
+        uint256 amount,
+        uint256 deadline,
+        uint8 v,
+        bytes32 r,
+        bytes32 s
+    ) external nonReentrant {
+        require(guarantor != address(0), "KendraEscrow: ZERO_GUARANTOR");
+        require(amount > 0, "KendraEscrow: ZERO_AMOUNT");
+        bdtcToken.permit(guarantor, address(this), amount, deadline, v, r, s);
+        require(
+            bdtcToken.transferFrom(guarantor, address(this), amount),
+            "KendraEscrow: COLLATERAL_DEPOSIT_FAILED"
+        );
+        guarantorAvailableCollateral[guarantor] += amount;
+        emit CollateralDeposited(guarantor, amount, guarantorAvailableCollateral[guarantor]);
+    }
+
+    function withdrawCollateral(uint256 amount) external nonReentrant {
+        require(amount > 0, "KendraEscrow: ZERO_AMOUNT");
+        require(
+            guarantorAvailableCollateral[msg.sender] >= amount,
+            "KendraEscrow: INSUFFICIENT_FREE_COLLATERAL"
+        );
+        guarantorAvailableCollateral[msg.sender] -= amount;
+        require(bdtcToken.transfer(msg.sender, amount), "KendraEscrow: COLLATERAL_WITHDRAW_FAILED");
+        emit CollateralWithdrawn(msg.sender, amount, guarantorAvailableCollateral[msg.sender]);
+    }
+
+    function fundBailoutReserve(uint256 amount) external nonReentrant {
+        require(amount > 0, "KendraEscrow: ZERO_AMOUNT");
+        require(
+            bdtcToken.transferFrom(msg.sender, address(this), amount),
+            "KendraEscrow: RESERVE_FUND_FAILED"
+        );
+        bailoutReserveBalance += amount;
+        emit BailoutReserveFunded(msg.sender, amount, bailoutReserveBalance);
+    }
+
+    // ==============================================================================
     // CORE ESCROW SETTLEMENT WITH ON-CHAIN EIP-712 SIGNATURE VERIFICATION
     // ==============================================================================
 
@@ -202,7 +266,7 @@ contract KendraEscrow is ReentrancyGuard {
      * @param principal Principal loan amount in BDTc.
      * @param grossRepayment Gross repayment amount including ACT/365 interest.
      * @param tenorDays Loan tenor duration in days.
-     * @param guarantors Array of 3 guarantor wallet addresses.
+     * @param guarantors Array of 3 distinct guarantor wallet addresses.
      * @param guarantorStakes Array of 3 stake obligations (each must be <= 40% cap).
      * @param quorumSignatures Array of 4 EIP-712 signatures: [0] Borrower, [1..3] Guarantors.
      */
@@ -228,7 +292,7 @@ contract KendraEscrow is ReentrancyGuard {
         // 2. On-Chain EIP-712 Signature Verification for Borrower
         _verifyBorrowerSignature(invoiceId, borrower, supplier, principal, grossRepayment, quorumSignatures[0]);
 
-        // 3. On-Chain EIP-712 Signature Verification & 40% Cap Enforcement for All 3 Guarantors
+        // 3. On-Chain EIP-712 Signature Verification, Uniqueness, 40% Cap & Real Token Lock for All 3 Guarantors
         _verifyGuarantorsQuorum(
             invoiceId,
             borrower,
@@ -244,8 +308,11 @@ contract KendraEscrow is ReentrancyGuard {
         uint256 mdrFee = (principal * WHOLESALER_MDR_BPS) / 10000;
         netSupplierPayout = principal - mdrFee; // 98.5%
 
-        // Pull principal funding from Relayer / Capital Pool
+        // Pull principal funding from Funder (Relayer / Capital Pool)
         require(bdtcToken.transferFrom(msg.sender, address(this), principal), "KendraEscrow: PRINCIPAL_FUNDING_FAILED");
+
+        // Credit wholesaler MDR fee to explicit on-chain bailout reserve pool
+        bailoutReserveBalance += mdrFee;
 
         // Pay supplier directly (0% borrower diversion risk)
         require(bdtcToken.transfer(supplier, netSupplierPayout), "KendraEscrow: SUPPLIER_PAYOUT_FAILED");
@@ -255,6 +322,7 @@ contract KendraEscrow is ReentrancyGuard {
             invoiceId: invoiceId,
             borrower: borrower,
             supplier: supplier,
+            funder: msg.sender,
             principal: principal,
             grossRepayment: grossRepayment,
             amountRepaid: 0,
@@ -306,6 +374,14 @@ contract KendraEscrow is ReentrancyGuard {
         uint256[3] calldata guarantorStakes,
         bytes[4] calldata quorumSignatures
     ) internal {
+        // Reject duplicate guarantors so a single wallet cannot split stakes across 3 slots to bypass 40% cap
+        require(
+            guarantors[0] != guarantors[1] &&
+            guarantors[1] != guarantors[2] &&
+            guarantors[0] != guarantors[2],
+            "KendraEscrow: DUPLICATE_GUARANTOR"
+        );
+
         uint256 totalStaked = 0;
         uint256 maxAllowedStake = (grossRepayment * MAX_STAKE_CAP_BPS) / 10000;
 
@@ -327,6 +403,19 @@ contract KendraEscrow is ReentrancyGuard {
             address expected = agentSessionSigner[guarantor] != address(0) ? agentSessionSigner[guarantor] : guarantor;
             require(recovered == expected, "INVALID_GUARANTOR_EIP712_SIGNATURE");
 
+            // Lock real BDTc collateral from pre-deposited vault or direct guarantor transferFrom
+            if (guarantorAvailableCollateral[guarantor] >= stake) {
+                guarantorAvailableCollateral[guarantor] -= stake;
+            } else {
+                uint256 deficit = stake - guarantorAvailableCollateral[guarantor];
+                guarantorAvailableCollateral[guarantor] = 0;
+                require(
+                    bdtcToken.transferFrom(guarantor, address(this), deficit),
+                    "KendraEscrow: INSUFFICIENT_GUARANTOR_COLLATERAL"
+                );
+            }
+            collateralLockedAmounts[invoiceId][i] = stake;
+
             totalStaked += stake;
             emit CollateralLocked(invoiceId, guarantor, stake);
         }
@@ -339,36 +428,58 @@ contract KendraEscrow is ReentrancyGuard {
     // ==============================================================================
 
     /**
-     * @notice Sweeps daily MFS repayments into the escrow vault and distributes 1.0% APR yield upon full settlement.
+     * @notice Sweeps daily MFS repayments into escrow, unlocks real peer collateral,
+     * pays 1.0% APR peer yield, and returns principal + net interest to the capital funder.
      */
     function repayFacility(bytes32 invoiceId, uint256 amount) external nonReentrant {
         Facility storage fac = facilities[invoiceId];
         require(fac.status == FacilityStatus.ACTIVE, "KendraEscrow: FACILITY_NOT_ACTIVE");
         require(amount > 0, "KendraEscrow: ZERO_REPAYMENT");
 
-        fac.amountRepaid += amount;
-        require(bdtcToken.transferFrom(msg.sender, address(this), amount), "KendraEscrow: REPAYMENT_TRANSFER_FAILED");
+        uint256 remaining = fac.grossRepayment - fac.amountRepaid;
+        uint256 acceptedAmount = amount > remaining ? remaining : amount;
+        require(acceptedAmount > 0, "KendraEscrow: ALREADY_SETTLED");
 
-        emit RepaymentReceived(invoiceId, msg.sender, amount, fac.amountRepaid);
+        fac.amountRepaid += acceptedAmount;
+        require(
+            bdtcToken.transferFrom(msg.sender, address(this), acceptedAmount),
+            "KendraEscrow: REPAYMENT_TRANSFER_FAILED"
+        );
+
+        emit RepaymentReceived(invoiceId, msg.sender, acceptedAmount, fac.amountRepaid);
 
         // Check if fully settled
         if (fac.amountRepaid >= fac.grossRepayment) {
             fac.status = FacilityStatus.REPAID;
 
-            // Distribute 1.0% APR annualized yield to guarantors proportional to their stake
+            uint256 totalYieldPaid = 0;
+
+            // Unlock locked peer collateral and distribute 1.0% APR annualized yield
             for (uint256 i = 0; i < 3; i++) {
                 address guarantor = fac.guarantors[i];
                 uint256 stake = fac.guarantorStakes[i];
+                uint256 locked = collateralLockedAmounts[invoiceId][i];
+                if (locked > 0) {
+                    collateralLockedAmounts[invoiceId][i] = 0;
+                    guarantorAvailableCollateral[guarantor] += locked;
+                }
 
                 // Yield = stake * 1.0% * (tenorDays / 365)
                 uint256 yieldAmount = (stake * PEER_YIELD_APR_BPS * fac.tenorDays) / (10000 * 365);
-                if (yieldAmount > 0 && bdtcToken.balanceOf(address(this)) >= yieldAmount) {
-                    bool sent = bdtcToken.transfer(guarantor, yieldAmount);
-                    require(sent, "KendraEscrow: YIELD_TRANSFER_FAILED");
+                if (yieldAmount > 0) {
+                    require(bdtcToken.transfer(guarantor, yieldAmount), "KendraEscrow: YIELD_TRANSFER_FAILED");
                     totalYieldEarned[guarantor] += yieldAmount;
+                    totalYieldPaid += yieldAmount;
                 }
 
                 emit CollateralUnlocked(invoiceId, guarantor, stake, yieldAmount);
+            }
+
+            // Return principal + net protocol interest back to the original funder (zero trapped capital)
+            uint256 funderReturn = fac.amountRepaid > totalYieldPaid ? fac.amountRepaid - totalYieldPaid : 0;
+            if (funderReturn > 0) {
+                require(bdtcToken.transfer(fac.funder, funderReturn), "KendraEscrow: CAPITAL_RETURN_FAILED");
+                emit CapitalReturnedToFunder(invoiceId, fac.funder, funderReturn);
             }
 
             // Expand borrower dynamic credit ceiling by +15% (1500 bps)
@@ -384,7 +495,7 @@ contract KendraEscrow is ReentrancyGuard {
 
     /**
      * @notice Triggers emergency flash bailout for exogenous weather shocks (e.g. Dhaka monsoon flooding).
-     * Unlocks peer collateral without slashing reputation.
+     * Unlocks 100% of peer collateral without slashing and reimburses the funder from the bailout reserve.
      */
     function triggerBesleyCoateBailout(bytes32 invoiceId) external nonReentrant onlyRelayer {
         Facility storage fac = facilities[invoiceId];
@@ -392,9 +503,25 @@ contract KendraEscrow is ReentrancyGuard {
 
         fac.status = FacilityStatus.BAILED_OUT;
 
-        // Unlock peer social collateral without slashing
+        // Unlock peer collateral intact without slashing
         for (uint256 i = 0; i < 3; i++) {
+            uint256 locked = collateralLockedAmounts[invoiceId][i];
+            if (locked > 0) {
+                collateralLockedAmounts[invoiceId][i] = 0;
+                guarantorAvailableCollateral[fac.guarantors[i]] += locked;
+            }
             emit CollateralUnlocked(invoiceId, fac.guarantors[i], fac.guarantorStakes[i], 0);
+        }
+
+        // Reimburse funder from collected repayments + funded on-chain bailout reserve
+        uint256 principalShortfall = fac.principal > fac.amountRepaid ? fac.principal - fac.amountRepaid : 0;
+        uint256 reserveCover = principalShortfall <= bailoutReserveBalance ? principalShortfall : bailoutReserveBalance;
+        bailoutReserveBalance -= reserveCover;
+
+        uint256 funderPayout = fac.amountRepaid + reserveCover;
+        if (funderPayout > 0) {
+            require(bdtcToken.transfer(fac.funder, funderPayout), "KendraEscrow: BAILOUT_PAYOUT_FAILED");
+            emit ReserveReimbursementPaid(invoiceId, fac.funder, reserveCover);
         }
 
         emit BesleyCoateBailoutTriggered(invoiceId, fac.borrower, "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK");

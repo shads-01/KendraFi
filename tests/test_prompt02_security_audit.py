@@ -425,8 +425,18 @@ def test_shared_test_vector_cross_runtime():
     console.log(sig);
     """
 
+    import glob
+    import shutil
+    node_bin = shutil.which("node")
+    if not node_bin:
+        candidates = sorted(
+            glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright-go", "*", "node.exe")),
+            reverse=True,
+        )
+        node_bin = candidates[0] if candidates else "node"
+
     res = subprocess.run(
-        ["node", "-e", node_eval_script],
+        [node_bin, "-e", node_eval_script],
         capture_output=True,
         text=True,
         check=True,

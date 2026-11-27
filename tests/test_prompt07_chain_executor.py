@@ -239,16 +239,27 @@ def test_serverless_nonce_manager_monotonic_increments(relayer):
 # 4. HONEST RELAYER & REPLAY BADGING
 # ==============================================================================
 
+def test_eoa_address_rejected_by_contract_code_check():
+    """Verifies KendraChainRelayer.has_deployed_contract rejects EOAs with zero bytecode."""
+    relayer_eoa = KendraChainRelayer(
+        rpc_url="http://127.0.0.1:9999",
+        escrow_address="0x5aAdFB43eF8dAF45DD80F4676345b7676f1D70e3",
+        chain_id=84532,
+    )
+    assert relayer_eoa.has_deployed_contract() is False
+    assert relayer_eoa.can_broadcast_live() is False
+
+
 def test_execute_onchain_escrow_replay_mode(relayer):
     """
-    Verifies execute_onchain_escrow in offline/replay mode.
-    Asserts tx_mode is REPLAY_OF_VERIFIED_TESTNET_TX with verified badging.
+    Verifies execute_onchain_escrow in honest offline simulation mode when no deployed
+    testnet tx receipt exists (never fabricates a verified tx_hash).
     """
     invoice_id = "INV-2026-DHAKA-001"
     borrower = "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
     supplier = "0x71c0000000000000000000000000000000000a91"
 
-    # Force disconnected mode to test replay fallback
+    # Force disconnected mode to test offline fallback
     relayer.w3 = Web3(Web3.HTTPProvider("http://127.0.0.1:9999"))
 
     res = relayer.execute_onchain_escrow(
@@ -260,18 +271,20 @@ def test_execute_onchain_escrow_replay_mode(relayer):
         tenor_days=30,
     )
 
-    assert res["tx_mode"] == "REPLAY_OF_VERIFIED_TESTNET_TX"
+    assert res["tx_mode"] == "OFFLINE_SIMULATION"
     assert res["status"] == "SUCCESS"
     assert res["quorum_count"] == 4
     assert res["principal_bdt"] == 45000.00
     assert res["net_supplier_payout_bdt"] == 44325.00  # 98.5%
     assert res["mdr_fee_bdt"] == 675.00               # 1.5%
-    assert "0x" in res["tx_hash"]
-    assert "[REPLAY OF VERIFIED TESTNET TX]" in res["badge"]
+    assert res["tx_hash"] is None
+    assert res["explorer_url"] is None
+    assert res["simulation_id"].startswith("SIM-ESCROW-")
+    assert "[OFFLINE SIMULATION]" in res["badge"]
 
 
 def test_execute_onchain_repayment_sweep_replay_mode(relayer):
-    """Verifies execute_onchain_repayment_sweep with 1.0% APR peer yield badging."""
+    """Verifies execute_onchain_repayment_sweep in honest offline simulation mode."""
     invoice_id = "INV-2026-DHAKA-001"
 
     relayer.w3 = Web3(Web3.HTTPProvider("http://127.0.0.1:9999"))
@@ -280,22 +293,24 @@ def test_execute_onchain_repayment_sweep_replay_mode(relayer):
         amount_bdt=45462.33,
     )
 
-    assert res["tx_mode"] == "REPLAY_OF_VERIFIED_TESTNET_TX"
+    assert res["tx_mode"] == "OFFLINE_SIMULATION"
     assert res["status"] == "SUCCESS"
+    assert res["tx_hash"] is None
     assert res["amount_repaid_bdt"] == 45462.33
     assert res["peer_yield_apr_bps"] == 100
-    assert "[REPLAY OF VERIFIED TESTNET TX]" in res["badge"]
+    assert "[OFFLINE SIMULATION]" in res["badge"]
 
 
 def test_execute_onchain_monsoon_bailout_replay_mode(relayer):
-    """Verifies execute_onchain_monsoon_bailout for covariant shock."""
+    """Verifies execute_onchain_monsoon_bailout for covariant shock in honest offline mode."""
     invoice_id = "INV-2026-DHAKA-001"
 
     relayer.w3 = Web3(Web3.HTTPProvider("http://127.0.0.1:9999"))
     res = relayer.execute_onchain_monsoon_bailout(invoice_id=invoice_id)
 
-    assert res["tx_mode"] == "REPLAY_OF_VERIFIED_TESTNET_TX"
+    assert res["tx_mode"] == "OFFLINE_SIMULATION"
     assert res["status"] == "SUCCESS"
+    assert res["tx_hash"] is None
     assert res["bailout_reason"] == "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"
 
 
@@ -312,8 +327,9 @@ def test_execute_onchain_adversarial_log_replay_mode(relayer):
         reason=reason,
     )
 
-    assert res["tx_mode"] == "REPLAY_OF_VERIFIED_TESTNET_TX"
+    assert res["tx_mode"] == "OFFLINE_SIMULATION"
     assert res["status"] == "SUCCESS"
+    assert res["tx_hash"] is None
     assert res["invalid_supplier"] == Web3.to_checksum_address(invalid_supplier)
     assert res["reason"] == reason
 
@@ -400,7 +416,7 @@ def test_live_anvil_escrow_execution_and_repayment():
         h_wl = w3.eth.send_raw_transaction(signed_wl.raw_transaction)
         w3.eth.wait_for_transaction_receipt(h_wl)
 
-        # Approve BDTc for Escrow from Relayer
+        # Approve BDTc for Escrow from Relayer & fund bailout reserve
         tx_app = bdtc_contract.functions.approve(escrow_addr, 2**256 - 1).build_transaction({
             "from": deployer_acct.address,
             "nonce": w3.eth.get_transaction_count(deployer_acct.address, "pending"),
@@ -408,8 +424,25 @@ def test_live_anvil_escrow_execution_and_repayment():
             "gasPrice": w3.eth.gas_price,
         })
         signed_app = w3.eth.account.sign_transaction(tx_app, deployer_key)
-        h_app = w3.eth.send_raw_transaction(signed_app.raw_transaction)
-        w3.eth.wait_for_transaction_receipt(h_app)
+        w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_app.raw_transaction))
+
+        # Deposit real ERC-20 guarantor collateral so on-chain lock succeeds
+        borrower_acct = Account.from_key(DEFAULT_AGENT_KEYS["AGT-01"])
+        borrower_addr = borrower_acct.address
+        guarantor_addrs = [
+            Account.from_key(DEFAULT_AGENT_KEYS["AGT-04"]).address,
+            Account.from_key(DEFAULT_AGENT_KEYS["AGT-02"]).address,
+            Account.from_key(DEFAULT_AGENT_KEYS["AGT-03"]).address,
+        ]
+        for g_addr in guarantor_addrs:
+            tx_dep = escrow_contract.functions.depositCollateral(g_addr, to_bdtc_wei(50000.0)).build_transaction({
+                "from": deployer_acct.address,
+                "nonce": w3.eth.get_transaction_count(deployer_acct.address, "pending"),
+                "gas": 200000,
+                "gasPrice": w3.eth.gas_price,
+            })
+            signed_dep = w3.eth.account.sign_transaction(tx_dep, deployer_key)
+            w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_dep.raw_transaction))
 
         # 4. Initialize Relayer on Anvil RPC
         live_relayer = KendraChainRelayer(
@@ -419,16 +452,6 @@ def test_live_anvil_escrow_execution_and_repayment():
             bdtc_address=bdtc_addr,
             chain_id=31337,  # Anvil chainId
         )
-
-        # Setup agent wallets
-        borrower_acct = Account.from_key(DEFAULT_AGENT_KEYS["AGT-01"])
-        borrower_addr = borrower_acct.address
-
-        guarantor_addrs = [
-            Account.from_key(DEFAULT_AGENT_KEYS["AGT-04"]).address,
-            Account.from_key(DEFAULT_AGENT_KEYS["AGT-02"]).address,
-            Account.from_key(DEFAULT_AGENT_KEYS["AGT-03"]).address,
-        ]
 
         # 5. Execute On-Chain Escrow Live
         invoice_id = "INV-LIVE-DHAKA-001"

@@ -1,5 +1,5 @@
 {
-  "benchmark_label": "Empirical Synthetic Karwan Bazar Monte Carlo Backtest (1,000 Kendras / 5,000 Merchants) - benchmarked against WeBank's published +12% FATE Hetero-LR AUC uplift.",
+  "benchmark_label": "Empirical Synthetic Karwan Bazar Monte Carlo Backtest (1,000 Kendras / 5,000 Merchants) - GroupKFold out-of-sample validated vs WeBank +12% FATE target.",
   "scientific_citations": [
     "WeBank FATE (Federated AI Technology Enabler) IEEE P3652.1 Published Benchmark (+12% AUC Uplift in Micro-Enterprise Underwriting)",
     "Ghatak, M. (1999) 'Group Lending, Local Information and Peer Selection', Journal of Development Economics",
@@ -11,6 +11,7 @@
     "merchants_count": 5000,
     "train_merchants": 4000,
     "test_merchants": 1000,
+    "monsoon_shock_prob_pct": 10.0,
     "ground_truth_test_defaults": 367,
     "test_default_rate_pct": 36.7
   },
@@ -41,6 +42,63 @@
     "net_bank_loss_reduction_pct": 60.76,
     "brier_error_reduction_pct": 33.71
   },
+  "cross_validation_5fold": {
+    "method": "5-Fold GroupKFold (Cluster-Isolated Kendras)",
+    "solo_roc_auc_mean": 0.7411,
+    "solo_roc_auc_std": 0.0195,
+    "kendra_roc_auc_mean": 0.8795,
+    "kendra_roc_auc_std": 0.0118,
+    "solo_pr_auc_mean": 0.6484,
+    "kendra_pr_auc_mean": 0.832,
+    "confusion_matrix_test": {
+      "tn": 538,
+      "fp": 95,
+      "fn": 99,
+      "tp": 268
+    }
+  },
+  "monsoon_stress_scenarios": [
+    {
+      "shock_pct": 5,
+      "solo_auc": 0.761,
+      "kendra_auc": 0.8885,
+      "auc_uplift_pct": 16.76,
+      "solo_net_loss_pct": 25.29,
+      "kendra_net_loss_pct": 9.82,
+      "npl_reduction_pct": 61.18,
+      "peer_absorption_pct": 26.25
+    },
+    {
+      "shock_pct": 10,
+      "solo_auc": 0.719,
+      "kendra_auc": 0.8769,
+      "auc_uplift_pct": 21.96,
+      "solo_net_loss_pct": 27.21,
+      "kendra_net_loss_pct": 10.68,
+      "npl_reduction_pct": 60.76,
+      "peer_absorption_pct": 31.31
+    },
+    {
+      "shock_pct": 20,
+      "solo_auc": 0.7426,
+      "kendra_auc": 0.8638,
+      "auc_uplift_pct": 16.32,
+      "solo_net_loss_pct": 28.4,
+      "kendra_net_loss_pct": 10.25,
+      "npl_reduction_pct": 63.89,
+      "peer_absorption_pct": 42.45
+    },
+    {
+      "shock_pct": 35,
+      "solo_auc": 0.7271,
+      "kendra_auc": 0.8533,
+      "auc_uplift_pct": 17.34,
+      "solo_net_loss_pct": 27.29,
+      "kendra_net_loss_pct": 11.28,
+      "npl_reduction_pct": 58.66,
+      "peer_absorption_pct": 38.89
+    }
+  ],
   "feature_importance_ranking": [
     {
       "feature": "besley_coate_peer_stake_share",

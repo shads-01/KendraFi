@@ -191,9 +191,14 @@ class EscrowExecutionResult(BaseModel):
     dscr: float = Field(..., ge=0.0, description="Deterministic ACT/365 Debt Service Coverage Ratio (1.6800 for AGT-01)")
     gross_repayment_bdt: float = Field(..., gt=0.0, description="Gross repayment obligation including 12.5% ACT/365 interest (45,462.33 BDT)")
     net_supplier_payout_bdt: float = Field(..., gt=0.0, description="Net capital delivered to supplier after 1.5% MDR deduction (44,325.00 BDTc)")
-    tx_mode: Literal["LIVE_RPC_BROADCAST", "REPLAY_OF_VERIFIED_TESTNET_TX"] = Field(
+    tx_mode: Literal[
+        "LIVE_RPC_BROADCAST",
+        "REPLAY_OF_VERIFIED_TESTNET_TX",
+        "OFFLINE_SIMULATION",
+        "ONCHAIN_ERROR",
+    ] = Field(
         ...,
-        description="Execution mode flag ensuring full transparency on whether live Base Sepolia RPC was used or a verified deterministic receipt"
+        description="Execution mode flag ensuring full transparency on whether live Base Sepolia RPC succeeded, a verified testnet receipt was replayed, or execution ran offline/errored"
     )
     tx_hash: Optional[str] = Field(None, description="Blockchain transaction hash (0x...)")
     blockscout_url: Optional[str] = Field(None, description="Blockscout explorer link for transaction verification")
@@ -201,11 +206,43 @@ class EscrowExecutionResult(BaseModel):
 
 class ExecuteScenarioRequest(BaseModel):
     """
-    API payload for executing a multi-agent scenario.
+    API payload for executing a multi-agent scenario or custom live Bangla/English restock request.
     """
-    scenario: Literal["SCENARIO_A_VALID", "SCENARIO_B_REDTEAM", "SCENARIO_C_SYBIL_WASH"] = Field(
+    scenario: Literal[
+        "SCENARIO_A_VALID",
+        "SCENARIO_B_REDTEAM",
+        "SCENARIO_C_SYBIL_WASH",
+        "CUSTOM_LIVE",
+    ] = Field(
         ...,
-        description="Demo scenario identifier"
+        description="Demo scenario identifier or CUSTOM_LIVE for unseen user input",
+    )
+    custom_text: Optional[str] = Field(
+        default=None,
+        max_length=1500,
+        description="Live Bangla/English voice note or invoice text for Tier-0 AI extraction",
+    )
+    borrower_agent_id: Optional[str] = Field(
+        default="AGT-01",
+        pattern=AGENT_ID_REGEX,
+        description="Target borrower node (AGT-01..AGT-05)",
+    )
+    supplier_id: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional supplier ID override",
+    )
+    amount_bdt: Optional[float] = Field(
+        default=None,
+        gt=0.0,
+        le=500000.0,
+        description="Optional loan principal override in BDT",
+    )
+    tenor_days: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=180,
+        description="Optional repayment duration override in days",
     )
 
 
@@ -223,6 +260,32 @@ class RepaymentSweepRequest(BaseModel):
     """
     facility_id: str = Field(..., min_length=4, description="Unique facility or invoice identifier")
     amount_bdt: float = Field(default=45462.33, gt=0.0, description="Amount to be swept in BDT")
+
+
+class MFSWebhookRequest(BaseModel):
+    """
+    External Mobile Financial Service (bKash / Nagad / Rocket) settlement webhook payload.
+    Enforces cryptographic provider HMAC verification and persistent DB idempotency.
+    """
+    provider: Literal["BKASH", "NAGAD", "ROCKET"] = Field(default="BKASH")
+    provider_tx_id: str = Field(..., min_length=4, max_length=64, description="Unique MFS transaction reference")
+    facility_id: str = Field(..., min_length=4, description="Target KendraFi on-chain invoice/facility ID")
+    borrower_agent_id: str = Field(default="AGT-01", pattern=AGENT_ID_REGEX)
+    amount_bdt: float = Field(..., gt=0.0, le=500000.0)
+    msisdn_masked: str = Field(default="017XX-XXX890", max_length=32)
+
+
+class MerchantAppealRequest(BaseModel):
+    """
+    Shopkeeper appeal / second-look peer review submission for held loan requests.
+    Security blocks (prompt injection, unverified KYB wallet) remain non-overridable.
+    """
+    facility_id: str = Field(..., min_length=4, max_length=64)
+    borrower_agent_id: str = Field(default="AGT-01", pattern=AGENT_ID_REGEX)
+    block_reason: str = Field(..., min_length=3, max_length=300)
+    appeal_reason: str = Field(..., min_length=5, max_length=800)
+    evidence_note: str = Field(default="Physical khata daily ledger attached at neighborhood hub", max_length=500)
+    simulate_peer_vote: bool = Field(default=False, description="Optionally run simulated 2-of-3 peer guarantor review")
 
 
 class ZeroTrustInterceptLog(BaseModel):

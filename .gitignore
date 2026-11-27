@@ -53,6 +53,11 @@ yarn-error.log*
 # Local database backups (restore-test dumps - see docs/runbooks/backups.md)
 backups/
 
+# Runtime SQLite state (MFS webhooks / facility ledger / appeals) — created at runtime
+api/data/kendra_state.db
+api/data/*.db-wal
+api/data/*.db-shm
+
 # Test artifacts
 test-results/
 

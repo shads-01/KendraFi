@@ -5,7 +5,18 @@ import { BacktestScreen } from "@/components/BacktestScreen";
 import { CommandCenterScreen } from "@/components/CommandCenterScreen";
 import { Icon } from "@/components/Icons";
 import { OverviewScreen } from "@/components/OverviewScreen";
-import { SCENARIOS, type ScenarioId, type ViewId } from "@/data/kendraData";
+import {
+  SCENARIOS,
+  type CustomLoanPayload,
+  type LiveAppealResult,
+  type LiveChainReceipt,
+  type LiveLedgerSummary,
+  type LivePeerVote,
+  type LiveSignerProof,
+  type ScenarioId,
+  type UiLang,
+  type ViewId,
+} from "@/data/kendraData";
 import AuthNav from "@/components/AuthNav";
 import SmoothScroll from "@/components/SmoothScroll";
 
@@ -19,11 +30,16 @@ export default function HomePage() {
   const [view, setView] = useState<ViewId>("overview");
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
   const [scenario, setScenario] = useState<ScenarioId>("valid");
+  const [lang, setLang] = useState<UiLang>("en");
   const [executionStep, setExecutionStep] = useState<number>(0);
   const [repaidSweep, setRepaidSweep] = useState<boolean>(false);
   const [isSweeping, setIsSweeping] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [toast, setToast] = useState<string>("");
+  const [liveReceipts, setLiveReceipts] = useState<Partial<Record<ScenarioId, LiveChainReceipt>>>({});
+  const [customReceipt, setCustomReceipt] = useState<LiveChainReceipt | undefined>(undefined);
+  const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
+  const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
   const timersRef = useRef<number[]>([]);
 
   const clearTimers = () => {
@@ -57,12 +73,18 @@ export default function HomePage() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     }
+    if (next === "command" && !liveReceipts[scenario] && executionStep === 0) {
+      void runChoreographedScenario(scenario);
+    }
   };
 
-  const runChoreographedScenario = (target: ScenarioId) => {
+  const runChoreographedScenario = async (target: ScenarioId) => {
     clearTimers();
+    setIsCustomActive(false);
     setScenario(target);
     if (target !== "valid") {
+      setRepaidSweep(false);
+    } else {
       setRepaidSweep(false);
     }
     setIsSweeping(false);
@@ -72,61 +94,442 @@ export default function HomePage() {
     }
     setMobileMenuOpen(false);
 
-    // Synchronize with Next.js backend state machine in the background
     const scenarioApiMap: Record<ScenarioId, string> = {
       valid: "SCENARIO_A_VALID",
       blocked: "SCENARIO_B_REDTEAM",
       bailout: "SCENARIO_C_SYBIL_WASH",
     };
-    void fetch("/api/kendra/execute", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scenario: scenarioApiMap[target] }),
-    }).catch(() => {
-      // Non-blocking fallback: UI choreography proceeds smoothly
-    });
 
-    // Step-by-step causal FSM progression (340ms per stage)
+    // Start stage progression cleanly while waiting for backend + Base Sepolia RPC
     setExecutionStep(1);
     const maxStage = target === "blocked" ? 2 : 4;
-
     for (let step = 2; step <= maxStage; step += 1) {
       const id = window.setTimeout(
         () => {
-          setExecutionStep(step);
+          setExecutionStep((prev) => (prev > 0 ? step : prev));
         },
-        (step - 1) * 340,
+        (step - 1) * 320,
       );
       timersRef.current.push(id);
     }
 
-    const finishId = window.setTimeout(
-      () => {
-        setExecutionStep(0);
-        setToast(SCENARIOS[target].outcomeHeadline);
-      },
-      maxStage * 340 + 180,
-    );
-    timersRef.current.push(finishId);
+    const minAnimDelay = new Promise<void>((resolve) => {
+      const id = window.setTimeout(resolve, maxStage * 320 + 120);
+      timersRef.current.push(id);
+    });
+
+    let receipt: LiveChainReceipt | null = null;
+    try {
+      const res = await fetch("/api/kendra/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario: scenarioApiMap[target] }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        const errMsg =
+          data?.error?.message ||
+          (typeof data?.error === "string" ? data.error : null) ||
+          `HTTP ${res.status} calling /api/kendra/execute`;
+        receipt = {
+          facilityId: "",
+          txMode: "ONCHAIN_ERROR",
+          txHash: null,
+          blockNumber: 0,
+          explorerUrl: null,
+          error: errMsg,
+        };
+      } else {
+        const txRes = (data.tx_result || data.bailout_result || {}) as Record<string, unknown>;
+        const facilityId =
+          (data.facility_id as string) ||
+          (txRes.facility_id as string) ||
+          (target === "valid"
+            ? "INV-2026-DHAKA-001"
+            : target === "blocked"
+              ? "INV-REDTEAM-002"
+              : "INV-MONSOON-003");
+        const txHash = (txRes.tx_hash as string | null) ?? (data.tx_hash as string | null) ?? null;
+        const explorerUrl =
+          (txRes.explorer_url as string | null) ?? (data.blockscout_url as string | null) ?? null;
+        const txMode =
+          (txRes.tx_mode as string) || (data.tx_mode as string) || "OFFLINE_SIMULATION";
+        const signerProofs = Array.isArray(txRes.signer_proofs)
+          ? (txRes.signer_proofs as LiveSignerProof[])
+          : undefined;
+        const errText =
+          (txRes.error as string | undefined) ||
+          (txRes.status === "FAILED" ? "On-chain transaction failed" : undefined);
+
+        receipt = {
+          facilityId,
+          txMode,
+          txHash,
+          simulationId:
+            typeof txRes.simulation_id === "string" ? txRes.simulation_id : undefined,
+          blockNumber: typeof txRes.block_number === "number" ? txRes.block_number : 0,
+          gasUsed: typeof txRes.gas_used === "number" ? txRes.gas_used : undefined,
+          explorerUrl,
+          badge: typeof txRes.badge === "string" ? txRes.badge : undefined,
+          note: typeof txRes.note === "string" ? txRes.note : undefined,
+          error: errText,
+          contractAddress:
+            typeof txRes.contract_address === "string" ? txRes.contract_address : undefined,
+          dscr: typeof data.dscr === "number" ? data.dscr : undefined,
+          netSupplierPayoutBdt:
+            typeof txRes.net_supplier_payout_bdt === "number"
+              ? txRes.net_supplier_payout_bdt
+              : typeof data.net_supplier_payout_bdt === "number"
+                ? data.net_supplier_payout_bdt
+                : undefined,
+          mdrFeeBdt: typeof txRes.mdr_fee_bdt === "number" ? txRes.mdr_fee_bdt : undefined,
+          grossRepaymentBdt:
+            typeof txRes.gross_repayment_bdt === "number"
+              ? txRes.gross_repayment_bdt
+              : typeof data.gross_repayment_bdt === "number"
+                ? data.gross_repayment_bdt
+                : undefined,
+          signerProofs,
+          ledger: (data.ledger as LiveLedgerSummary | undefined) ?? undefined,
+        };
+      }
+    } catch (err) {
+      receipt = {
+        facilityId: "",
+        txMode: "ONCHAIN_ERROR",
+        txHash: null,
+        blockNumber: 0,
+        explorerUrl: null,
+        error: err instanceof Error ? err.message : "Network error connecting to KendraFi API",
+      };
+    }
+
+    await minAnimDelay;
+    if (receipt) {
+      const finalized = receipt;
+      setLiveReceipts((prev) => ({ ...prev, [target]: finalized }));
+      setToast(finalized.error ? `Execution failed: ${finalized.error}` : SCENARIOS[target].outcomeHeadline);
+    }
+    setExecutionStep(0);
   };
 
-  const handleRunRepaySweep = () => {
+  const runCustomLiveRequest = async (input: CustomLoanPayload) => {
+    clearTimers();
+    setIsCustomActive(true);
+    setRepaidSweep(false);
+    setIsSweeping(false);
+    if (view !== "command") {
+      setNavDirection(VIEW_INDEX.command >= VIEW_INDEX[view] ? "forward" : "backward");
+      setView("command");
+    }
+    setMobileMenuOpen(false);
+
+    setExecutionStep(1);
+    for (let step = 2; step <= 4; step += 1) {
+      const id = window.setTimeout(
+        () => {
+          setExecutionStep((prev) => (prev > 0 ? step : prev));
+        },
+        (step - 1) * 280,
+      );
+      timersRef.current.push(id);
+    }
+
+    const minAnimDelay = new Promise<void>((resolve) => {
+      const id = window.setTimeout(resolve, 4 * 280 + 100);
+      timersRef.current.push(id);
+    });
+
+    let receipt: LiveChainReceipt;
+    try {
+      const res = await fetch("/api/kendra/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenario: "CUSTOM_LIVE",
+          custom_text: input.customText,
+          borrower_agent_id: input.borrowerAgentId || "AGT-01",
+          ...(input.supplierId ? { supplier_id: input.supplierId } : {}),
+          ...(typeof input.amountBdt === "number" && input.amountBdt > 0
+            ? { amount_bdt: input.amountBdt }
+            : {}),
+          ...(typeof input.tenorDays === "number" && input.tenorDays > 0
+            ? { tenor_days: input.tenorDays }
+            : {}),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        const errMsg =
+          data?.error?.message ||
+          (typeof data?.error === "string" ? data.error : null) ||
+          `HTTP ${res.status} calling /api/kendra/execute`;
+        receipt = {
+          facilityId: "",
+          isCustomLive: true,
+          customText: input.customText,
+          status: "BLOCKED_ADVERSARIAL",
+          txMode: "ONCHAIN_ERROR",
+          txHash: null,
+          blockNumber: 0,
+          explorerUrl: null,
+          error: errMsg,
+        };
+      } else {
+        const txRes = (data.tx_result || {}) as Record<string, unknown>;
+        const intent = (data.extracted_intent || {}) as Record<string, unknown>;
+        const intercept = (data.intercept_log || {}) as Record<string, unknown>;
+        const zk = (data.zk_proof || {}) as Record<string, unknown>;
+        const rawVotes = Array.isArray(data.peer_votes)
+          ? (data.peer_votes as LivePeerVote[])
+          : undefined;
+        const signerProofs = Array.isArray(txRes.signer_proofs)
+          ? (txRes.signer_proofs as LiveSignerProof[])
+          : undefined;
+        const statusStr = typeof data.status === "string" ? data.status : "SUCCESS";
+        const reasonStr =
+          (typeof intercept.reason === "string" ? intercept.reason : undefined) ||
+          (typeof data.error === "string" ? data.error : undefined);
+
+        receipt = {
+          facilityId: (data.facility_id as string) || (txRes.facility_id as string) || "INV-CUSTOM",
+          isCustomLive: true,
+          customText: input.customText,
+          status: statusStr,
+          perceptionSource:
+            typeof data.perception_source === "string" ? data.perception_source : "BANGLA_NLP_SANDBOX",
+          rawOcrText: typeof intent.raw_ocr_text === "string" ? intent.raw_ocr_text : input.customText,
+          supplierName: typeof intent.supplier_id === "string" ? intent.supplier_id : "MEGHNA-01",
+          principalBdt:
+            typeof data.principal_bdt === "number"
+              ? data.principal_bdt
+              : typeof intent.amount_bdt === "number"
+                ? intent.amount_bdt
+                : 45000,
+          tenorDays:
+            typeof data.tenor_days === "number"
+              ? data.tenor_days
+              : typeof intent.tenor_days === "number"
+                ? intent.tenor_days
+                : 30,
+          dscr: typeof data.dscr === "number" ? data.dscr : undefined,
+          netSupplierPayoutBdt:
+            typeof data.net_supplier_payout_bdt === "number"
+              ? data.net_supplier_payout_bdt
+              : typeof txRes.net_supplier_payout_bdt === "number"
+                ? txRes.net_supplier_payout_bdt
+                : undefined,
+          mdrFeeBdt:
+            typeof txRes.mdr_fee_bdt === "number"
+              ? txRes.mdr_fee_bdt
+              : typeof data.principal_bdt === "number"
+                ? Number((data.principal_bdt * 0.015).toFixed(2))
+                : undefined,
+          grossRepaymentBdt:
+            typeof data.gross_repayment_bdt === "number"
+              ? data.gross_repayment_bdt
+              : typeof txRes.gross_repayment_bdt === "number"
+                ? txRes.gross_repayment_bdt
+                : undefined,
+          zkCommitmentShort:
+            typeof zk.display_short_hex === "string" ? zk.display_short_hex : undefined,
+          peerVotes: rawVotes,
+          signerProofs,
+          interceptReason: reasonStr,
+          txMode: (txRes.tx_mode as string) || "OFFLINE_SIMULATION",
+          txHash: (txRes.tx_hash as string | null) ?? null,
+          simulationId:
+            typeof txRes.simulation_id === "string" ? txRes.simulation_id : undefined,
+          blockNumber: typeof txRes.block_number === "number" ? txRes.block_number : 0,
+          gasUsed: typeof txRes.gas_used === "number" ? txRes.gas_used : undefined,
+          explorerUrl: (txRes.explorer_url as string | null) ?? null,
+          badge: typeof txRes.badge === "string" ? txRes.badge : undefined,
+          error: typeof txRes.error === "string" ? txRes.error : undefined,
+          ledger: (data.ledger as LiveLedgerSummary | undefined) ?? undefined,
+        };
+      }
+    } catch (err) {
+      receipt = {
+        facilityId: "",
+        isCustomLive: true,
+        customText: input.customText,
+        status: "BLOCKED_ADVERSARIAL",
+        txMode: "ONCHAIN_ERROR",
+        txHash: null,
+        blockNumber: 0,
+        explorerUrl: null,
+        error: err instanceof Error ? err.message : "Network error calling custom scenario endpoint",
+      };
+    }
+
+    await minAnimDelay;
+    setCustomReceipt(receipt);
+    setToast(
+      receipt.status === "BLOCKED_ADVERSARIAL"
+        ? `Live request blocked: ${receipt.interceptReason || receipt.error || "Safety gate triggered"}`
+        : receipt.status === "FLASH_BAILOUT_ACTIVE"
+          ? "Circular wash anomaly flagged by Tier-2 entropy gate"
+          : `Live request verified · ৳${(receipt.principalBdt ?? 0).toLocaleString()} (DSCR ${(receipt.dscr ?? 0).toFixed(2)}×)`,
+    );
+    setExecutionStep(0);
+  };
+
+  const handleRunRepaySweep = async () => {
     if (isSweeping || executionStep > 0) return;
     setIsSweeping(true);
 
-    // Call Next.js repayment sweep endpoint
-    void fetch("/api/kendra/repay", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ borrowerId: "AGT-01", days: 30 }),
-    }).catch(() => {});
+    const activeValid = liveReceipts.valid;
+    const facilityId = activeValid?.facilityId || "INV-2026-DHAKA-001";
+    const amountBdt = activeValid?.grossRepaymentBdt ?? 45462.33;
 
-    const id = window.setTimeout(() => {
+    try {
+      const res = await fetch("/api/kendra/repay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ facility_id: facilityId, amount_bdt: amountBdt }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        const errMsg =
+          data?.error?.message ||
+          (typeof data?.error === "string" ? data.error : null) ||
+          `Repayment failed (HTTP ${res.status})`;
+        setToast(errMsg);
+      } else {
+        const tx = (data.onchain_tx || {}) as Record<string, unknown>;
+        const txErr =
+          typeof tx.error === "string"
+            ? tx.error
+            : tx.status === "FAILED"
+              ? "On-chain repayment failed"
+              : undefined;
+        const yieldTotal =
+          typeof data.peer_yield_distribution?.total_yield_distributed_bdtc === "number"
+            ? data.peer_yield_distribution.total_yield_distributed_bdtc
+            : 37.37;
+        setLiveReceipts((prev) => {
+          const existing = prev.valid;
+          if (!existing) return prev;
+          return {
+            ...prev,
+            valid: {
+              ...existing,
+              repayReceipt: {
+                txMode: (tx.tx_mode as string) || "OFFLINE_SIMULATION",
+                txHash: (tx.tx_hash as string | null) ?? null,
+                blockNumber: typeof tx.block_number === "number" ? tx.block_number : 0,
+                gasUsed: typeof tx.gas_used === "number" ? tx.gas_used : undefined,
+                explorerUrl: (tx.explorer_url as string | null) ?? null,
+                badge: typeof tx.badge === "string" ? tx.badge : undefined,
+                totalYieldBdt: yieldTotal,
+                error: txErr,
+              },
+            },
+          };
+        });
+        if (txErr) {
+          setToast(`Repayment on-chain error: ${txErr}`);
+        } else {
+          setRepaidSweep(true);
+          setToast(
+            `30-day repayment complete · ৳${amountBdt.toLocaleString()} collected and ৳${yieldTotal.toFixed(2)} shared with backers`,
+          );
+        }
+      }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Network error calling repayment endpoint");
+    } finally {
       setIsSweeping(false);
-      setRepaidSweep(true);
-      setToast("30-day repayment complete · ৳45,462.33 collected and ৳37.37 shared with backers");
-    }, 900);
-    timersRef.current.push(id);
+    }
+  };
+
+  const handleRecordMfsInstallment = async (
+    provider: "BKASH" | "NAGAD" | "ROCKET",
+    amountBdt: number,
+  ) => {
+    if (isSweeping || executionStep > 0) return;
+    setIsSweeping(true);
+    const activeTarget = isCustomActive ? customReceipt : liveReceipts[scenario];
+    const facilityId = activeTarget?.facilityId || "INV-2026-DHAKA-001";
+    const txRef = `${provider}-${Date.now().toString(36).toUpperCase()}`;
+
+    try {
+      const res = await fetch("/api/kendra/mfs-simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider,
+          provider_tx_id: txRef,
+          facility_id: facilityId,
+          borrower_agent_id: "AGT-01",
+          amount_bdt: amountBdt,
+          msisdn_masked: "017XX-XXX890",
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setToast(data?.error || `MFS sweep error (HTTP ${res.status})`);
+      } else {
+        const ledger = data.ledger as LiveLedgerSummary | undefined;
+        if (ledger) {
+          if (isCustomActive) {
+            setCustomReceipt((prev) => (prev ? { ...prev, ledger } : prev));
+          } else {
+            setLiveReceipts((prev) => {
+              const cur = prev[scenario];
+              return cur ? { ...prev, [scenario]: { ...cur, ledger } } : prev;
+            });
+          }
+          if (ledger.status === "REPAID") {
+            setRepaidSweep(true);
+          }
+          setToast(
+            `${provider} receipt (${txRef}) verified · Paid ৳${ledger.paid_bdt.toLocaleString()} / ৳${ledger.gross_repayment_bdt.toLocaleString()}`,
+          );
+        }
+      }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Network error sending MFS installment");
+    } finally {
+      setIsSweeping(false);
+    }
+  };
+
+  const handleSubmitAppeal = async (payload: {
+    facilityId: string;
+    borrowerAgentId: string;
+    blockReason: string;
+    appealReason: string;
+    evidenceNote: string;
+    simulatePeerVote: boolean;
+  }) => {
+    try {
+      const res = await fetch("/api/kendra/appeal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          facility_id: payload.facilityId,
+          borrower_agent_id: payload.borrowerAgentId,
+          block_reason: payload.blockReason,
+          appeal_reason: payload.appealReason,
+          evidence_note: payload.evidenceNote,
+          simulate_peer_vote: payload.simulatePeerVote,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as LiveAppealResult | null;
+      if (!res.ok || !data) {
+        setToast(`Appeal error (HTTP ${res.status})`);
+        return;
+      }
+      setAppealsByFacility((prev) => ({ ...prev, [payload.facilityId]: data }));
+      setToast(
+        data.overridable
+          ? `Appeal ${data.appeal_id}: ${data.status}`
+          : `Appeal ${data.appeal_id}: Security rule cannot be overridden`,
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Network error submitting appeal");
+    }
   };
 
   const currentScenario = SCENARIOS[scenario];
@@ -211,7 +614,7 @@ export default function HomePage() {
               onClick={() => handleNavigate("overview")}
             >
               <Icon name="grid" size={16} />
-              <span>Overview</span>
+              <span>{lang === "bn" ? "সারসংক্ষেপ" : "Overview"}</span>
             </button>
 
             <button
@@ -221,7 +624,7 @@ export default function HomePage() {
               onClick={() => handleNavigate("command")}
             >
               <Icon name="command" size={16} />
-              <span>Workspace</span>
+              <span>{lang === "bn" ? "ওয়ার্কস্পেস" : "Workspace"}</span>
             </button>
 
             <button
@@ -231,12 +634,31 @@ export default function HomePage() {
               onClick={() => handleNavigate("backtest")}
             >
               <Icon name="chart" size={16} />
-              <span>Risk Study</span>
+              <span>{lang === "bn" ? "ঝুঁকি সমীক্ষা" : "Risk Study"}</span>
             </button>
           </nav>
 
           {/* Live Protocol Status Cluster */}
           <div className="kf-header-status">
+            <div className="kf-mini-seg" role="group" aria-label="Interface language">
+              <button
+                type="button"
+                aria-pressed={lang === "en"}
+                className={lang === "en" ? "is-active" : ""}
+                onClick={() => setLang("en")}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                aria-pressed={lang === "bn"}
+                className={lang === "bn" ? "is-active" : ""}
+                onClick={() => setLang("bn")}
+              >
+                বাং
+              </button>
+            </div>
+
             <button
               type="button"
               className={`kf-fsm-pill is-${currentScenario.tone} ${
@@ -257,13 +679,25 @@ export default function HomePage() {
               >
                 <Icon name="bolt" size={14} />
                 <span>
-                  Open <em className="kf-btn-word">Workspace</em>
+                  {lang === "bn" ? (
+                    <>
+                      খুলুন <em className="kf-btn-word">ওয়ার্কস্পেস</em>
+                    </>
+                  ) : (
+                    <>
+                      Open <em className="kf-btn-word">Workspace</em>
+                    </>
+                  )}
                 </span>
               </button>
             ) : (
               <span className="kf-net-badge">
                 <span className="kf-dot kf-dot--valid" />
-                <span>Base Sepolia</span>
+                <span>
+                  {liveReceipts[scenario]?.txMode === "LIVE_RPC_BROADCAST"
+                    ? "LIVE TESTNET"
+                    : "Base Sepolia"}
+                </span>
               </span>
             )}
 
@@ -285,22 +719,34 @@ export default function HomePage() {
       {/* Active View with Directional Slide & Fade */}
       <div key={view} className={`kf-view-container kf-view-slide-${navDirection}`}>
         {view === "overview" && (
-          <OverviewScreen onNavigate={handleNavigate} onLaunchScenario={runChoreographedScenario} />
+          <OverviewScreen
+            onNavigate={handleNavigate}
+            onLaunchScenario={runChoreographedScenario}
+            lang={lang}
+          />
         )}
 
         {view === "command" && (
           <CommandCenterScreen
             scenario={scenario}
+            lang={lang}
             executionStep={executionStep}
             repaidSweep={repaidSweep}
             isSweeping={isSweeping}
+            liveReceipt={liveReceipts[scenario]}
+            customReceipt={customReceipt}
+            isCustomActive={isCustomActive}
+            appealsByFacility={appealsByFacility}
             onSelectScenario={runChoreographedScenario}
             onReplayScenario={() => runChoreographedScenario(scenario)}
             onRunRepaySweep={handleRunRepaySweep}
+            onRunCustomRequest={runCustomLiveRequest}
+            onRecordMfsInstallment={handleRecordMfsInstallment}
+            onSubmitAppeal={handleSubmitAppeal}
           />
         )}
 
-        {view === "backtest" && <BacktestScreen onNavigate={handleNavigate} />}
+        {view === "backtest" && <BacktestScreen onNavigate={handleNavigate} lang={lang} />}
       </div>
 
       {/* Minimal Sovereign Footer */}

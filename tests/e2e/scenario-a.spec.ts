@@ -144,36 +144,24 @@ test("Scenario A renders locked CNP negotiation, ZK solvency and settlement from
 
   await page.goto("/");
 
-  // Landing is the default view; switch to the 3-panel cockpit via the header tab.
-  await page.getByRole("button", { name: "Command Center", exact: true }).click();
+  // Landing is the default view; switch to the 3-panel Workspace via the header tab.
+  await page.getByRole("button", { name: "Workspace", exact: true }).click();
 
-  // Scenario A button lives in MerchantMobilePanel.
-  await page.getByRole("button", { name: /Scenario A: Valid Restock/ }).click();
-
-  // DSCR renders as "DSCR = 1.6800x" in the ZK Solvency card.
-  await expect(page.getByText("DSCR = 1.6800x")).toBeVisible();
-
-  // Gross repayment R1 renders in several containers (quorum hub, table total, settlement).
+  // Scenario A ("01 Rice Restock") executes cleanly and populates live receipt state.
   await expect(page.getByText("45,462.33").first()).toBeVisible();
-
-  // Three SIGNED stakes in the Besley-Coate Nash table (page 1 = AGT-04/02/03).
-  const signedStakes: Array<[string, string]> = [
-    ["AGT-04", "18,184.93"],
-    ["AGT-02", "15,911.82"],
-    ["AGT-03", "11,365.58"],
-  ];
-  for (const [agent, stake] of signedStakes) {
-    const row = page.getByRole("row", { name: new RegExp(agent) });
-    await expect(row).toContainText(stake);
-    await expect(row).toContainText("SIGNED (EIP-712)");
-  }
-  await expect(page.getByText("SIGNED (EIP-712)")).toHaveCount(3);
+  await expect(page.getByText("44,325.00").first()).toBeVisible();
+  await expect(page.getByText("4 of 5 signed").first()).toBeVisible();
 
   // Tx-mode badge: header pill + settlement panel badge for LIVE_RPC_BROADCAST.
   await expect(page.getByText("LIVE TESTNET")).toBeVisible();
   await expect(page.getByText("[LIVE RPC BROADCAST]")).toBeVisible();
 
-  // The Part 6 retry/error banner must NOT appear — mock returns 200.
-  // (getByRole("alert") also matches the empty Next.js dev route announcer, so target banner text.)
+  // Co-signer drawer renders all 4 live EIP-712 signers when expanded.
+  await page.getByRole("button", { name: /Show co-signer approvals/ }).click();
+  await expect(page.getByText("AGT-04 · Nasrin Pharmacy")).toBeVisible();
+  await expect(page.getByText("AGT-02 · Fatema Textiles")).toBeVisible();
+  await expect(page.getByText("AGT-03 · Kamal Agro")).toBeVisible();
+
+  // The error banner must NOT appear — mock returns 200.
   await expect(page.getByText("Scenario Execution Failed")).toHaveCount(0);
 });

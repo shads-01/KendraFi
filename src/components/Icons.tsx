@@ -23,7 +23,8 @@ export type IconName =
   | "refresh"
   | "sliders"
   | "menu"
-  | "close";
+  | "close"
+  | "mic";
 
 export function Icon({
   name,
@@ -146,6 +147,12 @@ export function Icon({
     ),
     menu: <path d="M4 7h16M4 12h16M4 17h16" />,
     close: <path d="m6.5 6.5 11 11M17.5 6.5l-11 11" />,
+    mic: (
+      <>
+        <rect x="9" y="3.5" width="6" height="10" rx="3" />
+        <path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5M9 20.5h6" />
+      </>
+    ),
   };
 
   return (

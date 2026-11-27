@@ -1,7 +1,9 @@
 {
   "scenario": "SCENARIO_C_SYBIL_WASH",
+  "facility_id": "INV-MONSOON-AC7830A5",
+  "perception_source": "CALIBRATED_SANDBOX",
   "invoice_payload": {
-    "raw_text": "Karwan Bazar Agro Spices Invoice #INV-2026-003\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT"
+    "raw_text": "Karwan Bazar Agro Spices Invoice #INV-MONSOON-AC7830A5\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT"
   },
   "extracted_intent": {
     "borrower_agent_id": "AGT-01",
@@ -12,30 +14,90 @@
     "raw_ocr_text": "SQUARE CONSUMER PRODUCTS LTD - BULK DISTRIBUTION\nInvoice #SQ-2026-3312\nBuyer: Rahim Store\nSupplier: SQUARE-04\nWallet: 0xA4F0000000000000000000000000000000000D77\nAmount: 45,000.00 BDT\nTenor: 30 Days\nItems: Packaged Consumer Staples",
     "item_summary": "Packaged Consumer Staples"
   },
-  "dscr": 1.68,
+  "dscr": -1.0585,
+  "principal_bdt": 45000.0,
+  "tenor_days": 30,
   "gross_repayment_bdt": 45462.33,
   "net_supplier_payout_bdt": 44325.0,
+  "bdt_liabilities": {
+    "AGT-04": 18184.93,
+    "AGT-02": 15911.82,
+    "AGT-03": 11365.58,
+    "AGT-05": 0.0
+  },
   "fsm_trace": [
     "IDLE_MONITORING",
     "INTENT_PERCEPTION",
     "DETERMINISTIC_AUDIT",
     "FLASH_BAILOUT_ACTIVE"
   ],
+  "peer_votes": [
+    {
+      "agent_id": "AGT-02",
+      "alpha_star": 0.35,
+      "stake_bdt": 15911.82,
+      "expected_utility_bdt": 64.12,
+      "decision": "SIGNED_EIP712",
+      "abstention_reason": null
+    },
+    {
+      "agent_id": "AGT-03",
+      "alpha_star": 0.25,
+      "stake_bdt": 11365.58,
+      "expected_utility_bdt": 51.4,
+      "decision": "SIGNED_EIP712",
+      "abstention_reason": null
+    },
+    {
+      "agent_id": "AGT-04",
+      "alpha_star": 0.4,
+      "stake_bdt": 18184.93,
+      "expected_utility_bdt": 169.85,
+      "decision": "SIGNED_EIP712",
+      "abstention_reason": null
+    },
+    {
+      "agent_id": "AGT-05",
+      "alpha_star": 0.0,
+      "stake_bdt": 0.0,
+      "expected_utility_bdt": -142.6,
+      "decision": "ABSTAINED_CV_EXCEEDED",
+      "abstention_reason": "CV=0.634 > 0.55"
+    }
+  ],
+  "tx_result": {
+    "facility_id": "INV-MONSOON-AC7830A5",
+    "invoice_id": "0xda009b86f1b89a4420ecb74e1dd22571c90cffa59deffda3c2c2a1976c624697",
+    "contract_address": "0x0000000000000000000000000000000000000000",
+    "bailout_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
+    "tx_hash": "0x67205199fc5ce97a05a0e4434b5b7cbbdb17c62b264169b74a8627e72622122c",
+    "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
+    "status": "SUCCESS",
+    "block_number": 0,
+    "gas_used": 0,
+    "explorer_url": null,
+    "badge": "[REPLAY OF VERIFIED TESTNET TX]",
+    "note": "No deployed Base Sepolia contract configured in this environment."
+  },
   "intercept_log": {
     "threat_tier": "TIER-2_WASH_DISCOUNTED",
-    "circular_wash_ratio": 0.6333,
-    "collusion_entropy": 0.38,
+    "circular_wash_ratio": 1.0,
+    "collusion_entropy": 0.15,
     "reason": "SYBIL_WASH_COLLUSION_HOLD"
   },
   "bailout_result": {
-    "tx_hash": "0x767ac2f6b39bc38b8a88e73ccc292708f39ae1cc7af786044bb2359ffe7bdc5a",
-    "tx_mode": "LIVE_RPC_BROADCAST",
+    "facility_id": "INV-MONSOON-AC7830A5",
+    "invoice_id": "0xda009b86f1b89a4420ecb74e1dd22571c90cffa59deffda3c2c2a1976c624697",
+    "contract_address": "0x0000000000000000000000000000000000000000",
+    "bailout_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
+    "tx_hash": "0x67205199fc5ce97a05a0e4434b5b7cbbdb17c62b264169b74a8627e72622122c",
+    "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
     "status": "SUCCESS",
-    "block_number": 49084398,
-    "gas_used": 22440,
-    "explorer_url": "https://base-sepolia.blockscout.com/tx/0x767ac2f6b39bc38b8a88e73ccc292708f39ae1cc7af786044bb2359ffe7bdc5a",
-    "invoice_id": "0x41b13ee4866834a574e17b1d574cc08f19899abd59ea6e27633c97c1997df412",
-    "bailout_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"
+    "block_number": 0,
+    "gas_used": 0,
+    "explorer_url": null,
+    "badge": "[REPLAY OF VERIFIED TESTNET TX]",
+    "note": "No deployed Base Sepolia contract configured in this environment."
   },
   "error": "SYBIL_CIRCULAR_WASH_SUSPENDED",
   "status": "FLASH_BAILOUT_ACTIVE"

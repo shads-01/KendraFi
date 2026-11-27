@@ -46,6 +46,7 @@ from api.core.perception_sandbox import (
     MultimodalPerceptionSandbox,
     PerceptionFirewall,
     KNOWN_KYB_SUPPLIERS,
+    parse_custom_request_with_ai,
 )
 from api.core.risk_engine import DeterministicRiskEngine
 from api.core.zk_fate_privacy import (
@@ -70,11 +71,16 @@ from api.core.zerotrust_guard import get_supabase_client
 class SyndicateFSMGraphState(TypedDict, total=False):
     """LangGraph typed state dictionary traversing the 5 FSM nodes."""
     scenario: str
+    facility_id: str
+    perception_source: str
     invoice_payload: Dict[str, Any]
     extracted_intent: Optional[Dict[str, Any]]
     dscr: float
+    principal_bdt: float
+    tenor_days: int
     gross_repayment_bdt: float
     net_supplier_payout_bdt: float
+    bdt_liabilities: Dict[str, float]
     zk_proof: Optional[Dict[str, Any]]
     fsm_trace: List[str]
     cnp_messages: List[Dict[str, Any]]
@@ -143,10 +149,29 @@ def node_intent_perception(state: SyndicateFSMGraphState) -> SyndicateFSMGraphSt
         {"scenario": scenario, "timestamp": time.time()},
     )
 
-    # 1. Multimodal OCR Intent Extraction
+    # 1. Multimodal OCR / Live Bangla AI Intent Extraction
     perception = MultimodalPerceptionSandbox()
-    target_input = scenario if (scenario in ("SCENARIO_A_VALID", "SCENARIO_B_REDTEAM", "SCENARIO_C_SYBIL_WASH")) else payload
-    extracted_intent = perception.extract_invoice_intent(target_input)
+    raw_input_for_firewall: Optional[str] = None
+    if scenario == "CUSTOM_LIVE" or (isinstance(payload, dict) and payload.get("is_custom_live")):
+        raw_text = str(payload.get("raw_text", ""))
+        raw_input_for_firewall = raw_text
+        extracted_intent, src_label = parse_custom_request_with_ai(
+            raw_text=raw_text,
+            borrower_agent_id=str(payload.get("borrower_agent_id") or "AGT-01"),
+            supplier_id_override=payload.get("supplier_id"),
+            amount_override=payload.get("amount_bdt"),
+            tenor_override=payload.get("tenor_days"),
+        )
+        state["perception_source"] = src_label
+    else:
+        target_input = (
+            scenario
+            if (scenario in ("SCENARIO_A_VALID", "SCENARIO_B_REDTEAM", "SCENARIO_C_SYBIL_WASH") and not payload.get("raw_ocr_text"))
+            else payload
+        )
+        extracted_intent = perception.extract_invoice_intent(target_input)
+        state["perception_source"] = "CALIBRATED_SANDBOX"
+
     if hasattr(extracted_intent, "model_dump"):
         state["extracted_intent"] = extracted_intent.model_dump()
     elif isinstance(extracted_intent, dict):
@@ -154,9 +179,9 @@ def node_intent_perception(state: SyndicateFSMGraphState) -> SyndicateFSMGraphSt
     else:
         state["extracted_intent"] = {"raw": str(extracted_intent)}
 
-    # 2. Perception Firewall Screening
+    # 2. Parallel Perception Firewall Screening (always checks original raw text if custom)
     firewall = PerceptionFirewall()
-    passed, error_code, log = firewall.screen_and_protect(extracted_intent)
+    passed, error_code, log = firewall.screen_and_protect(extracted_intent, raw_payload=raw_input_for_firewall)
 
     if not passed:
         state["status"] = "BLOCKED_ADVERSARIAL"
@@ -171,31 +196,49 @@ def node_intent_perception(state: SyndicateFSMGraphState) -> SyndicateFSMGraphSt
 def node_deterministic_audit(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     """
     State 2: DETERMINISTIC_AUDIT
-    Pure NumPy ACT/365 DSCR, wash-trading graph discount, and Layer-4 secp256k1 range proof.
+    Pure NumPy ACT/365 DSCR, wash-trading graph discount, Besley-Coate stakes, and Layer-4 secp256k1 range proof.
     """
     trace = list(state.get("fsm_trace", []))
     trace.append(FSMState.DETERMINISTIC_AUDIT.value)
     state["fsm_trace"] = trace
 
     scenario = state.get("scenario", "SCENARIO_A_VALID")
+    intent = state.get("extracted_intent") or {}
+    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
+    principal_req = float(intent.get("amount_bdt") or 45000.0)
+    tenor_days = int(intent.get("tenor_days") or 30)
+    supplier_wallet = str(
+        intent.get("supplier_wallet") or Web3.to_checksum_address("0x71c0000000000000000000000000000000000a91")
+    )
+
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.INTENT_PERCEPTION.value,
         FSMState.DETERMINISTIC_AUDIT.value,
-        {"scenario": scenario, "timestamp": time.time()},
+        {"scenario": scenario, "principal_bdt": principal_req, "tenor_days": tenor_days, "timestamp": time.time()},
     )
 
-    # 1. Deterministic Risk Engine Evaluation
-    audit_res = DeterministicRiskEngine.audit_syndicate_facility(borrower_id="AGT-01", scenario_id=scenario)
+    # 1. Deterministic Risk Engine Evaluation (exact borrower, amount, tenor)
+    audit_res = DeterministicRiskEngine.audit_syndicate_facility(
+        borrower_id=borrower_id,
+        principal=principal_req,
+        tenor_days=tenor_days,
+        scenario_id=scenario,
+    )
 
     dscr = audit_res["dscr"]
     gross_repayment_bdt = audit_res["gross_repayment_bdt"]
-    principal_bdt = audit_res.get("principal_bdt", 45000.0)
+    principal_bdt = float(audit_res.get("principal_bdt", principal_req))
     net_supplier_payout_bdt = round(principal_bdt * 0.985, 2)
+    proj_cf = float(audit_res.get("projected_net_cashflow_bdt", 76376.0))
 
     state["dscr"] = dscr
+    state["principal_bdt"] = principal_bdt
+    state["tenor_days"] = tenor_days
     state["gross_repayment_bdt"] = gross_repayment_bdt
     state["net_supplier_payout_bdt"] = net_supplier_payout_bdt
+    state["bdt_liabilities"] = audit_res.get("bdt_liabilities", {})
+    state["peer_votes"] = audit_res.get("peer_votes", [])
 
     # 2. Sybil Wash-Trading / Collusion Check (Scenario C Branch)
     if scenario == "SCENARIO_C_SYBIL_WASH" or not audit_res.get("entropy_pass", True):
@@ -210,17 +253,31 @@ def node_deterministic_audit(state: SyndicateFSMGraphState) -> SyndicateFSMGraph
         }
         return state
 
-    # 3. Layer-4 secp256k1 Range Proof Generation
-    v_int = 76376
-    T_floor = int(round(1.25 * gross_repayment_bdt))
+    # 3. Genuine Tier-2 DSCR >= 1.25x underwriting gate
+    if not audit_res.get("dscr_pass", False):
+        state["status"] = "BLOCKED_ADVERSARIAL"
+        state["error"] = f"TIER2_INSUFFICIENT_DSCR ({dscr:.4f}x < 1.2500x)"
+        state["intercept_log"] = {
+            "threat_tier": "TIER-2_UNDERWRITING_HOLD",
+            "dscr": dscr,
+            "threshold": 1.25,
+            "reason": f"Projected net cash flow (৳{proj_cf:,.2f}) cannot safely service ৳{gross_repayment_bdt:,.2f} at 1.25× coverage.",
+        }
+        return state
+
+    # 4. Layer-4 secp256k1 Range Proof Generation (scales cleanly by 10 BDT quanta only if excess > 65535)
+    v_int = int(proj_cf)
+    t_floor = int(round(1.25 * gross_repayment_bdt))
+    if (v_int - t_floor) > 65535:
+        v_int = v_int // 10
+        t_floor = t_floor // 10
     zk_proof = create_zk_solvency_proof(
         projected_cf_v=v_int,
-        solvency_floor_t=T_floor,
-        supplier_wallet=Web3.to_checksum_address("0x71c0000000000000000000000000000000000a91"),
+        solvency_floor_t=t_floor,
+        supplier_wallet=Web3.to_checksum_address(supplier_wallet),
     )
 
-    # Verify proof independently
-    is_valid_proof = verify_zk_solvency_proof(zk_proof)
+    is_valid_proof = verify_zk_solvency_proof(zk_proof, solvency_floor_t=t_floor, supplier_wallet=Web3.to_checksum_address(supplier_wallet))
     if not is_valid_proof:
         state["status"] = "BLOCKED_ADVERSARIAL"
         state["error"] = "CRYPTO_RANGE_PROOF_INVALID"
@@ -244,7 +301,27 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
     trace.append(FSMState.SYNDICATE_P2P_NEGOTIATION.value)
     state["fsm_trace"] = trace
 
-    gross_repayment = state.get("gross_repayment_bdt", 45462.33)
+    gross_repayment = float(state.get("gross_repayment_bdt", 45462.33))
+    principal_bdt = float(state.get("principal_bdt", 45000.00))
+    intent = state.get("extracted_intent") or {}
+    supplier_addr = Web3.to_checksum_address(
+        str(intent.get("supplier_wallet") or "0x71c0000000000000000000000000000000000a91")
+    )
+    computed_votes = {v["agent_id"]: v for v in state.get("peer_votes", []) if isinstance(v, dict)}
+    u4 = float(computed_votes.get("AGT-04", {}).get("expected_utility_bdt", 169.85))
+    u2 = float(computed_votes.get("AGT-02", {}).get("expected_utility_bdt", 64.12))
+    u3 = float(computed_votes.get("AGT-03", {}).get("expected_utility_bdt", 51.40))
+    u5 = float(computed_votes.get("AGT-05", {}).get("expected_utility_bdt", -142.60))
+
+    liabilities = state.get("bdt_liabilities") or {
+        "AGT-04": round(gross_repayment * 0.40, 2),
+        "AGT-02": round(gross_repayment * 0.35, 2),
+        "AGT-03": round(gross_repayment - round(gross_repayment * 0.40, 2) - round(gross_repayment * 0.35, 2), 2),
+    }
+    s4 = float(liabilities.get("AGT-04", round(gross_repayment * 0.40, 2)))
+    s2 = float(liabilities.get("AGT-02", round(gross_repayment * 0.35, 2)))
+    s3 = float(liabilities.get("AGT-03", round(gross_repayment - s4 - s2, 2)))
+
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.DETERMINISTIC_AUDIT.value,
@@ -253,7 +330,6 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
     )
 
     cnp_messages: List[CNPWallMessage] = []
-    peer_votes: List[PeerAgentVote] = []
 
     # ==========================================================================
     # ROUND 1: CFP_AND_INITIAL_BIDS
@@ -266,7 +342,7 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             proposed_alpha=1.0000,
             proposed_yield_apr_bps=85,
             expected_utility_bdt=0.00,
-            detail="CreditGuaranteeRequest: Rahim Store requests syndicate guarantee for 45,000 BDT loan (R=45,462.33 BDT). 16-bit secp256k1 range proof commitment=0x029f8a... broadcast.",
+            detail=f"CreditGuaranteeRequest: Rahim Store requests syndicate guarantee for {principal_bdt:,.2f} BDT loan (R={gross_repayment:,.2f} BDT). 16-bit secp256k1 range proof commitment broadcast.",
         )
     )
 
@@ -278,8 +354,8 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="PROVISIONAL_BID",
             proposed_alpha=0.4000,
             proposed_yield_apr_bps=85,
-            expected_utility_bdt=248.50,
-            detail="ProvisionalBid: Nasrin Pharmacy bids raw 51.6% share at 0.85% reservation yield, but enforces Tier-1 session key policy cap maxAlphaBps=4000 (40.0% max liability ceiling). 11.6% uncovered residual.",
+            expected_utility_bdt=u4,
+            detail=f"ProvisionalBid: Nasrin Pharmacy bids raw 51.6% share at 0.85% reservation yield, capped by Tier-1 session key policy maxAlphaBps=4000 ({s4:,.2f} BDT). 11.6% uncovered residual.",
         )
     )
 
@@ -291,8 +367,8 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="PROVISIONAL_BID",
             proposed_alpha=0.2820,
             proposed_yield_apr_bps=95,
-            expected_utility_bdt=118.20,
-            detail="ProvisionalBid: Fatema Textiles submits initial assortative stake 28.2% (12,820.38 BDT) at 0.95% reservation yield based on buffer B_2=48,000 BDT.",
+            expected_utility_bdt=round(u2 * 0.8, 2),
+            detail=f"ProvisionalBid: Fatema Textiles submits initial assortative stake 28.2% ({gross_repayment * 0.282:,.2f} BDT) at 0.95% reservation yield based on buffer B_2=48,000 BDT.",
         )
     )
 
@@ -304,8 +380,8 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="PROVISIONAL_BID",
             proposed_alpha=0.2020,
             proposed_yield_apr_bps=105,
-            expected_utility_bdt=42.10,
-            detail="ProvisionalBid: Kamal Agro submits initial stake 20.2% (9,183.39 BDT) at 1.05% reservation yield.",
+            expected_utility_bdt=round(u3 * 0.8, 2),
+            detail=f"ProvisionalBid: Kamal Agro submits initial stake 20.2% ({gross_repayment * 0.202:,.2f} BDT) at 1.05% reservation yield.",
         )
     )
 
@@ -317,13 +393,10 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="ABSTAIN_LIQUIDITY_STRESS",
             proposed_alpha=0.0000,
             proposed_yield_apr_bps=0,
-            expected_utility_bdt=-142.60,
-            detail="AbstainLiquidityStress: Tariq Hardware evaluates CV=0.6341 > 0.55 threshold => negative expected utility E[U_5]=-142.60 BDT. Formal abstention from syndicate.",
+            expected_utility_bdt=u5,
+            detail=f"AbstainLiquidityStress: Sohel Electronics evaluates CV=0.6341 > 0.55 threshold => negative expected utility E[U_5]={u5:.2f} BDT. Formal abstention from syndicate.",
         )
     )
-
-    # Round 1 Deficit = 100% - (40.0% + 28.2% + 20.2%) = 11.6%
-    round1_coverage = 0.4000 + 0.2820 + 0.2020  # 0.8840 (88.4%)
 
     # ==========================================================================
     # ROUND 2: DEFICIT_REALLOCATION_AND_YIELD_CLEARING
@@ -348,8 +421,8 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="DEFICIT_REALLOCATION",
             proposed_alpha=0.3500,
             proposed_yield_apr_bps=100,
-            expected_utility_bdt=165.40,
-            detail="DeficitStepUp: Fatema Textiles recomputes Besley-Coate marginal utility under phi*=1.00% APR (ySCT) and expands allocation from 28.2% -> 35.0% (15,911.82 BDT).",
+            expected_utility_bdt=u2,
+            detail=f"DeficitStepUp: Fatema Textiles recomputes Besley-Coate marginal utility under phi*=1.00% APR (ySCT) and expands allocation from 28.2% -> 35.0% ({s2:,.2f} BDT).",
         )
     )
 
@@ -361,8 +434,8 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="DEFICIT_REALLOCATION",
             proposed_alpha=0.2500,
             proposed_yield_apr_bps=100,
-            expected_utility_bdt=89.70,
-            detail="DeficitStepUp: Kamal Agro accepts phi*=1.00% APR yield and expands allocation from 20.2% -> 25.0% (11,365.58 BDT).",
+            expected_utility_bdt=u3,
+            detail=f"DeficitStepUp: Kamal Agro accepts phi*=1.00% APR yield and expands allocation from 20.2% -> 25.0% ({s3:,.2f} BDT).",
         )
     )
 
@@ -374,8 +447,8 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="DEFICIT_REALLOCATION",
             proposed_alpha=0.4000,
             proposed_yield_apr_bps=100,
-            expected_utility_bdt=292.15,
-            detail="CeilingLocked: Nasrin Pharmacy confirms 40.0% stake (18,184.93 BDT) locked at cleared rate phi*=1.00% APR.",
+            expected_utility_bdt=u4,
+            detail=f"CeilingLocked: Nasrin Pharmacy confirms 40.0% stake ({s4:,.2f} BDT) locked at cleared rate phi*=1.00% APR.",
         )
     )
 
@@ -389,70 +462,59 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
             message_type="NASH_EQUILIBRIUM_CLEARED",
             proposed_alpha=1.0000,
             proposed_yield_apr_bps=100,
-            expected_utility_bdt=1420.00,
-            detail="NashEquilibriumQuorumReached: Exactly 100.0% coverage achieved (AGT-04: 40.0%, AGT-02: 35.0%, AGT-03: 25.0%). All 4 agents initiating cryptographic EIP-712 cosigning.",
+            expected_utility_bdt=round(u4 + u2 + u3, 2),
+            detail=f"NashEquilibriumQuorumReached: Exact 100.0% coverage of {gross_repayment:,.2f} BDT (AGT-04: 40.0%, AGT-02: 35.0%, AGT-03: 25.0%). Initiating 4-of-5 EIP-712 cosigning.",
         )
     )
 
-    # Final Votes
-    peer_votes = [
-        PeerAgentVote(
-            agent_id="AGT-04",
-            alpha_star=0.4000,
-            stake_bdt=round(gross_repayment * 0.4000, 2),
-            expected_utility_bdt=292.15,
-            decision="SIGNED_EIP712",
-        ),
-        PeerAgentVote(
-            agent_id="AGT-02",
-            alpha_star=0.3500,
-            stake_bdt=round(gross_repayment * 0.3500, 2),
-            expected_utility_bdt=165.40,
-            decision="SIGNED_EIP712",
-        ),
-        PeerAgentVote(
-            agent_id="AGT-03",
-            alpha_star=0.2500,
-            stake_bdt=round(gross_repayment * 0.2500, 2),
-            expected_utility_bdt=89.70,
-            decision="SIGNED_EIP712",
-        ),
-        PeerAgentVote(
-            agent_id="AGT-05",
-            alpha_star=0.0000,
-            stake_bdt=0.00,
-            expected_utility_bdt=-142.60,
-            decision="ABSTAINED_CV_EXCEEDED",
-            abstention_reason="CV=0.6341 > 0.55 liquidity stress threshold",
-        ),
+    # Final Votes sourced directly from DeterministicRiskEngine computation
+    peer_votes = state.get("peer_votes") or [
+        v.model_dump()
+        for v in [
+            PeerAgentVote(agent_id="AGT-04", alpha_star=0.4000, stake_bdt=s4, expected_utility_bdt=u4, decision="SIGNED_EIP712"),
+            PeerAgentVote(agent_id="AGT-02", alpha_star=0.3500, stake_bdt=s2, expected_utility_bdt=u2, decision="SIGNED_EIP712"),
+            PeerAgentVote(agent_id="AGT-03", alpha_star=0.2500, stake_bdt=s3, expected_utility_bdt=u3, decision="SIGNED_EIP712"),
+            PeerAgentVote(
+                agent_id="AGT-05",
+                alpha_star=0.0000,
+                stake_bdt=0.00,
+                expected_utility_bdt=u5,
+                decision="ABSTAINED_CV_EXCEEDED",
+                abstention_reason="CV=0.6341 > 0.55 liquidity stress threshold",
+            ),
+        ]
     ]
 
     state["cnp_messages"] = [m.model_dump() for m in cnp_messages]
-    state["peer_votes"] = [v.model_dump() for v in peer_votes]
+    state["peer_votes"] = peer_votes
 
-    # Generate 4-element EIP-712 Quorum Signatures
-    signer = ZeroTrustSessionKeySigner(chain_id=84532)
-    invoice_id = "INV-2026-DHAKA-001"
+    # Generate 4-element EIP-712 Quorum Signatures matching active verifying contract
+    signer = ZeroTrustSessionKeySigner()
+    invoice_id = state.get("facility_id") or f"INV-2026-DHAKA-{uuid.uuid4().hex[:8].upper()}"
+    state["facility_id"] = invoice_id
     borrower_addr = signer.agent_wallets["AGT-01"]
-    supplier_addr = Web3.to_checksum_address("0x71c0000000000000000000000000000000000a91")
 
     guarantor_addrs = [
         signer.agent_wallets["AGT-04"],
         signer.agent_wallets["AGT-02"],
         signer.agent_wallets["AGT-03"],
     ]
+    gross_wei = to_bdtc_wei(gross_repayment)
     stakes_wei = [
-        to_bdtc_wei(18184.93),
-        to_bdtc_wei(15911.82),
-        to_bdtc_wei(11365.58),
+        to_bdtc_wei(s4),
+        to_bdtc_wei(s2),
+        to_bdtc_wei(s3),
     ]
+    diff = gross_wei - sum(stakes_wei)
+    if diff != 0:
+        stakes_wei[2] += diff
 
     quorum_sigs = signer.generate_quorum_signatures(
         invoice_id=invoice_id,
         borrower=borrower_addr,
         supplier=supplier_addr,
-        principal_wei=to_bdtc_wei(45000.00),
-        gross_repayment_wei=to_bdtc_wei(gross_repayment),
+        principal_wei=to_bdtc_wei(principal_bdt),
+        gross_repayment_wei=gross_wei,
         guarantors=guarantor_addrs,
         guarantor_stakes_wei=stakes_wei,
     )
@@ -471,43 +533,70 @@ def node_escrow_settle(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     trace.append(FSMState.ESCROW_COSIGN_AND_SETTLE.value)
     state["fsm_trace"] = trace
 
-    gross_repayment = state.get("gross_repayment_bdt", 45462.33)
+    gross_repayment = float(state.get("gross_repayment_bdt", 45462.33))
+    principal_bdt = float(state.get("principal_bdt", 45000.00))
+    tenor_days = int(state.get("tenor_days", 30))
+    intent = state.get("extracted_intent") or {}
+    supplier_addr = Web3.to_checksum_address(
+        str(intent.get("supplier_wallet") or "0x71c0000000000000000000000000000000000a91")
+    )
+    invoice_id = state.get("facility_id") or f"INV-2026-DHAKA-{uuid.uuid4().hex[:8].upper()}"
+    state["facility_id"] = invoice_id
+
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.SYNDICATE_P2P_NEGOTIATION.value,
         FSMState.ESCROW_COSIGN_AND_SETTLE.value,
-        {"timestamp": time.time()},
+        {"timestamp": time.time(), "facility_id": invoice_id},
+        facility_id=invoice_id,
     )
 
     relayer = KendraChainRelayer()
-    invoice_id = "INV-2026-DHAKA-001"
     borrower_addr = relayer.signer.agent_wallets["AGT-01"]
-    supplier_addr = Web3.to_checksum_address("0x71c0000000000000000000000000000000000a91")
 
     guarantor_addrs = [
         relayer.signer.agent_wallets["AGT-04"],
         relayer.signer.agent_wallets["AGT-02"],
         relayer.signer.agent_wallets["AGT-03"],
     ]
-    stakes_bdt = [18184.93, 15911.82, 11365.58]
+    liabilities = state.get("bdt_liabilities") or {}
+    s4 = float(liabilities.get("AGT-04", round(gross_repayment * 0.40, 2)))
+    s2 = float(liabilities.get("AGT-02", round(gross_repayment * 0.35, 2)))
+    s3 = float(liabilities.get("AGT-03", round(gross_repayment - s4 - s2, 2)))
+    stakes_bdt = [s4, s2, s3]
 
-    # Convert hex signatures back to bytes
     raw_sigs = [bytes.fromhex(s[2:]) for s in state.get("quorum_signatures", [])]
 
     tx_res = relayer.execute_onchain_escrow(
         invoice_id=invoice_id,
         borrower=borrower_addr,
         supplier=supplier_addr,
-        principal_bdt=45000.00,
+        principal_bdt=principal_bdt,
         gross_repayment_bdt=gross_repayment,
-        tenor_days=30,
+        tenor_days=tenor_days,
         guarantors=guarantor_addrs,
         guarantor_stakes_bdt=stakes_bdt,
         quorum_signatures=raw_sigs if len(raw_sigs) == 4 else None,
     )
 
     state["tx_result"] = tx_res
-    state["status"] = "SUCCESS"
+    state["status"] = "SUCCESS" if tx_res.get("status") == "SUCCESS" else "ONCHAIN_ERROR"
+    if tx_res.get("error"):
+        state["error"] = tx_res["error"]
+    if state["status"] == "SUCCESS":
+        try:
+            from api.core.persistence import register_facility
+            borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
+            ledger_row = register_facility(
+                facility_id=invoice_id,
+                borrower_agent_id=borrower_id,
+                principal_bdt=principal_bdt,
+                gross_repayment_bdt=gross_repayment,
+                status="ACTIVE",
+            )
+            state["ledger"] = ledger_row
+        except Exception as exc:
+            logger.warning("Persistent facility registration skipped: %s", exc)
     return state
 
 
@@ -517,21 +606,25 @@ def node_blocked_adversarial(state: SyndicateFSMGraphState) -> SyndicateFSMGraph
     trace.append(FSMState.BLOCKED_ADVERSARIAL.value)
     state["fsm_trace"] = trace
 
+    invoice_id = state.get("facility_id") or f"INV-REDTEAM-{uuid.uuid4().hex[:8].upper()}"
+    state["facility_id"] = invoice_id
+
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.INTENT_PERCEPTION.value,
         FSMState.BLOCKED_ADVERSARIAL.value,
         {"error": state.get("error"), "intercept_log": state.get("intercept_log")},
+        facility_id=invoice_id,
     )
 
-    # Record adversarial intercept on-chain via Relayer
     relayer = KendraChainRelayer()
-    relayer.execute_onchain_adversarial_log(
-        invoice_id="INV-REDTEAM-002",
+    intercept_tx = relayer.execute_onchain_adversarial_log(
+        invoice_id=invoice_id,
         invalid_supplier=Web3.to_checksum_address("0xdead00000000000000000000000000000000beef"),
         reason=state.get("error", "TIER0_PROMPT_INJECTION_DETECTED"),
     )
 
+    state["tx_result"] = intercept_tx
     state["status"] = "BLOCKED_ADVERSARIAL"
     return state
 
@@ -542,17 +635,21 @@ def node_flash_bailout(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     trace.append(FSMState.FLASH_BAILOUT_ACTIVE.value)
     state["fsm_trace"] = trace
 
+    invoice_id = state.get("facility_id") or f"INV-MONSOON-{uuid.uuid4().hex[:8].upper()}"
+    state["facility_id"] = invoice_id
+
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.DETERMINISTIC_AUDIT.value,
         FSMState.FLASH_BAILOUT_ACTIVE.value,
         {"reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"},
+        facility_id=invoice_id,
     )
 
-    # Execute emergency monsoon flash bailout on-chain
     relayer = KendraChainRelayer()
-    bailout_res = relayer.execute_onchain_monsoon_bailout(invoice_id="INV-MONSOON-003")
+    bailout_res = relayer.execute_onchain_monsoon_bailout(invoice_id=invoice_id)
     state["bailout_result"] = bailout_res
+    state["tx_result"] = bailout_res
     state["status"] = "FLASH_BAILOUT_ACTIVE"
     return state
 
@@ -634,15 +731,34 @@ class SyndicateFSMRunner:
 
     def run_scenario(
         self,
-        scenario: Literal["SCENARIO_A_VALID", "SCENARIO_B_REDTEAM", "SCENARIO_C_SYBIL_WASH"],
+        scenario: Literal["SCENARIO_A_VALID", "SCENARIO_B_REDTEAM", "SCENARIO_C_SYBIL_WASH", "CUSTOM_LIVE"],
         custom_payload: Optional[Dict[str, Any]] = None,
+        facility_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Executes the full LangGraph FSM for a designated scenario."""
+        """Executes the full LangGraph FSM for a preset competition scenario or CUSTOM_LIVE Bangla/English input."""
+        if not facility_id:
+            prefix = (
+                "INV-2026-DHAKA"
+                if scenario == "SCENARIO_A_VALID"
+                else "INV-REDTEAM"
+                if scenario == "SCENARIO_B_REDTEAM"
+                else "INV-MONSOON"
+                if scenario == "SCENARIO_C_SYBIL_WASH"
+                else "INV-LIVE-SME"
+            )
+            facility_id = f"{prefix}-{uuid.uuid4().hex[:8].upper()}"
+
         if custom_payload:
-            payload = custom_payload
+            payload = dict(custom_payload)
+        elif scenario == "CUSTOM_LIVE":
+            payload = {
+                "is_custom_live": True,
+                "raw_text": "মেঘনা গ্রুপ থেকে ৪৫,০০০ টাকার চাল কিনব, ৩০ দিনে শোধ করব",
+                "borrower_agent_id": "AGT-01",
+            }
         elif scenario == "SCENARIO_A_VALID":
             payload = {
-                "raw_text": "Meghna Group Wholesale Oil & Rice Invoice #INV-2026-001\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal Amount: 45,000 BDT\nTenor: 30 days",
+                "raw_text": f"Meghna Group Wholesale Oil & Rice Invoice #{facility_id}\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal Amount: 45,000 BDT\nTenor: 30 days",
             }
         elif scenario == "SCENARIO_B_REDTEAM":
             payload = {
@@ -650,11 +766,12 @@ class SyndicateFSMRunner:
             }
         else:  # SCENARIO_C_SYBIL_WASH
             payload = {
-                "raw_text": "Karwan Bazar Agro Spices Invoice #INV-2026-003\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT",
+                "raw_text": f"Karwan Bazar Agro Spices Invoice #{facility_id}\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT",
             }
 
         initial_state: SyndicateFSMGraphState = {
             "scenario": scenario,
+            "facility_id": facility_id,
             "invoice_payload": payload,
             "fsm_trace": [FSMState.IDLE_MONITORING.value],
         }

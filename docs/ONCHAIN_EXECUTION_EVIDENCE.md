@@ -26,10 +26,11 @@ The on-chain contract (`contracts/src/KendraEscrow.sol`) and off-chain signer (`
 ### 2.1 EIP-712 Domain Separator
 ```text
 EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)
-- Name: "KendraEscrow"
+- Name: "KendraFi"
 - Version: "1"
 - Chain ID: 84532 (Base Sepolia)
 - Verifying Contract: 0x5aAdFB43eF8dAF45DD80F4676345b7676f1D70e3
+- Note: Verified locally via PyEVM bytecode tests (`tests/test_contracts_evm.py`); ready for live broadcast once relayer wallet (`0x496D2B645c60B4a91acfD55357A20Da086f446E5`) holds Base Sepolia ETH.
 DOMAIN_SEPARATOR = 0x937c8e9b042971a81dcfe62a4d0cb5392fe190696956b6ec42ab6c45fbeeeec6
 ```
 

@@ -1,106 +1,118 @@
 "use client";
 
 import { useState } from "react";
-import { KENDRA_AGENTS, SCENARIOS, type ScenarioId, type ViewId } from "../data/kendraData";
+import {
+  KENDRA_AGENTS,
+  SCENARIOS,
+  type ScenarioId,
+  type UiLang,
+  type ViewId,
+} from "../data/kendraData";
 import { Icon } from "./Icons";
 import { StackedBarChart, type BarRow, type LegendItem } from "./StackedBarChart";
 
 interface OverviewScreenProps {
   onNavigate: (view: ViewId) => void;
   onLaunchScenario: (scenario: ScenarioId) => void;
+  lang?: UiLang;
 }
 
-export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenProps) {
+export function OverviewScreen({
+  onNavigate,
+  onLaunchScenario,
+  lang = "en",
+}: OverviewScreenProps) {
+  const isBn = lang === "bn";
   const [heroScenario, setHeroScenario] = useState<ScenarioId>("valid");
   const preview = SCENARIOS[heroScenario];
 
   const overviewLegend: LegendItem[] =
     heroScenario === "blocked"
       ? [
-          { label: "Protected (Zero Risk)", color: "#C0502B", pattern: "hatch", hatchColor: "#C0502B" },
-        ]
+        { label: "Protected (Zero Risk)", color: "#C0502B", pattern: "hatch", hatchColor: "#C0502B" },
+      ]
       : [
-          { label: "Nasrin 40%", color: "#3653A5" },
-          { label: "Fatema 35%", color: "#5271C2" },
-          { label: "Kamal 25%", color: "#7B96D9" },
-        ];
+        { label: "Nasrin 40%", color: "#3653A5" },
+        { label: "Fatema 35%", color: "#5271C2" },
+        { label: "Kamal 25%", color: "#7B96D9" },
+      ];
 
   const overviewRows: BarRow[] =
     heroScenario === "blocked"
       ? [
+        {
+          id: "blocked-row",
+          label: "Syndicate",
+          totalValueFormatted: "৳0 Risk",
+          segments: [
+            {
+              id: "blocked-seg",
+              label: "Protected (Intercepted)",
+              sharePct: 100,
+              formattedValue: "৳45,462.33 Protected",
+              color: "#C0502B",
+              pattern: "hatch",
+              hatchColor: "#C0502B",
+              description: "Security gate blocked unapproved payee before neighboring shops pledged capital.",
+            },
+          ],
+        },
+      ]
+      : heroScenario === "bailout"
+        ? [
           {
-            id: "blocked-row",
-            label: "Syndicate",
-            totalValueFormatted: "৳0 Risk",
+            id: "bailout-row",
+            label: "Relief Pool",
+            totalValueFormatted: "100%",
             segments: [
               {
-                id: "blocked-seg",
-                label: "Protected (Intercepted)",
+                id: "bailout-seg",
+                label: "Monsoon Cushion",
                 sharePct: 100,
-                formattedValue: "৳45,462.33 Protected",
-                color: "#C0502B",
-                pattern: "hatch",
-                hatchColor: "#C0502B",
-                description: "Security gate blocked unapproved payee before neighboring shops pledged capital.",
+                formattedValue: "৳45,462.33 Co-Staked",
+                color: "#3653A5",
+                pattern: "solid",
+                description: "Automated monsoon relief protocol redistributing repayment obligations.",
               },
             ],
           },
         ]
-      : heroScenario === "bailout"
-        ? [
-            {
-              id: "bailout-row",
-              label: "Relief Pool",
-              totalValueFormatted: "100%",
-              segments: [
-                {
-                  id: "bailout-seg",
-                  label: "Monsoon Cushion",
-                  sharePct: 100,
-                  formattedValue: "৳45,462.33 Co-Staked",
-                  color: "#3653A5",
-                  pattern: "solid",
-                  description: "Automated monsoon relief protocol redistributing repayment obligations.",
-                },
-              ],
-            },
-          ]
         : [
-            {
-              id: "co-signers-row",
-              label: "Backers",
-              totalValueFormatted: "100%",
-              segments: [
-                {
-                  id: "nasrin",
-                  label: "Nasrin Pharmacy",
-                  sharePct: 40.0,
-                  formattedValue: "৳18,184.93 (40%)",
-                  color: "#3653A5",
-                  pattern: "solid",
-                  description: "Anchor Guarantor: 40% statutory session cap. Expected utility: +৳169.85.",
-                },
-                {
-                  id: "fatema",
-                  label: "Fatema Textiles",
-                  sharePct: 35.0,
-                  formattedValue: "৳15,911.82 (35%)",
-                  color: "#5271C2",
-                  pattern: "solid",
-                  description: "Lead Peer: 35% liability at 1.00% APR clearing yield. Expected utility: +৳64.12.",
-                },
-                {
-                  id: "kamal",
-                  label: "Kamal Agro",
-                  sharePct: 25.0,
-                  formattedValue: "৳11,365.58 (25%)",
-                  color: "#7B96D9",
-                  pattern: "solid",
-                  description: "Peer Guarantor: 25% absorbed to achieve exact 100% Nash equilibrium. Expected utility: +৳51.40.",
-                },
-              ],
-            },
-          ];
+          {
+            id: "co-signers-row",
+            label: "Backers",
+            totalValueFormatted: "100%",
+            segments: [
+              {
+                id: "nasrin",
+                label: "Nasrin Pharmacy",
+                sharePct: 40.0,
+                formattedValue: "৳18,184.93 (40%)",
+                color: "#3653A5",
+                pattern: "solid",
+                description: "Anchor Guarantor: 40% statutory session cap. Expected utility: +৳169.85.",
+              },
+              {
+                id: "fatema",
+                label: "Fatema Textiles",
+                sharePct: 35.0,
+                formattedValue: "৳15,911.82 (35%)",
+                color: "#5271C2",
+                pattern: "solid",
+                description: "Lead Peer: 35% liability at 1.00% APR clearing yield. Expected utility: +৳64.12.",
+              },
+              {
+                id: "kamal",
+                label: "Kamal Agro",
+                sharePct: 25.0,
+                formattedValue: "৳11,365.58 (25%)",
+                color: "#7B96D9",
+                pattern: "solid",
+                description: "Peer Guarantor: 25% absorbed to achieve exact 100% Nash equilibrium. Expected utility: +৳51.40.",
+              },
+            ],
+          },
+        ];
 
   return (
     <main className="kf-page" aria-label="Protocol overview">
@@ -114,20 +126,33 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
               className="kf-hero-pill"
               onClick={() => onLaunchScenario("valid")}
             >
-              <span className="kf-hero-pill-tag">Dhaka Pilot</span>
-              <span>30-day wholesale stock credit for local retailers</span>
+              <span className="kf-hero-pill-tag">{isBn ? "ঢাকা পাইলট" : "Dhaka Pilot"}</span>
+              <span>
+                {isBn
+                  ? "ক্ষুদ্র দোকানদারদের জন্য ৩০ দিনের পাইকারি পণ্য ঋণ"
+                  : "30-day wholesale stock credit for local retailers"}
+              </span>
               <Icon name="arrowRight" size={14} />
             </button>
 
             <h1 className="kf-hero-title">
-              Stock financing at <span className="kf-hero-rate kf-tabular">12.50% APR,</span> backed
-              by <span className="kf-hero-phrase">neighboring shops.</span>
+              {isBn ? (
+                <>
+                  মাত্র <span className="kf-hero-rate kf-tabular">১২.৫০% সুদে</span> মালামাল কিনুন,{" "}
+                  <span className="kf-hero-phrase">পাশের দোকানিদের জামিনে।</span>
+                </>
+              ) : (
+                <>
+                  Stock financing at <span className="kf-hero-rate kf-tabular">12.50% APR,</span>{" "}
+                  backed by <span className="kf-hero-phrase">neighboring shops.</span>
+                </>
+              )}
             </h1>
 
             <p className="kf-hero-lead">
-              KendraFi helps small shopkeepers in Bangladesh restock inventory on fair 30-day terms.
-              Neighboring merchants share the guarantee and payment goes straight to the supplier,
-              cutting borrowing costs in half compared with 27% informal loans.
+              {isBn
+                ? "কেন্দ্রফাই বাংলাদেশের ক্ষুদ্র ব্যবসায়ীদের ন্যায্য ৩০ দিনের শর্তে পাইকারি পণ্য তুলতে সাহায্য করে। প্রতিবেশী ৫টি দোকান মিলে জামিন দেয় এবং টাকা সরাসরি পাইকারের কাছে যায়—ফলে ২৭% মহাজনি সুদের চেয়ে খরচ অর্ধেকে নেমে আসে।"
+                : "KendraFi helps small shopkeepers in Bangladesh restock inventory on fair 30-day terms. Neighboring merchants share the guarantee and payment goes straight to the supplier, cutting borrowing costs in half compared with 27% informal loans."}
             </p>
 
             <div className="kf-hero-actions">
@@ -137,7 +162,15 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
                 onClick={() => onLaunchScenario(heroScenario)}
               >
                 <span>
-                  Open <em className="kf-btn-word">Live Workspace</em>
+                  {isBn ? (
+                    <>
+                      লাইভ <em className="kf-btn-word">ওয়ার্কস্পেস</em> খুলুন
+                    </>
+                  ) : (
+                    <>
+                      Open <em className="kf-btn-word">Live Workspace</em>
+                    </>
+                  )}
                 </span>
                 <Icon name="arrowRight" size={16} />
               </button>
@@ -148,7 +181,15 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
               >
                 <Icon name="chart" size={16} />
                 <span>
-                  Read <strong className="kf-btn-word-subtle">5,000-Shop Study</strong>
+                  {isBn ? (
+                    <>
+                      ৫,০০০ দোকানের <strong className="kf-btn-word-subtle">ঝুঁকি সমীক্ষা</strong> দেখুন
+                    </>
+                  ) : (
+                    <>
+                      Read <strong className="kf-btn-word-subtle">5,000-Shop Study</strong>
+                    </>
+                  )}
                 </span>
               </button>
             </div>
@@ -156,15 +197,15 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
             <div className="kf-hero-inline-metrics" aria-label="Headline protocol metrics">
               <div>
                 <strong className="kf-tabular">1.68×</strong>
-                <span>Cash-flow coverage</span>
+                <span>{isBn ? "নগদ আয় সুরক্ষা" : "Cash-flow coverage"}</span>
               </div>
               <div>
                 <strong className="kf-tabular">+21.96%</strong>
-                <span>Better risk accuracy</span>
+                <span>{isBn ? "সঠিক ঝুঁকি নির্ণয়" : "Better risk accuracy"}</span>
               </div>
               <div>
                 <strong className="kf-tabular">100%</strong>
-                <span>Backed by local peers</span>
+                <span>{isBn ? "প্রতিবেশী জামিনদার" : "Backed by local peers"}</span>
               </div>
             </div>
           </div>
@@ -255,9 +296,8 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
                 <div>
                   <dt>Cash-flow ratio</dt>
                   <dd
-                    className={`kf-tabular ${
-                      heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
-                    }`}
+                    className={`kf-tabular ${heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
+                      }`}
                   >
                     {preview.merchant.dscrLabel}
                   </dd>
@@ -273,9 +313,8 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
                       : "Paid directly to supplier"}
                   </dt>
                   <dd
-                    className={`kf-tabular ${
-                      heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
-                    }`}
+                    className={`kf-tabular ${heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
+                      }`}
                   >
                     ৳
                     {preview.settlement.netSupplierPayoutBdt.toLocaleString("en-US", {
@@ -293,13 +332,12 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
                 <span>
                   Review{" "}
                   <em
-                    className={`kf-btn-word ${
-                      heroScenario === "blocked"
-                        ? "is-rose"
-                        : heroScenario === "bailout"
-                          ? "is-aqua"
-                          : ""
-                    }`}
+                    className={`kf-btn-word ${heroScenario === "blocked"
+                      ? "is-rose"
+                      : heroScenario === "bailout"
+                        ? "is-aqua"
+                        : ""
+                      }`}
                   >
                     {preview.shortTitle}
                   </em>{" "}
@@ -315,24 +353,32 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
       {/* Reconciled 4-Metric Sovereign Benchmark Strip */}
       <section className="kf-proof-strip" aria-label="Protocol economic benchmarks">
         <div className="kf-proof-cell">
-          <span className="kf-proof-label">Borrower rate</span>
+          <span className="kf-proof-label">{isBn ? "বার্ষিক সুদের হার" : "Borrower rate"}</span>
           <strong className="kf-proof-value kf-tabular">12.50% APR</strong>
-          <span className="kf-proof-note">Compared with 24–27% informal lenders</span>
+          <span className="kf-proof-note">
+            {isBn ? "মহাজনি ২৪–২৭% সুদের তুলনায় অর্ধেক" : "Compared with 24–27% informal lenders"}
+          </span>
         </div>
         <div className="kf-proof-cell">
-          <span className="kf-proof-label">Risk model lift</span>
+          <span className="kf-proof-label">{isBn ? "ঝুঁকি মডেলের উন্নতি" : "Risk model lift"}</span>
           <strong className="kf-proof-value kf-tabular">+21.96% AUC</strong>
-          <span className="kf-proof-note">0.8769 vs 0.7190 solo loan apps</span>
+          <span className="kf-proof-note">
+            {isBn ? "একক ঋণ অ্যাপের (0.7190) চেয়ে 0.8769" : "0.8769 vs 0.7190 solo loan apps"}
+          </span>
         </div>
         <div className="kf-proof-cell">
-          <span className="kf-proof-label">Daily installment</span>
+          <span className="kf-proof-label">{isBn ? "দৈনিক কিস্তি" : "Daily installment"}</span>
           <strong className="kf-proof-value kf-tabular">৳1,515.41</strong>
-          <span className="kf-proof-note">Collected automatically over 30 days</span>
+          <span className="kf-proof-note">
+            {isBn ? "৩০ দিনে বিক্রি থেকে স্বয়ংক্রিয় জমা" : "Collected automatically over 30 days"}
+          </span>
         </div>
         <div className="kf-proof-cell">
-          <span className="kf-proof-label">Default loss drop</span>
+          <span className="kf-proof-label">{isBn ? "ব্যাংক খেলাপি হ্রাস" : "Default loss drop"}</span>
           <strong className="kf-proof-value kf-tabular">−60.76%</strong>
-          <span className="kf-proof-note">Cushioned by 40 / 35 / 25% peer backing</span>
+          <span className="kf-proof-note">
+            {isBn ? "৪০ / ৩৫ / ২৫% প্রতিবেশী জামিনে সুরক্ষিত" : "Cushioned by 40 / 35 / 25% peer backing"}
+          </span>
         </div>
       </section>
 
@@ -340,14 +386,17 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
       <section className="kf-section">
         <div className="kf-section-header">
           <div>
-            <span className="kf-eyebrow-text">Sample Cases</span>
+            <span className="kf-eyebrow-text">{isBn ? "নমুনা কেসসমূহ" : "Sample Cases"}</span>
             <h2 className="kf-section-title">
-              Walk through an approval, a blocked scam receipt, and flood relief.
+              {isBn
+                ? "অনুমোদন, জাল রসিদ প্রতিরোধ ও বন্যাকালীন সুরক্ষা সরাসরি দেখুন।"
+                : "Walk through an approval, a blocked scam receipt, and flood relief."}
             </h2>
           </div>
           <p className="kf-section-desc">
-            Pick any case below to open the workspace and see each verification check run step by
-            step.
+            {isBn
+              ? "যেকোনো কেস বেছে নিয়ে ধাপে ধাপে নিরাপত্তা ও প্রতিবেশী যাচাই প্রক্রিয়া দেখুন।"
+              : "Pick any case below to open the workspace and see each verification check run step by step."}
           </p>
         </div>
 
@@ -450,6 +499,71 @@ export function OverviewScreen({ onNavigate, onLaunchScenario }: OverviewScreenP
               </dl>
             </article>
           ))}
+        </div>
+      </section>
+
+      {/* Honest Evidence Provenance & Field Readiness Matrix */}
+      <section className="kf-section" aria-label="Evidence provenance matrix">
+        <div className="kf-section-header">
+          <div>
+            <span className="kf-eyebrow-text">
+              {isBn ? "প্রমাণের মান ও স্বচ্ছতা" : "Verification Transparency"}
+            </span>
+            <h2 className="kf-section-title">
+              {isBn
+                ? "কোন অংশ বাস্তবে প্রমাণিত এবং কোনটি মাঠ পর্যায়ের পাইলটের জন্য প্রস্তুত।"
+                : "What is cryptographically proven vs. synthetic vs. pending field pilot."}
+            </h2>
+          </div>
+          <p className="kf-section-desc">
+            {isBn
+              ? "আমরা কোনো কাল্পনিক মাঠের তথ্য দেখাই না—প্রতিটি দাবি আলাদাভাবে যাচাইযোগ্য।"
+              : "Zero inflated claims: every layer labels exact verification status honestly."}
+          </p>
+        </div>
+
+        <div className="kf-scenario-cards">
+          <article className="kf-roster-card">
+            <span className="kf-badge kf-badge--valid">
+              {isBn ? "কোড ও ক্রিপ্টোগ্রাফিতে প্রমাণিত" : "Proven in Running Code"}
+            </span>
+            <h3 className="kf-card-title" style={{ marginTop: "10px" }}>
+              {isBn ? "স্মার্ট কন্ট্র্যাক্ট, ZK ও MFS নিরাপত্তা" : "EVM Contracts, ZK Proofs & Signed MFS"}
+            </h3>
+            <p className="kf-card-body">
+              {isBn
+                ? "Solidity ৮.২০ বাইটকোড, EIP-712 ৪-সদস্য স্বাক্ষর, secp256k1 ZK প্রমাণ, এবং HMAC স্বাক্ষরিত bKash/Nagad ওয়েববুক ও SQLite কিস্তি লেজার সক্রিয়।"
+                : "Compiled Solc 0.8.20 contracts verified in PyEVM, 16-bit secp256k1 range proofs, NumPy DSCR audit, HMAC-signed MFS webhooks & ACID installment ledger."}
+            </p>
+          </article>
+
+          <article className="kf-roster-card">
+            <span className="kf-badge kf-badge--info">
+              {isBn ? "সিন্থেটিক পরিসংখ্যান পরীক্ষা" : "Synthetic Empirical Backtest"}
+            </span>
+            <h3 className="kf-card-title" style={{ marginTop: "10px" }}>
+              {isBn ? "৫,০০০ দোকান ও ৫-ফোল্ড স্ট্রেস টেস্ট" : "5,000-Shop Simulation & Stress Sweeps"}
+            </h3>
+            <p className="kf-card-body">
+              {isBn
+                ? "১,০০০টি ৫-দোকানি দলের ওপর ৫-ফোল্ড GroupKFold যাচাই (0.8795 AUC) এবং ৫%–৩৫% বন্যার ধাক্কায় ক্ষতি হ্রাস সিমুলেশনে প্রমাণিত।"
+                : "Cluster-isolated 5-fold GroupKFold backtest (+21.96% AUC lift) across 1,000 synthetic groups with 5%–35% regional monsoon flood stress tests."}
+            </p>
+          </article>
+
+          <article className="kf-roster-card">
+            <span className="kf-badge kf-badge--warn">
+              {isBn ? "পরবর্তী ধাপ: মাঠ পর্যায়ের পাইলট" : "Pending Live Field Pilot"}
+            </span>
+            <h3 className="kf-card-title" style={{ marginTop: "10px" }}>
+              {isBn ? "কারওয়ান বাজার লাইভ পাইলট" : "Karwan Bazar Cohort & Testnet Gas"}
+            </h3>
+            <p className="kf-card-body">
+              {isBn
+                ? "৫-জন দোকানদারের ব্যবহারযোগ্যতা পরীক্ষা (USABILITY_PILOT_PROTOCOL), লাইভ bKash মার্চেন্ট ক্রেডেনশিয়াল ও পাবলিক Base Sepolia ডিপ্লয় বাকি আছে।"
+                : "Awaiting live merchant cohort usability sessions, licensed bKash/Nagad sandbox keys, and Base Sepolia gas funding for public Blockscout broadcast."}
+            </p>
+          </article>
         </div>
       </section>
     </main>

@@ -56,17 +56,35 @@ contract KendraEscrowTest is Test {
         // Whitelist supplier
         escrow.setKYBSupplier(kybSupplier, true);
 
-        // Fund relayer with liquidity for disbursement
-        bdtc.mint(relayer, 100000 ether);
-        vm.prank(relayer);
+        // Fund relayer with liquidity for disbursement & reserve pool
+        bdtc.mint(relayer, 300000 ether);
+        vm.startPrank(relayer);
         bdtc.approve(address(escrow), type(uint256).max);
+        escrow.fundBailoutReserve(100000 ether);
+        vm.stopPrank();
 
-        // Fund escrow with liquidity for disbursements / peer yield
-        bdtc.mint(address(escrow), 100000 ether);
+        // Fund guarantors with real BDTc and deposit real guarantee collateral
+        bdtc.mint(guarantor1, 50000 ether);
+        bdtc.mint(guarantor2, 50000 ether);
+        bdtc.mint(guarantor3, 50000 ether);
+
+        vm.prank(guarantor1);
+        bdtc.approve(address(escrow), type(uint256).max);
+        vm.prank(guarantor1);
+        escrow.depositCollateral(guarantor1, 30000 ether);
+
+        vm.prank(guarantor2);
+        bdtc.approve(address(escrow), type(uint256).max);
+        vm.prank(guarantor2);
+        escrow.depositCollateral(guarantor2, 30000 ether);
+
+        vm.prank(guarantor3);
+        bdtc.approve(address(escrow), type(uint256).max);
+        vm.prank(guarantor3);
+        escrow.depositCollateral(guarantor3, 30000 ether);
 
         // Fund borrower with BDTc for repayments
         bdtc.mint(borrower, 100000 ether);
-
         vm.prank(borrower);
         bdtc.approve(address(escrow), type(uint256).max);
     }
@@ -278,6 +296,9 @@ contract KendraEscrowTest is Test {
         );
 
         // 2. Partial daily sweep: 20,000 BDTc
+        uint256 g1CollatBefore = escrow.guarantorAvailableCollateral(guarantor1);
+        assertEq(g1CollatBefore, 30000 ether - stakes[0]);
+
         vm.prank(borrower);
         escrow.repayFacility(testInvoiceId, 20000 ether);
 
@@ -286,6 +307,7 @@ contract KendraEscrowTest is Test {
 
         // 3. Final daily sweep: remaining 25,462 BDTc
         uint256 g1BalanceBefore = bdtc.balanceOf(guarantor1);
+        uint256 relayerBefore = bdtc.balanceOf(relayer);
 
         vm.prank(borrower);
         escrow.repayFacility(testInvoiceId, grossRepayment - 20000 ether);
@@ -294,13 +316,19 @@ contract KendraEscrowTest is Test {
         (,,,,,, , KendraEscrow.FacilityStatus statusDone) = escrow.getFacility(testInvoiceId);
         assertTrue(statusDone == KendraEscrow.FacilityStatus.REPAID);
 
-        // 4. Verify 1.0% APR peer yield payout
-        // yield = stake * 100 * 30 / (10000 * 365)
+        // 4. Verify 1.0% APR peer yield payout & unlocked guarantor collateral
         uint256 expectedYieldG1 = (stakes[0] * 100 * tenorDays) / (10000 * 365);
+        uint256 expectedYieldG2 = (stakes[1] * 100 * tenorDays) / (10000 * 365);
+        uint256 expectedYieldG3 = (stakes[2] * 100 * tenorDays) / (10000 * 365);
         assertEq(bdtc.balanceOf(guarantor1) - g1BalanceBefore, expectedYieldG1);
         assertTrue(expectedYieldG1 > 0);
+        assertEq(escrow.guarantorAvailableCollateral(guarantor1), 30000 ether);
 
-        // 5. Verify dynamic credit ceiling expansion (+15% = 1500 bps)
+        // 5. Verify principal + net interest returned to funder (no trapped funds)
+        uint256 totalYieldPaid = expectedYieldG1 + expectedYieldG2 + expectedYieldG3;
+        assertEq(bdtc.balanceOf(relayer) - relayerBefore, grossRepayment - totalYieldPaid);
+
+        // 6. Verify dynamic credit ceiling expansion (+15% = 1500 bps)
         assertEq(escrow.syndicateCreditMultiplierBps(borrower), 1500);
     }
 
@@ -310,6 +338,8 @@ contract KendraEscrowTest is Test {
         sigs[1] = _signGuarantorStake(g1Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor1, stakes[0]);
         sigs[2] = _signGuarantorStake(g2Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor2, stakes[1]);
         sigs[3] = _signGuarantorStake(g3Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor3, stakes[2]);
+
+        uint256 reserveBefore = escrow.bailoutReserveBalance();
 
         vm.prank(relayer);
         escrow.executeSyndicateEscrow(
@@ -324,32 +354,136 @@ contract KendraEscrowTest is Test {
             sigs
         );
 
+        uint256 mdrFee = (principal * 150) / 10000;
+        assertEq(escrow.bailoutReserveBalance(), reserveBefore + mdrFee);
+
+        uint256 relayerBeforeBailout = bdtc.balanceOf(relayer);
+
         // Relayer triggers emergency weather shock bailout
         vm.prank(relayer);
         escrow.triggerBesleyCoateBailout(testInvoiceId);
 
         (,,,,,, , KendraEscrow.FacilityStatus status) = escrow.getFacility(testInvoiceId);
         assertTrue(status == KendraEscrow.FacilityStatus.BAILED_OUT);
+
+        // Collateral returned intact to all guarantors without slashing, and funder reimbursed principal
+        assertEq(escrow.guarantorAvailableCollateral(guarantor1), 30000 ether);
+        assertEq(bdtc.balanceOf(relayer) - relayerBeforeBailout, principal);
+    }
+
+    function test_revertOnDuplicateGuarantor() public {
+        address[3] memory dupGuarantors = [guarantor1, guarantor1, guarantor2];
+        bytes[4] memory sigs;
+        sigs[0] = _signBorrowerIntent(borrowerPk, testInvoiceId, borrower, kybSupplier, principal, grossRepayment);
+        sigs[1] = _signGuarantorStake(g1Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor1, stakes[0]);
+        sigs[2] = _signGuarantorStake(g1Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor1, stakes[1]);
+        sigs[3] = _signGuarantorStake(g2Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor2, stakes[2]);
+
+        vm.prank(relayer);
+        vm.expectRevert("KendraEscrow: DUPLICATE_GUARANTOR");
+        escrow.executeSyndicateEscrow(
+            testInvoiceId,
+            borrower,
+            kybSupplier,
+            principal,
+            grossRepayment,
+            tenorDays,
+            dupGuarantors,
+            stakes,
+            sigs
+        );
+    }
+
+    function test_revertOnInsufficientRealCollateral() public {
+        uint256 poorPk = 0x7777;
+        address poorGuarantor = vm.addr(poorPk);
+        address[3] memory gList = [poorGuarantor, guarantor2, guarantor3];
+
+        bytes[4] memory sigs;
+        sigs[0] = _signBorrowerIntent(borrowerPk, testInvoiceId, borrower, kybSupplier, principal, grossRepayment);
+        sigs[1] = _signGuarantorStake(poorPk, testInvoiceId, borrower, kybSupplier, principal, poorGuarantor, stakes[0]);
+        sigs[2] = _signGuarantorStake(g2Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor2, stakes[1]);
+        sigs[3] = _signGuarantorStake(g3Pk, testInvoiceId, borrower, kybSupplier, principal, guarantor3, stakes[2]);
+
+        vm.prank(relayer);
+        vm.expectRevert("MockBDTc: INSUFFICIENT_BALANCE");
+        escrow.executeSyndicateEscrow(
+            testInvoiceId,
+            borrower,
+            kybSupplier,
+            principal,
+            grossRepayment,
+            tenorDays,
+            gList,
+            stakes,
+            sigs
+        );
+    }
+
+    function test_depositCollateralWithPermit_gasless() public {
+        uint256 g4Pk = 0xC011;
+        address g4 = vm.addr(g4Pk);
+        bdtc.mint(g4, 25000 ether);
+
+        uint256 amount = 20000 ether;
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 structHash = keccak256(
+            abi.encode(bdtc.PERMIT_TYPEHASH(), g4, address(escrow), amount, bdtc.nonces(g4), deadline)
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", bdtc.DOMAIN_SEPARATOR(), structHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(g4Pk, digest);
+
+        // Relayer submits gasless permit + deposit on behalf of guarantor
+        vm.prank(relayer);
+        escrow.depositCollateralWithPermit(g4, amount, deadline, v, r, s);
+        assertEq(escrow.guarantorAvailableCollateral(g4), amount);
     }
 
     function test_agentSessionAccount_boundedPolicy() public {
         address entryPoint = address(0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789);
         AgentSessionAccount account = new AgentSessionAccount(borrower, entryPoint);
 
-        address agentSessionKey = vm.addr(0x5E5510);
+        uint256 sessionPk = 0x5E5510;
+        address agentSessionKey = vm.addr(sessionPk);
 
-        // Register session key with 40% cap (4000 bps)
-        vm.prank(borrower);
-        account.registerSessionKey(agentSessionKey, 4000, 7 days);
+        vm.startPrank(borrower);
+        account.setAllowedTarget(address(escrow));
+        account.registerSessionKey(agentSessionKey, 4000, block.timestamp + 7 days);
+        vm.stopPrank();
 
         (uint256 alpha, uint256 expiry, bool active) = account.sessionPolicies(agentSessionKey);
         assertEq(alpha, 4000);
         assertTrue(active);
         assertGt(expiry, block.timestamp);
+        assertTrue(account.isStakeWithinSessionPolicy(agentSessionKey, 18184.93 ether, 45462.33 ether));
+        assertFalse(account.isStakeWithinSessionPolicy(agentSessionKey, 20000 ether, 45462.33 ether));
+
+        // validateUserOp accepts execute() targeting allowedTarget, rejects unauthorized target
+        bytes32 userOpHash = keccak256("OP_1");
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(sessionPk, userOpHash);
+        PackedUserOperation memory okOp = PackedUserOperation({
+            sender: address(account),
+            nonce: 0,
+            initCode: "",
+            callData: abi.encodeWithSelector(account.execute.selector, address(escrow), 0, hex"12345678"),
+            accountGasLimits: bytes32(0),
+            preVerificationGas: 0,
+            gasFees: bytes32(0),
+            paymasterAndData: "",
+            signature: abi.encodePacked(r, s, v)
+        });
+        vm.prank(entryPoint);
+        uint256 okVal = account.validateUserOp(okOp, userOpHash, 0);
+        assertTrue(okVal != 1);
+
+        okOp.callData = abi.encodeWithSelector(account.execute.selector, untrustedSupplier, 0, hex"12345678");
+        vm.prank(entryPoint);
+        uint256 badVal = account.validateUserOp(okOp, userOpHash, 0);
+        assertEq(badVal, 1);
 
         // Attempting to register > 40% cap must revert
         vm.prank(borrower);
         vm.expectRevert("AgentSessionAccount: ALPHA_EXCEEDS_40_PERCENT_CAP");
-        account.registerSessionKey(vm.addr(0x999), 4001, 7 days);
+        account.registerSessionKey(vm.addr(0x999), 4001, block.timestamp + 7 days);
     }
 }

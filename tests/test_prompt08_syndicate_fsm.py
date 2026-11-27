@@ -106,10 +106,14 @@ def test_scenario_a_three_round_cnp_negotiation(fsm_runner):
     # 4 EIP-712 Signatures
     assert len(res["quorum_signatures"]) == 4
 
-    # On-chain Escrow execution
+    # On-chain Escrow or honest offline simulation execution
     assert res["tx_result"] is not None
-    assert res["tx_result"]["tx_hash"].startswith("0x")
-    assert res["tx_result"]["tx_mode"] in ("LIVE_RPC_BROADCAST", "REPLAY_OF_VERIFIED_TESTNET_TX")
+    assert res["tx_result"]["tx_mode"] in ("LIVE_RPC_BROADCAST", "REPLAY_OF_VERIFIED_TESTNET_TX", "OFFLINE_SIMULATION")
+    if res["tx_result"]["tx_mode"] == "OFFLINE_SIMULATION":
+        assert res["tx_result"]["tx_hash"] is None
+        assert res["tx_result"]["simulation_id"].startswith("SIM-")
+    else:
+        assert res["tx_result"]["tx_hash"].startswith("0x")
 
 
 # ==============================================================================
@@ -177,9 +181,13 @@ def test_simulated_30day_repayment_sweep(fsm_runner):
     assert dist["AGT-02"]["stake_bdt"] == 15911.82
     assert dist["AGT-03"]["stake_bdt"] == 11365.58
 
-    # On-Chain Sweep TX Result
+    # On-Chain or Honest Offline Simulation Sweep TX Result
     assert sweep["onchain_tx"] is not None
-    assert sweep["onchain_tx"]["tx_hash"].startswith("0x")
+    if sweep["onchain_tx"]["tx_mode"] == "OFFLINE_SIMULATION":
+        assert sweep["onchain_tx"]["tx_hash"] is None
+        assert sweep["onchain_tx"]["simulation_id"].startswith("SIM-")
+    else:
+        assert sweep["onchain_tx"]["tx_hash"].startswith("0x")
 
 
 # ==============================================================================

@@ -30,7 +30,18 @@ from api.core.schemas import (
     ExecuteScenarioRequest,
     RepaymentSweepRequest,
     FlashBailoutRequest,
+    MFSWebhookRequest,
+    MerchantAppealRequest,
 )
+from api.core.mfs_security import verify_mfs_provider_signature, build_mfs_canonical_message
+from api.core.persistence import (
+    process_mfs_payment_atomic,
+    create_or_update_appeal,
+    list_appeals,
+    list_facility_ledgers,
+    get_facility_ledger,
+)
+import hashlib
 from api.core.zerotrust_guard import verify_zerotrust_headers, get_supabase_client
 from api.core.syndicate_fsm import SyndicateFSMRunner
 from api.core.rate_limit import rate_limit
@@ -269,11 +280,154 @@ async def execute_scenario(
     x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
 ):
     """
-    Executes the 5-state LangGraph FSM with multi-round CNP negotiation for a designated scenario.
+    Executes the 5-state LangGraph FSM with multi-round CNP negotiation for preset scenarios
+    or CUSTOM_LIVE unseen Bangla/English invoice inputs.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
-    result = runner.run_scenario(payload.scenario)
+    custom_payload = None
+    if payload.scenario == "CUSTOM_LIVE" or payload.custom_text or payload.amount_bdt is not None:
+        custom_payload = {
+            "is_custom_live": True,
+            "raw_text": payload.custom_text
+            or f"Restock request for {payload.amount_bdt or 45000} BDT ({payload.tenor_days or 30} days)",
+            "borrower_agent_id": payload.borrower_agent_id or "AGT-01",
+            "supplier_id": payload.supplier_id,
+            "amount_bdt": payload.amount_bdt,
+            "tenor_days": payload.tenor_days,
+        }
+    result = runner.run_scenario(payload.scenario, custom_payload=custom_payload)
     return result
+
+
+@app.post("/api/kendra/mfs-webhook", dependencies=[Depends(rate_limit("mfs_webhook", limit=30, per_seconds=60))])
+async def ingest_mfs_repayment_webhook(
+    payload: MFSWebhookRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+    x_mfs_signature: Optional[str] = Header(None, alias="X-MFS-Signature"),
+    x_mfs_timestamp: Optional[str] = Header(None, alias="X-MFS-Timestamp"),
+):
+    """
+    Cryptographically signed & persistently idempotent bKash / Nagad / Rocket webhook adapter.
+    Verifies external MFS provider HMAC-SHA256 signatures, persists replay protection in ACID SQLite,
+    updates partial/full repayment facility balances, and unlocks peer collateral upon payoff.
+    """
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+
+    sig_valid, sig_err = verify_mfs_provider_signature(
+        provider=payload.provider,
+        provider_tx_id=payload.provider_tx_id,
+        facility_id=payload.facility_id,
+        amount_bdt=payload.amount_bdt,
+        signature=x_mfs_signature,
+        timestamp=x_mfs_timestamp,
+    )
+    if not sig_valid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"MFS Provider Signature Intercept: {sig_err}",
+        )
+
+    canonical = build_mfs_canonical_message(
+        provider=payload.provider,
+        provider_tx_id=payload.provider_tx_id,
+        facility_id=payload.facility_id,
+        amount_bdt=payload.amount_bdt,
+        timestamp=x_mfs_timestamp or "0",
+    )
+    sig_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    inserted, ledger_row = process_mfs_payment_atomic(
+        provider=payload.provider,
+        provider_tx_id=payload.provider_tx_id,
+        facility_id=payload.facility_id,
+        borrower_agent_id=payload.borrower_agent_id,
+        amount_bdt=payload.amount_bdt,
+        signature_digest=sig_digest,
+    )
+    if not inserted:
+        return {
+            "status": "ALREADY_PROCESSED_IDEMPOTENT",
+            "webhook_status": "ALREADY_PROCESSED_IDEMPOTENT",
+            "provider": payload.provider,
+            "provider_tx_id": payload.provider_tx_id,
+            "facility_id": payload.facility_id,
+            "ledger": ledger_row,
+        }
+
+    if ledger_row.get("status") == "REPAID":
+        sweep_res = runner.run_repayment_sweep(
+            facility_id=payload.facility_id,
+            amount_bdt=float(ledger_row.get("paid_bdt", payload.amount_bdt)),
+        )
+        return {
+            "webhook_status": "MFS_SWEEP_RECONCILED",
+            "provider": payload.provider,
+            "provider_tx_id": payload.provider_tx_id,
+            "msisdn_masked": payload.msisdn_masked,
+            "ledger": ledger_row,
+            **sweep_res,
+        }
+
+    return {
+        "webhook_status": "MFS_INSTALLMENT_RECORDED",
+        "status": "PARTIALLY_PAID",
+        "provider": payload.provider,
+        "provider_tx_id": payload.provider_tx_id,
+        "msisdn_masked": payload.msisdn_masked,
+        "facility_id": payload.facility_id,
+        "ledger": ledger_row,
+    }
+
+
+@app.get("/api/kendra/ledger", dependencies=[Depends(rate_limit("ledger", limit=60, per_seconds=60))])
+async def get_credit_ledger(
+    request: Request,
+    facility_id: Optional[str] = None,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Returns persistent loan servicing balances and installment progress."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if facility_id:
+        row = get_facility_ledger(facility_id)
+        return {"facility": row, "appeals": list_appeals(facility_id=facility_id)}
+    return {"facilities": list_facility_ledgers(limit=25), "appeals": list_appeals(limit=25)}
+
+
+@app.post("/api/kendra/appeal", dependencies=[Depends(rate_limit("appeal", limit=20, per_seconds=60))])
+async def submit_merchant_appeal(
+    payload: MerchantAppealRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """
+    Shopkeeper appeal & neighborhood peer second-look endpoint.
+    Borderline cashflow holds may receive 2-of-3 peer guarantor review; security blocks remain non-overridable.
+    """
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return create_or_update_appeal(
+        facility_id=payload.facility_id,
+        borrower_agent_id=payload.borrower_agent_id,
+        block_reason=payload.block_reason,
+        appeal_reason=payload.appeal_reason,
+        evidence_note=payload.evidence_note,
+        simulate_peer_vote=payload.simulate_peer_vote,
+    )
+
+
+@app.get("/api/kendra/appeals", dependencies=[Depends(rate_limit("appeals", limit=60, per_seconds=60))])
+async def get_merchant_appeals(
+    request: Request,
+    facility_id: Optional[str] = None,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Lists persisted shopkeeper appeals and second-look review outcomes."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return {"appeals": list_appeals(facility_id=facility_id)}
 
 
 @app.post("/api/kendra/repay", dependencies=[Depends(rate_limit("repay", limit=30, per_seconds=60))])
@@ -338,7 +492,7 @@ async def get_system_state(
             {"agent_id": "AGT-04", "name": "Nasrin Pharmacy", "stake_pct": 40.0, "stake_bdt": 18184.93},
             {"agent_id": "AGT-02", "name": "Fatema Textiles", "stake_pct": 35.0, "stake_bdt": 15911.82},
             {"agent_id": "AGT-03", "name": "Kamal Agro", "stake_pct": 25.0, "stake_bdt": 11365.58},
-            {"agent_id": "AGT-05", "name": "Tariq Hardware", "stake_pct": 0.0, "stake_bdt": 0.00, "status": "ABSTAINED_CV_EXCEEDED"},
+            {"agent_id": "AGT-05", "name": "Sohel Electronics", "stake_pct": 0.0, "stake_bdt": 0.00, "status": "ABSTAINED_CV_EXCEEDED"},
         ],
         "macro_parameters": {
             "apr": 12.50,

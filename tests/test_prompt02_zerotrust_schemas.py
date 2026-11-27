@@ -150,19 +150,31 @@ def test_anti_replay_window():
     assert skew >= 44.0
 
 
+def _resolve_node_bin() -> str:
+    import glob
+    import os
+
+    node_bin = shutil.which("node")
+    if node_bin and os.path.exists(node_bin):
+        return node_bin
+    candidates = sorted(
+        glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright-go", "*", "node.exe")),
+        reverse=True,
+    )
+    return candidates[0] if candidates else "node"
+
+
 def test_cross_runtime_hmac_node_to_python():
     """
     Execute Node.js script using src/lib/zerotrust.ts to sign a payload,
     then verify the signature and timestamp in Python using api/core/zerotrust_guard.py.
     """
     node_script = "const { signZeroTrustPayload } = require('./src/lib/zerotrust.ts'); const payload = { test: 'cross_runtime_interop', amount: 45000 }; const signed = signZeroTrustPayload(payload); console.log(JSON.stringify(signed));"
-    npx_bin = shutil.which("npx") or "npx"
     res = subprocess.run(
-        [npx_bin, "--yes", "tsx", "-e", node_script],
+        [_resolve_node_bin(), "-e", node_script],
         capture_output=True,
         text=True,
         check=True,
-        shell=(sys.platform == "win32"),
     )
     data = json.loads(res.stdout.strip())
     secret = get_hmac_secret()
@@ -193,13 +205,11 @@ def test_cross_runtime_hmac_python_to_node():
     b64_payload = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     node_verify_script = f"const {{ verifyZeroTrustPayload }} = require('./src/lib/zerotrust.ts'); const payload = Buffer.from('{b64_payload}', 'base64').toString('utf8'); const result = verifyZeroTrustPayload('{signature}', '{timestamp}', payload); if (!result.valid) {{ console.error('Node verification failed:', result.error); process.exit(1); }} console.log('NODE_VERIFIED_OK');"
 
-    npx_bin = shutil.which("npx") or "npx"
     res = subprocess.run(
-        [npx_bin, "--yes", "tsx", "-e", node_verify_script],
+        [_resolve_node_bin(), "-e", node_verify_script],
         capture_output=True,
         text=True,
         check=True,
-        shell=(sys.platform == "win32"),
     )
     assert "NODE_VERIFIED_OK" in res.stdout
 

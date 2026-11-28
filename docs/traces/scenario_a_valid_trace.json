@@ -1,9 +1,9 @@
 {
   "scenario": "SCENARIO_A_VALID",
-  "facility_id": "INV-2026-DHAKA-D2A56A6E",
+  "facility_id": "INV-2026-DHAKA-F4DD27F0",
   "perception_source": "CALIBRATED_SANDBOX",
   "invoice_payload": {
-    "raw_text": "Meghna Group Wholesale Oil & Rice Invoice #INV-2026-DHAKA-D2A56A6E\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal Amount: 45,000 BDT\nTenor: 30 days"
+    "raw_text": "Meghna Group Wholesale Oil & Rice Invoice #INV-2026-DHAKA-F4DD27F0\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal Amount: 45,000 BDT\nTenor: 30 days"
   },
   "extracted_intent": {
     "borrower_agent_id": "AGT-01",
@@ -26,137 +26,137 @@
     "AGT-05": 0.0
   },
   "zk_proof": {
-    "commitment_hex": "02d7e78b7db9c6d5e705a8ff74aee45d143b99e8e3ae7ca48899f7f03cdebf2bd5",
-    "display_short_hex": "0x02d7e78b...bf2bd5",
-    "excess_commitment_hex": "03f2c4e14afdd84ea9381701ea798d8f6c48e9dbff98e9aa3f8381299bd6cf1db4",
+    "commitment_hex": "02e7cc949d86d55675c8d4026aed0e2a4d6c678ed820854fcceaf882389dd1ec5f",
+    "display_short_hex": "0x02e7cc94...d1ec5f",
+    "excess_commitment_hex": "020df34f39ae093253615cc23f01f2e34fd9bb5d57b24d5f728244b88f79179168",
     "bit_range_proofs": [
       {
         "bit_index": 0,
-        "commitment_point_hex": "02e8e05c95afc7a8222331f85bd2002a1aee76a80e4f571ed1430a65d4e7efb717",
-        "e0_hex": "1b9b55a1445187faae0c25cb410bd13e6e3d5f82d98f025ed927194ad946112b",
-        "z0_hex": "24d7c9bd639f130ddd1fffcda5098751a586049c128557140b646b046bd8c767",
-        "e1_hex": "0000000000000000000000000000000000000000000000000e010c0baf6b221e",
-        "z1_hex": "00000000000000000000000000000000000000000000000046f95f37aaa4d1c6"
+        "commitment_point_hex": "03de85625c4be54b8051ba26dc21754d58bdfc3c5b4697c0627292292533f03249",
+        "e0_hex": "4fce746c0461f835268cc088ffe55404be0bb1812978c55df462a2ec84b50dc2",
+        "z0_hex": "219d429a9d22008676ab95bca9f1dbf5590c7ad7ce35808d8c5b2fa3671be9ca",
+        "e1_hex": "0000000000000000000000000000000000000000000000005508e9fd478c5ea8",
+        "z1_hex": "00000000000000000000000000000000000000000000000086f7789cbf1112db"
       },
       {
         "bit_index": 1,
-        "commitment_point_hex": "03b71105d1e661305d8fa5d7e449b2284b39f16ddc176981f9ea9d3eaf46ca874a",
-        "e0_hex": "000000000000000000000000000000000000000000000000a4da37cc22728a05",
-        "z0_hex": "000000000000000000000000000000000000000000000000ee50d35a101e77c1",
-        "e1_hex": "4211fce6b2ebed822c616d47261df3b8d0421b6bf7f5e73fb6193111fe224afd",
-        "z1_hex": "a1d27c58819737fd4be29380c45988f55a4b707411c83976718a66e224f7b0b6"
+        "commitment_point_hex": "02b1e5861e2a1ce1628457bd958b77581292d6e0976f6e44ba07b1f68f5444cf79",
+        "e0_hex": "000000000000000000000000000000000000000000000000c49b69355be1df13",
+        "z0_hex": "000000000000000000000000000000000000000000000000a593ed75d1dc63ea",
+        "e1_hex": "1fe539ef30b1a118d5f655ea3fcabe9391a160d8f472bcfe153acf7fa71c6130",
+        "z1_hex": "4dc3091ec1b681bf0366bbe4cfc9e6ca8728128ff60a68e6218744142249a4ad"
       },
       {
         "bit_index": 2,
-        "commitment_point_hex": "0330e8faa45e6ad8fdac601e93100da8bcd95abb3343787a9bc5dda4e4c12c9fd8",
-        "e0_hex": "000000000000000000000000000000000000000000000000cf888a8fd5b4906b",
-        "z0_hex": "0000000000000000000000000000000000000000000000008d2da9cf8041e1fa",
-        "e1_hex": "04c3344350cc7b30dc15a21f7915be20efc741a644b8461cfd958262a357e8d1",
-        "z1_hex": "9691a721b36c364980ecdcce749bfbb30c325a18c342b8f06883f42d057d67c0"
+        "commitment_point_hex": "03a68116251641e9cc9076a9c65875677cc0923640cf11d2b727400987a28a63c4",
+        "e0_hex": "000000000000000000000000000000000000000000000000bd36bfc5a068b322",
+        "z0_hex": "0000000000000000000000000000000000000000000000003cd9d40bcee9326a",
+        "e1_hex": "798366826df02b28546d6357fddf78cdb75556db3ce6afa6d9c157e1ef1e93cb",
+        "z1_hex": "047dbf5393642a0edd1e7a71fc4317bbaa5b10c43d97f6299156bfd3075fa0cc"
       },
       {
         "bit_index": 3,
-        "commitment_point_hex": "024202abc30033167816845cda948b9346758297a66d7092392f863047795d7890",
-        "e0_hex": "0000000000000000000000000000000000000000000000006ef66db23f79a52e",
-        "z0_hex": "0000000000000000000000000000000000000000000000008187742ddecb3514",
-        "e1_hex": "2234e5ab3599d601e131de8090f32a4135ca2a707d1105379a95b583b5955ef1",
-        "z1_hex": "e207293c561b06054e4ce84b4aa436d5ca10ae425ceb985a6c72cd37d38213fa"
+        "commitment_point_hex": "0355db888a0059bb8e83c98c9846c1a5a213e8b6888898235387484dc2d2038566",
+        "e0_hex": "0000000000000000000000000000000000000000000000005ae2d06d362bd724",
+        "z0_hex": "00000000000000000000000000000000000000000000000072604ea28467db4b",
+        "e1_hex": "90a3f2cab6c296c08abc88ad4d8e6759b42d99e843aa9a63fc2dc4fd3a9d9bb8",
+        "z1_hex": "3a6bd5292cc576a2f161caae6bcbc47b88b8340f1c8ffb4b85742c2c03b3a911"
       },
       {
         "bit_index": 4,
-        "commitment_point_hex": "0219c2cb8672f74104c1246f7c2a9226e7fbc69d542c541bd39095c7629483e82f",
-        "e0_hex": "0000000000000000000000000000000000000000000000004051b7f40b479150",
-        "z0_hex": "0000000000000000000000000000000000000000000000007c73cce136bcca03",
-        "e1_hex": "145d527055aafa3667c57a75abfc5bcc1539ae86ee5fff408b233f893008a93a",
-        "z1_hex": "5ee77c2759ccdadbf5d5c5828ee430ed54163edeb6c205ec797a385c6d23fe3e"
+        "commitment_point_hex": "03c67c4711162c6d9bc8098a2d869c96ff6a3737b07d1ab39e559469aa26681716",
+        "e0_hex": "000000000000000000000000000000000000000000000000f6bb1ac0d9aeb89b",
+        "z0_hex": "00000000000000000000000000000000000000000000000037000374f1411441",
+        "e1_hex": "753aae66f53980e1775815e2769492a2c9d2afeec268b0528e65eab6ce00d2c1",
+        "z1_hex": "22359d803e38a564d2ff671898ef62f62d90bc53c4e6a24722bed158ac9a48eb"
       },
       {
         "bit_index": 5,
-        "commitment_point_hex": "0246a3f7f383f52fcb296c5aba2c9c8f5e9e4e13e08164bd12e95da56bb17ddee8",
-        "e0_hex": "568cf972e71309abde0457fce1d61e9dc6605ba1fddc1c7d498c8b1ce61f8a85",
-        "z0_hex": "f7dff4a3f692048a12a1ad47eee682165fb9ee9714b8066d950454cfc210d427",
-        "e1_hex": "0000000000000000000000000000000000000000000000008a98252e9256ba64",
-        "z1_hex": "000000000000000000000000000000000000000000000000524a596c35a1adf0"
+        "commitment_point_hex": "023fdd9be3ab1fa6569c7344e73fb344d53cb8d29fd9b0fe6641f835cf44063914",
+        "e0_hex": "b6202a352fe0ff7adc21aa70383a74adb8f188584066fa74904af2e0fc097a97",
+        "z0_hex": "7ff3a4447430b19128fd2a7a78e02971b45204da1f4d639716d49836af016adc",
+        "e1_hex": "0000000000000000000000000000000000000000000000008297fdfe938bc8b8",
+        "z1_hex": "000000000000000000000000000000000000000000000000188e28ee7014257b"
       },
       {
         "bit_index": 6,
-        "commitment_point_hex": "03851aa889045f413ebeccab12cc18f238c54f01844ff2ff0e9fe9ba0fe06789da",
-        "e0_hex": "0000000000000000000000000000000000000000000000001eeff3c7d5e39a66",
-        "z0_hex": "00000000000000000000000000000000000000000000000053517372cbf009f9",
-        "e1_hex": "55cd67840d902ab249e950c0a5e80cd4a44f87622817d1a8405d5ff11b1e7d9d",
-        "z1_hex": "7cd46f7a37646395db298e99d9d93159589e29fdcae241f47d557f24eb19294d"
+        "commitment_point_hex": "03441195377486051996e33d701d5b8dc17716f62a08c30997c530ab0f1c220fc1",
+        "e0_hex": "000000000000000000000000000000000000000000000000b16b837fec6e0e2a",
+        "z0_hex": "0000000000000000000000000000000000000000000000009266510a9b023c09",
+        "e1_hex": "8065ac3b9cb034987b6a57165b097bc436f08486c6c9d884e0b70b9e69a69568",
+        "z1_hex": "6c1141cdec5d0ded883f71b130d6be9e5d51f42c109abf32d3acb1cb9e8a05bd"
       },
       {
         "bit_index": 7,
-        "commitment_point_hex": "038c440cab66f3935a30f3814be16725db1c50b2081689798e6805ffc93824ba97",
-        "e0_hex": "aeb0f233762e3293ac8863177ffaf5e098647ea90b120adf7c3ee60a031ebfa9",
-        "z0_hex": "02e2e63404c513ab5e566a7d175be3ad9e5e8437a74667c646d164ef726e98b4",
-        "e1_hex": "000000000000000000000000000000000000000000000000592433d0fb1e6438",
-        "z1_hex": "000000000000000000000000000000000000000000000000e3333cccc8882fb1"
+        "commitment_point_hex": "02bfff8670d4ffca1039b0facd4933f4d573a3336a98357fec36b29a6daf12b86f",
+        "e0_hex": "e1df1776d0b35fcecb16df5112f9ea9cf165b03303b2fc437b64dc527acc3e64",
+        "z0_hex": "032f72cafabe23086af84279e4cd970abb5f37f09d5eb02b41bb293e3fc7611a",
+        "e1_hex": "000000000000000000000000000000000000000000000000bb1578462a26662b",
+        "z1_hex": "0000000000000000000000000000000000000000000000006a5d46d42b9d14f9"
       },
       {
         "bit_index": 8,
-        "commitment_point_hex": "031e65a844dc7fd702e68c3471e2de6b632ff60c1bbdcd3eaf887b5424d48ced0b",
-        "e0_hex": "330e854152e1d7711523bd69209855c86992f8f4c3392162223e4c8a86c118e4",
-        "z0_hex": "e944a619cce8f008ca2a6f1915d7dad9782a5b52ddc6d0bb0e58a0f02f052f47",
-        "e1_hex": "000000000000000000000000000000000000000000000000f433f8e6d37a513a",
-        "z1_hex": "00000000000000000000000000000000000000000000000063f206bb23d3ccda"
+        "commitment_point_hex": "0234357d212ba6a15805abafd169c2f31ca92a2c306b8711541f0b09509a37dad5",
+        "e0_hex": "75740be9cc0bf6781c4a24a27279ddbc13b97332d05245af08c76f60deb30c6c",
+        "z0_hex": "86edb1638825849db3cec451577f3195a3089d3766e7536fec4e3254cf799c01",
+        "e1_hex": "000000000000000000000000000000000000000000000000050641147b2fd67a",
+        "z1_hex": "000000000000000000000000000000000000000000000000cd42282e572287ab"
       },
       {
         "bit_index": 9,
-        "commitment_point_hex": "028d3b891c193f6511f39d0699dd09818d12aeb6147f7846464a4bbfee33810e0f",
-        "e0_hex": "3e6efcfc756a0c8a8bbd5a2cb80b81a29db94782a64195ad2b3d491d2f4246bb",
-        "z0_hex": "5f7ec317941426f702c7aa06566852898799f82d1aecbc635611743800494756",
-        "e1_hex": "000000000000000000000000000000000000000000000000ece3c1432d6191de",
-        "z1_hex": "000000000000000000000000000000000000000000000000a8a5b97e6bb4e2f2"
+        "commitment_point_hex": "0350be6976370c3cc7da3fca337e7c7bc5fa447be2ed0b89ce4b2696ffd5e6fb3b",
+        "e0_hex": "a0895cf64eceb4b89a5f61f3b1395cef68dd9cf72e8e80d7b2bf616acd277752",
+        "z0_hex": "b9e2115e26a8b1a1731b448621ae0751399f99df30d3e1fb287741461999cd2f",
+        "e1_hex": "000000000000000000000000000000000000000000000000d0a43f437d9abf2d",
+        "z1_hex": "00000000000000000000000000000000000000000000000076c39924fc3c113e"
       },
       {
         "bit_index": 10,
-        "commitment_point_hex": "0397fe91576792fd7edd4f584407c2f286ada0f1ac966f0095e4b37ad6d68e8f04",
-        "e0_hex": "0000000000000000000000000000000000000000000000009fb4648643c8ad2a",
-        "z0_hex": "000000000000000000000000000000000000000000000000e6f97ecf62009925",
-        "e1_hex": "59e91d0999d7a7898e06d6660802c7ddd6c794c618484a0afb27e4d54df17ef4",
-        "z1_hex": "749fc09439df4edb6f0608c1353b02d4421bff6752a6829e191c96c6fbf9c4e8"
+        "commitment_point_hex": "02d7592c7c9edbd354881a65a12ae2cc66cfa0e58bfb188afd9e20c38bdba9a8f0",
+        "e0_hex": "000000000000000000000000000000000000000000000000b77a0463b080e3e2",
+        "z0_hex": "000000000000000000000000000000000000000000000000d3410543f8579c1e",
+        "e1_hex": "760e7162abf8a62c98146ae866fa34a1b3fe2fbdaa35e9b43ef529ed831b1424",
+        "z1_hex": "365d2b93984a5deb3cd6fe48e21423b43072a6cacd59a96a18b1639ce9e08c67"
       },
       {
         "bit_index": 11,
-        "commitment_point_hex": "0285a5774c37d77b5fdfd2b0224826dab9f6e49c30ca073794cecc7f68d04785d3",
-        "e0_hex": "0000000000000000000000000000000000000000000000005371fbb609eb1ff0",
-        "z0_hex": "0000000000000000000000000000000000000000000000002a7b8bb5ef7a35f5",
-        "e1_hex": "f5299a6b9471ddca69af1680aefd86126285a9e4961b06c5f35e8a82bd10c3fe",
-        "z1_hex": "b533ce5b61c464c827891a78e15af331f4a4fa64ace6270be263f97b5fc46117"
+        "commitment_point_hex": "03d06d1b232c15224ab212de08ccad78ccbfa690f555bd862bcaf0e010293835fe",
+        "e0_hex": "000000000000000000000000000000000000000000000000e8b45425f8dda54e",
+        "z0_hex": "00000000000000000000000000000000000000000000000050bf6cc403fb7697",
+        "e1_hex": "4f62fcf06d76d574cc64a4d25c9bebb390949ad5fbf064aa23550ddd53e07d5b",
+        "z1_hex": "80c98c3b345ece6a70b437aedcbdda7f9c968621954b9ee67079fffd5e6f8589"
       },
       {
         "bit_index": 12,
-        "commitment_point_hex": "02d73964e51a24a6ae7785752e400cfdc97155d7a4380497fc3ea9d65789cadf33",
-        "e0_hex": "a7a1366b2cf185725c6c5e6c497406c72378759294af16ce7e8a59a4d6723ecd",
-        "z0_hex": "9471eca0addf396d0f3064a15cc7fe50910277d48674cc3b16f05bec886a745b",
-        "e1_hex": "0000000000000000000000000000000000000000000000001aa3095acd55e7b1",
-        "z1_hex": "0000000000000000000000000000000000000000000000001a18d3dc0dd395c6"
+        "commitment_point_hex": "03bafd19ac5e6a4ca13202c5ea9803af4283d2ea93a7f69d0148cf7ec2cb9d2e00",
+        "e0_hex": "3232dfea5c1af49a356daf1ad58249d9b920ff71821dd4017bef72668f392c75",
+        "z0_hex": "4517acf51c2c145da6cc18793b623a65b4135fd711da6a37ac66c430d115c6a7",
+        "e1_hex": "000000000000000000000000000000000000000000000000a2720a70eea7fd77",
+        "z1_hex": "000000000000000000000000000000000000000000000000c8f62634e0ee9956"
       },
       {
         "bit_index": 13,
-        "commitment_point_hex": "03a80ae278c376a2ce45c508cfa1159540a208e0fd10b250c6ca9ce76e1af1ff3b",
-        "e0_hex": "e607abcb98ae613833459b19efda3416570ee608fb559ce76184dd4780ef1387",
-        "z0_hex": "e8f6e1400a4a2495cd261c4867bf7fd4cbb1df734dad3aa191ae0aac0874f0d7",
-        "e1_hex": "00000000000000000000000000000000000000000000000076f9b94f3adc9b63",
-        "z1_hex": "00000000000000000000000000000000000000000000000072afd15e0e2225fe"
+        "commitment_point_hex": "02837dfb1405698c8d51a2d1a044caaba4cb6b77bd19a481b7003c2fac96eda883",
+        "e0_hex": "345f1770087dcdfa9a3854732415380b0b45e154f68d66a8dd5d442491ae3501",
+        "z0_hex": "f69a7aca4a6d44ce459adc79cea6271501df0f72e109456abf166d8dbe7627ba",
+        "e1_hex": "00000000000000000000000000000000000000000000000029452b397746ef7c",
+        "z1_hex": "0000000000000000000000000000000000000000000000004f609864170dd8fa"
       },
       {
         "bit_index": 14,
-        "commitment_point_hex": "02ab15308ba29cc7d5d7988f1f295f5855e475626e84031d08c869a02950577480",
-        "e0_hex": "00000000000000000000000000000000000000000000000060c7da201a3770e2",
-        "z0_hex": "00000000000000000000000000000000000000000000000069e8abe5d682bce1",
-        "e1_hex": "d88b7ac14239caa4a925112a013f5650311f3c6751b3b0e4f9c9826f9f97e27b",
-        "z1_hex": "05135f8381812c6a9140946b6ae4e96420a85c86036f5414d4f1b13752880531"
+        "commitment_point_hex": "03719da6e067e72aa4f1be621a1c868fcf2ba4178e1fd3a4a018f1983ce0d82f08",
+        "e0_hex": "000000000000000000000000000000000000000000000000f886b64fc1854af7",
+        "z0_hex": "000000000000000000000000000000000000000000000000d65f7afea74b3187",
+        "e1_hex": "7963ccc7f86f208623b1dba3b2e1b46454931557dd4f7c60ba617897a897c6e3",
+        "z1_hex": "ebccb21a5451e102f6119d22597d969c9757a60fdc4d8f493dc6669f40132ea6"
       },
       {
         "bit_index": 15,
-        "commitment_point_hex": "02e7e1a5f36b2c0049c35ff25bc339dc959443a323855dbd7b90dc7b4a3a544782",
-        "e0_hex": "0049c2ea927634544b48abc8b993f1f96afa70f5380f81265c30ef80d2e8dc5c",
-        "z0_hex": "b915d8534f683e3396bfabbcb72f9de29d53ccd749e3253074325748779920fc",
-        "e1_hex": "0000000000000000000000000000000000000000000000007a90e4b55dd68f3e",
-        "z1_hex": "000000000000000000000000000000000000000000000000ea43fa1176cd9712"
+        "commitment_point_hex": "02e19db98c1156a4f92cf3bc7f2a93edf555234fdc3fc1353686e0f66e326b4072",
+        "e0_hex": "85a9854cccc93608df7c0e0effaf8d687a28cab4890c44d87bc9eaf88a9a286e",
+        "z0_hex": "d66261debd6c9bd85faef41b19bb4d1cbac683eb97f7c5a199cee79bf405becf",
+        "e1_hex": "000000000000000000000000000000000000000000000000aee5d0d535728da5",
+        "z1_hex": "0000000000000000000000000000000000000000000000008fc8363aabb7ce01"
       }
     ],
     "psi_supplier_hmac_hex": "e3670bcd09642d369422347e0c1c2985cb9a7cd8414bc65429c6bf4463dea779",
@@ -299,14 +299,14 @@
     }
   ],
   "quorum_signatures": [
-    "0x52c56fb093d4fdcba6229ea7a7cf46174911eaea5fe4859a62cfc176acd4021e6289c90f49743c5a0160bc58af5fe3a092a79c66ae0583c49f4319fdf30444391b",
-    "0x3162458b6aa85c5b3edd3cd883bf1e3e14be39b5cb6178209a25c4772c907afc30d4a634088d9ab6741112e3736b1b91d989050718fc4bc83445a59b0a0df3661c",
-    "0xb132e735f9b6907e85185f37d72ec01636dcd37d3cc53fb168696f7fc26ac08d646eaed516c2bb5f39730d1fe3c879ce998d24e96ef9177344a237e833f0db4f1c",
-    "0xf3b44232d0e2edeb1c356b4d17c3e505be5767c9adc464973b36f8dc38f6c7890568c729b8966c297ea9fba469f5db9c5935e0ed6e45d2da02920d086c8a59b21b"
+    "0x4f64670bfdcf7c1d3c5125a8466f699d1254a2ae0acfcf6a33c52e530256e5f112657a1a9a13485bca3bcc2000fdfeef1c795ccc07b1e9e896fe0c7670acf1fd1c",
+    "0x4142a67c152911078da9c7afff5311948baa2ee8b3a9584d94706a30f2ac264d47e868e9b44e236fb4a717893e4fe3b122dd3d500fbe569ac27b919a7661fdc61b",
+    "0x813b6f8deb10417497d64b8d54e4ebd701a5cea0d8b8be5efe69d5622428085e5359d4348f803ae8b5330f9ea9716cf317048c1008cb59310a68fd23b4d89cc71b",
+    "0xc9da4e7683101a2cc0a8deb349d23005574bedc7b1cd98aae5a91bacd2fb252e321bbd98ce34780e8b7e783042e83a56c111cffc203a78a0ea01d85246b6d8821c"
   ],
   "tx_result": {
-    "facility_id": "INV-2026-DHAKA-D2A56A6E",
-    "invoice_id": "0x762a0ac4c94b992de9a0ca060e0d548362d091adf03d9fd95c1661caa5b7f75e",
+    "facility_id": "INV-2026-DHAKA-F4DD27F0",
+    "invoice_id": "0x01ef25bd5d6ef158423bc4c21c665d52f434b24cd1ddbbb071dbdd09afd67a5c",
     "contract_address": "0x0000000000000000000000000000000000000000",
     "borrower": "0xF79a62beD318F7Fb1a2b3D9855775ce47Ec61D46",
     "supplier": "0x71c0000000000000000000000000000000000a91",
@@ -322,7 +322,7 @@
         "role": "BorrowerIntent",
         "stake": "Principal 45,000 BDT",
         "address": "0xF79a62beD318F7Fb1a2b3D9855775ce47Ec61D46",
-        "signature": "0x52c56fb093d4fdcba6229ea7a7cf46174911eaea5fe4859a62cfc176acd4021e6289c90f49743c5a0160bc58af5fe3a092a79c66ae0583c49f4319fdf30444391b"
+        "signature": "0x4f64670bfdcf7c1d3c5125a8466f699d1254a2ae0acfcf6a33c52e530256e5f112657a1a9a13485bca3bcc2000fdfeef1c795ccc07b1e9e896fe0c7670acf1fd1c"
       },
       {
         "agent_id": "AGT-04",
@@ -330,7 +330,7 @@
         "role": "GuaranteeStake · 40.0%",
         "stake": "18,184.93 BDT",
         "address": "0x00Aefed9D491a5724f28dc94F6dCa40DAcD0DD64",
-        "signature": "0x3162458b6aa85c5b3edd3cd883bf1e3e14be39b5cb6178209a25c4772c907afc30d4a634088d9ab6741112e3736b1b91d989050718fc4bc83445a59b0a0df3661c"
+        "signature": "0x4142a67c152911078da9c7afff5311948baa2ee8b3a9584d94706a30f2ac264d47e868e9b44e236fb4a717893e4fe3b122dd3d500fbe569ac27b919a7661fdc61b"
       },
       {
         "agent_id": "AGT-02",
@@ -338,7 +338,7 @@
         "role": "GuaranteeStake · 35.0%",
         "stake": "15,911.82 BDT",
         "address": "0xD7E0e71820607ab6e70fB4CBe525839eF1CeA747",
-        "signature": "0xb132e735f9b6907e85185f37d72ec01636dcd37d3cc53fb168696f7fc26ac08d646eaed516c2bb5f39730d1fe3c879ce998d24e96ef9177344a237e833f0db4f1c"
+        "signature": "0x813b6f8deb10417497d64b8d54e4ebd701a5cea0d8b8be5efe69d5622428085e5359d4348f803ae8b5330f9ea9716cf317048c1008cb59310a68fd23b4d89cc71b"
       },
       {
         "agent_id": "AGT-03",
@@ -346,44 +346,63 @@
         "role": "GuaranteeStake · 25.0%",
         "stake": "11,365.58 BDT",
         "address": "0x4a5DE3E1f5207426AaAb30061F8CB6eB32346E82",
-        "signature": "0xf3b44232d0e2edeb1c356b4d17c3e505be5767c9adc464973b36f8dc38f6c7890568c729b8966c297ea9fba469f5db9c5935e0ed6e45d2da02920d086c8a59b21b"
+        "signature": "0xc9da4e7683101a2cc0a8deb349d23005574bedc7b1cd98aae5a91bacd2fb252e321bbd98ce34780e8b7e783042e83a56c111cffc203a78a0ea01d85246b6d8821c"
       }
     ],
-    "tx_hash": "0x0b5c43dd41eb0c13fec346c635952a61a39b3ebd8eb08c9edc1d450a3231e6a2",
-    "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
+    "tx_hash": null,
+    "simulation_id": "SIM-ESCROW-1F4D36FF16D0E38A",
+    "tx_mode": "OFFLINE_SIMULATION",
     "status": "SUCCESS",
     "block_number": 0,
     "gas_used": 0,
     "explorer_url": null,
-    "badge": "[REPLAY OF VERIFIED TESTNET TX]",
-    "note": "No deployed Base Sepolia contract configured in this environment."
+    "badge": "[OFFLINE SIMULATION]",
+    "note": "Offline simulation mode — no live Base Sepolia transaction was broadcast."
+  },
+  "ledger": {
+    "facility_id": "INV-2026-DHAKA-F4DD27F0",
+    "borrower_agent_id": "AGT-01",
+    "supplier_wallet": "0x71c0000000000000000000000000000000000a91",
+    "principal_bdt": 45000.0,
+    "gross_repayment_bdt": 45462.33,
+    "paid_bdt": 0.0,
+    "remaining_bdt": 45462.33,
+    "repayment_progress_pct": 0.0,
+    "tenor_days": 30,
+    "installments_count": 0,
+    "status": "ACTIVE",
+    "block_reason": "",
+    "yield_distributed_bdt": 0.0,
+    "collateral_unlocked": false,
+    "updated_at": 1795863343.6677358
   },
   "status": "SUCCESS",
   "repayment_sweep": {
-    "facility_id": "INV-2026-DHAKA-D2A56A6E",
+    "facility_id": "INV-2026-DHAKA-F4DD27F0",
     "days_swept": 30,
     "daily_installment_bdt": 1515.41,
     "total_repaid_bdt": 45462.33,
     "voice_bot_telemetry": {
       "language": "bn-BD",
-      "audio_transcription": "আসসালামু আলাইকুম রহিম ভাই, আজকের দৈনিক বিক্রয় সুইপ ১,৫১৫.৪১ টাকা সফলভাবে সম্পন্ন হয়েছে। আপনার কিস্তির পূর্ণ পরিশোধ নিবন্ধিত হয়েছে এবং জামিনদারদের ১.০% লভ্যাংশ প্রদান করা হয়েছে।",
+      "audio_transcription": "আসসালামু আলাইকুম রহিম ভাই, আজকের দৈনিক বিক্রয় সুইপ 1,515.41 টাকা সফলভাবে সম্পন্ন হয়েছে। আপনার কিস্তির পূর্ণ পরিশোধ নিবন্ধিত হয়েছে এবং জামিনদারদের ১.০% লভ্যাংশ প্রদান করা হয়েছে।",
       "cost_per_nudge_usd": 0.00067,
       "nudge_status": "DELIVERED_AND_ACKNOWLEDGED"
     },
     "onchain_tx": {
-      "facility_id": "INV-2026-DHAKA-D2A56A6E",
-      "invoice_id": "0x762a0ac4c94b992de9a0ca060e0d548362d091adf03d9fd95c1661caa5b7f75e",
+      "facility_id": "INV-2026-DHAKA-F4DD27F0",
+      "invoice_id": "0x01ef25bd5d6ef158423bc4c21c665d52f434b24cd1ddbbb071dbdd09afd67a5c",
       "contract_address": "0x0000000000000000000000000000000000000000",
       "amount_repaid_bdt": 45462.33,
       "peer_yield_apr_bps": 100,
-      "tx_hash": "0x538b31f28d238b5ae552b04e4547c9010f397de3c52e1bc2996a3cea51a3d4e6",
-      "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
+      "tx_hash": null,
+      "simulation_id": "SIM-REPAY-63F3A961002956E9",
+      "tx_mode": "OFFLINE_SIMULATION",
       "status": "SUCCESS",
       "block_number": 0,
       "gas_used": 0,
       "explorer_url": null,
-      "badge": "[REPLAY OF VERIFIED TESTNET TX]",
-      "note": "No deployed Base Sepolia contract configured in this environment."
+      "badge": "[OFFLINE SIMULATION]",
+      "note": "Offline simulation mode — no live Base Sepolia transaction was broadcast."
     },
     "peer_yield_distribution": {
       "AGT-04": {
@@ -399,6 +418,23 @@
         "yield_earned_bdtc": 9.34
       },
       "total_yield_distributed_bdtc": 37.37
+    },
+    "ledger": {
+      "facility_id": "INV-2026-DHAKA-F4DD27F0",
+      "borrower_agent_id": "AGT-01",
+      "supplier_wallet": "0x71c0000000000000000000000000000000000a91",
+      "principal_bdt": 45000.0,
+      "gross_repayment_bdt": 45462.33,
+      "paid_bdt": 45462.33,
+      "remaining_bdt": 0.0,
+      "repayment_progress_pct": 100.0,
+      "tenor_days": 30,
+      "installments_count": 0,
+      "status": "REPAID",
+      "block_reason": "",
+      "yield_distributed_bdt": 37.37,
+      "collateral_unlocked": true,
+      "updated_at": 1795863343.9496937
     },
     "credit_ceiling_expansion_bps": 1500,
     "status": "REPAID_AND_YIELD_DISTRIBUTED"

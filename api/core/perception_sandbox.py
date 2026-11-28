@@ -222,7 +222,7 @@ def _rule_based_bangla_extract(
     amount_bdt = amount_override
     if amount_bdt is None:
         k_match = re.search(r"\b(\d+(?:\.\d+)?)\s*k\b", lower)
-        num_matches = re.findall(r"\b(\d{1,3}(?:,\d{3})+|\d{4,7})(?:\.\d+)?\b", norm)
+        num_matches = re.findall(r"\b(\d{1,3}(?:,\d{2,3})+|\d{4,7})(?:\.\d+)?\b", norm)
         if k_match:
             amount_bdt = float(k_match.group(1)) * 1000.0
         elif num_matches:

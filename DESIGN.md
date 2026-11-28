@@ -20,48 +20,86 @@ The KendraFi visual system is inspired by the **Planora Productivity & Banking D
 ## 2. Typography System & Sizing Scale
 
 ### 2.1 Font Family Stack
-- **Primary Brand & Display:** **`Plus Jakarta Sans`** (Google Fonts)
-- **Body & Secondary:** **`Noto Sans`**, `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
-- **Monospace (for Wallet Addresses, Hashes & Code):** `'JetBrains Mono', 'Fira Code', monospace`
+- **Display / Headings:** **`Plus Jakarta Sans`** (Google Fonts, weights 500/600/700/800) — crisp geometric-humanist for hero, section titles, KPI figures
+- **Body / UI / Data:** **`Inter`** (Google Fonts, weights 400/500/600/700) — high x-height, true tabular numerals for BDT amounts, percentages, DSCR, ledger tables
+- **Bangla (EN + বাংলা HUD, merchant names, voice notes):** **`Hind Siliguri`** (Google Fonts, weights 400/500/600/700) — kept in BOTH display and body stacks so `.kf-bn` never falls back to a Latin face
+- **Hashes / Wallet addresses / Axis labels only:** **`IBM Plex Mono`** (Google Fonts, weights 400/500/600/700)
 
 ```css
-font-family: 'Plus Jakarta Sans', 'Noto Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+--font-display: var(--font-plus-jakarta, "Plus Jakarta Sans"), var(--font-hind-siliguri, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
+--font-sans: var(--font-inter, "Inter"), var(--font-hind-siliguri, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
+--font-mono: var(--font-ibm-plex-mono, "IBM Plex Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
 ```
 
-### 2.2 Strict Typography Sizing Scale (No Micro-Fonts)
-| Role | Tailwind Classes | Pixel Equivalent | Usage Context |
-| :--- | :--- | :--- | :--- |
-| **Hero / Main Title** | `text-3xl sm:text-4xl font-extrabold` | 30px – 36px | Landing page hero header, main KPI stats |
-| **Section Header** | `text-xl sm:text-2xl font-extrabold` | 20px – 24px | Top navbar brand, section headers, view banners |
-| **Card Header** | `text-base sm:text-lg font-bold` | 16px – 18px | Panel titles, modal headings, prominent amounts |
-| **Standard Body / Primary Label**| `text-sm sm:text-base font-semibold` | 14px – 16px | Card titles, scenario cards, signer names |
-| **Secondary Body / Description** | `text-xs sm:text-sm text-[#4B5563]` | 12px – 14px | Explanations, parameters, scenario details |
-| **Chips / Badges / Captions** | `text-xs font-bold py-1 px-3` | 12px (Strict Minimum)| Status pills, tags, addresses, hash truncated labels |
+All tokens are loaded via self-hosted `next/font/google` in `src/app/layout.tsx` (NO external `<link>` tags).
 
-> ⚠️ **RULE:** Never use `text-[9px]`, `text-[10px]`, or `text-[11px]`. All chips and labels must be at least `text-xs` (12px) with `font-bold` or `font-semibold` to guarantee legibility on projectors, mobile, and desktop.
+### 2.2 Strict Typography Sizing Scale (Role-based, no micro-fonts)
+| Role | CSS Token | Pixel Equivalent | Weight / Tracking | Usage Context |
+| :--- | :--- | :--- | :--- | :--- |
+| Hero display | `--text-hero` | `clamp(2rem, 2.4vw, 2.5rem)` → 32–40px | 700 / -0.028em | Overview hero title only |
+| Section title | `--text-title` | `clamp(1.4375rem, 1.7vw, 1.625rem)` → 23–26px | 700 / -0.022em | Section headers, view banners, card/panel titles |
+| KPI figure | `--text-kpi` | `clamp(1.5rem, 1.7vw, 1.75rem)` → 24–28px | 700 / -0.025em + `tnum` | Headline BDT/APR/DSCR numbers, proof strip values |
+| Panel title | `--text-h3` | `1.0625rem` → 17px | 600 / -0.012em | Stage cards, roster names, simulator card titles |
+| **Body prose** | `--text-body` | `0.875rem` → **14px** | 400 / 1.55 | Paragraph text, card descriptions, scenario summaries |
+| UI label / button / KV key | `--text-ui` | `0.8125rem` → **13px** | 500 / 1.5 | Buttons, nav tabs, key-value list keys, chips |
+| Meta / caption / note | `--text-meta` | `0.8125rem` → **13px** | 400 / muted | Helper text, table headers, badge notes (never < 13px) |
+| Badge / chip / tag | `--text-badge` | `0.75rem` → **12px** | 600 / +0.01em | Status pills, scenario badges, agent tags |
+| Micro / agent ID / table header | `--text-micro` | `0.75rem` → **12px** | 600 / +0.04em | Agent IDs (AGT-01), table column headers, compact labels |
+| Mono / hash / ledger ID | `--text-mono` | `0.78125rem` → **12.5px** | 400 | Wallet addresses, EIP-712/ZK hashes, SVG axis labels |
+
+> ⚠️ **RULE:** Never use below 12px. Badge/chip/micro floor is 12px (`text-xs` equivalent). Body floor is 13px meta / 14px body. Bangla line-height ≥ 1.6 body / ≥ 1.3 headings. All financial figures, BDT amounts, percentages, DSCR values, and ledger/backtest table columns use `font-variant-numeric: tabular-nums` (`.kf-tabular` utility).
+
+> ⚠️ **RULE:** The old `Instrument Sans` / `Instrument Serif` / `Noto Sans` families have been retired. `--font-serif-accent` removed. Tailwind `fontFamily.sans` override deleted so the CSS token wins.
 
 ---
 
 ## 3. Color Palette & Style Tokens
 
-### 3.1 Primary Brand & Accent Colors
+### 3.1 Primary Brand & Accent Colors (Warm Muslin + Terracotta + Ultramarine)
 
-| Color Name | Hex Code | Tailwind Token | Usage |
+| Color Name | Hex Code | CSS Variable | Usage |
 | :--- | :--- | :--- | :--- |
-| **Orange (Primary)** | `#FF5C00` | `bg-[#FF5C00]`, `text-[#FF5C00]` | Brand mark, primary CTA buttons (`.btn-animated-primary`), active nav pills, progress bar fills. |
-| **Orange Hover** | `#E05200` | `hover:bg-[#E05200]` | Primary button hover state. |
-| **Orange Tint / Peach** | `#FFF0E6` | `bg-[#FFF0E6]`, `border-[#FFD8BF]` | Active tab background, selected scenario pill, warm highlight card background. |
-| **Red (Attention / Alert)** | `#DC2626` / `#FF1744` | `text-[#DC2626]`, `bg-[#DC2626]` | Overdue status, Red-Team security intercept alert, unverified counterparty badges. |
-| **Red Tint / Blush** | `#FEECEE` | `bg-[#FEECEE]`, `text-[#DC2626]` | Attention chips, threat badges, alert containers. |
-| **Green (Success / Quorum)**| `#059669` / `#00A35C` | `text-[#059669]`, `bg-[#059669]` | Completed tasks, DSCR solvency pass, on-chain EIP-712 quorum verified. |
-| **Green Tint / Mint** | `#E8F8F0` | `bg-[#E8F8F0]`, `text-[#059669]` | Growth chips (`↑ 12%`), verified supplier badges, positive utility chips. |
-| **Blue (Info / Web3)** | `#0284C7` / `#0084FF` | `text-[#0284C7]`, `bg-[#0284C7]` | Timeline bars, blockchain transaction hashes, Blockscout links. |
-| **Blue Tint / Sky** | `#EBF5FF` | `bg-[#EBF5FF]`, `text-[#0284C7]` | Info tags, low priority badges, contract address chips. |
-| **Dark Charcoal / Text** | `#111827` | `text-[#111827]` | Primary headings, prominent stat numbers, card titles. |
-| **White (Card Surface)** | `#FFFFFF` | `bg-[#FFFFFF]` | Main card backgrounds, modal dialogs, elevated containers. |
-| **Canvas Background** | `#F4F5F7` | `bg-[#F4F5F7]` | Overall application page background. |
-| **Border / Divider** | `#E5E7EB` / `#EDEFF2`| `border-[#E5E7EB]` | Clean 1px structural separation. |
-| **Muted Slate Text** | `#6B7280` / `#4B5563`| `text-[#6B7280]` | Captions, timestamps, secondary labels. |
+| **Canvas / Page Background** | `#F4EEE6` | `--bg-canvas` | Overall application background (warm muslin sand) |
+| **Subtle Surface** | `#E8E0D5` | `--bg-subtle` | Secondary backgrounds, disabled states |
+| **Card Surface** | `#FCF9F4` | `--surface-card` | Main card backgrounds, elevated containers |
+| **Warm Surface** | `#F6F1EA` | `--surface-warm` | Alternate card rows, hover states, input backgrounds |
+| **Vault Surface** | `#EFE6DA` | `--surface-vault` | Hero ticket, facility amount card |
+| **Ink Primary** | `#241915` | `--surface-ink`, `--ink-primary` | Headings, prominent figures, primary text |
+| **Ink Soft** | `#33241F` | `--surface-ink-soft` | Secondary headings, strong labels |
+| **Border Subtle** | `#DFD5C7` | `--border-subtle` | 1px structural borders, dividers |
+| **Border Strong** | `#C5B6A3` | `--border-strong` | Emphasis borders, table header rules |
+| **Terracotta (Primary Accent)** | `#C0502B` | `--accent-primary` | Brand mark, primary CTA buttons, active pills, progress fills, key links |
+| **Terracotta Hover** | `#A34324` | `--accent-hover` | Primary button hover, active link hover |
+| **Terracotta Soft** | `#F8EBE4` | `--accent-soft` | Selected tab background, active scenario pill, warm highlight backgrounds |
+| **Terracotta Border** | `#E5C2B3` | `--accent-border` | Accent underlines, focused input rings |
+| **Ultramarine (Complement)** | `#3653A5` | `--complement-primary` | Secondary brand voice, complementary highlights, "neighboring shops" phrase |
+| **Ultramarine Soft** | `#EBF0FA` | `--complement-soft` | Info tags, low-priority badges, complementary tint backgrounds |
+| **Success Green** | `#059669` | `--status-valid` | DSCR pass, quorum verified, repaid status, positive utility |
+| **Success Tint** | `#E8F8F0` | `--status-valid-bg` | Verified supplier badges, growth chips, success containers |
+| **Attention Red** | `#FF1744` | `--status-danger` | Red-Team intercept, unverified counterparty, overdue, critical alerts |
+| **Danger Tint** | `#FEECEE` | `--status-danger-bg` | Threat badges, security alert containers |
+| **Warning Amber** | `#E8A838` | `--status-warn` | Bailout active, peer review pending, conditional states |
+| **Warn Tint** | `#FFF8E8` | `--status-warn-bg` | Bailout chips, pending review containers |
+| **Muted Text** | `#52423A` | `--ink-secondary` | Body copy, descriptions, secondary labels |
+| **Subdued Text** | `#756359` | `--ink-muted` | Captions, timestamps, helper text, hash prefixes |
+
+---
+
+## 3.2 Semantic Color Aliases (Tailwind-compatible via CSS variables)
+
+| Alias | Resolves To | Use For |
+| :--- | :--- | :--- |
+| `bg-canvas` | `var(--bg-canvas)` | Page background |
+| `bg-card` | `var(--surface-card)` | Card backgrounds |
+| `text-primary` | `var(--ink-primary)` | Headings, key figures |
+| `text-secondary` | `var(--ink-secondary)` | Body prose |
+| `text-muted` | `var(--ink-muted)` | Captions, metadata |
+| `border-subtle` | `var(--border-subtle)` | Standard borders |
+| `accent` | `var(--accent-primary)` | Primary actions, brand marks |
+| `accent-soft` | `var(--accent-soft)` | Selected/active states |
+| `valid` | `var(--status-valid)` | Success states |
+| `danger` | `var(--status-danger)` | Critical alerts, security blocks |
+| `warn` | `var(--status-warn)` | Conditional/warning states |
 
 ---
 

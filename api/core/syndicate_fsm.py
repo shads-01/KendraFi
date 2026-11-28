@@ -63,6 +63,8 @@ from api.core.chain_executor import (
 )
 from api.core.zerotrust_guard import get_supabase_client
 
+logger = logging.getLogger("kendra.fsm")
+
 
 # ==============================================================================
 # FSM STATE TYPING FOR LANGGRAPH
@@ -87,6 +89,7 @@ class SyndicateFSMGraphState(TypedDict, total=False):
     peer_votes: List[Dict[str, Any]]
     quorum_signatures: List[str]
     tx_result: Optional[Dict[str, Any]]
+    ledger: Optional[Dict[str, Any]]
     intercept_log: Optional[Dict[str, Any]]
     bailout_result: Optional[Dict[str, Any]]
     repayment_sweep: Optional[Dict[str, Any]]
@@ -492,13 +495,11 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
     signer = ZeroTrustSessionKeySigner()
     invoice_id = state.get("facility_id") or f"INV-2026-DHAKA-{uuid.uuid4().hex[:8].upper()}"
     state["facility_id"] = invoice_id
-    borrower_addr = signer.agent_wallets["AGT-01"]
+    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
+    borrower_addr = signer.agent_wallets.get(borrower_id, signer.agent_wallets["AGT-01"])
 
-    guarantor_addrs = [
-        signer.agent_wallets["AGT-04"],
-        signer.agent_wallets["AGT-02"],
-        signer.agent_wallets["AGT-03"],
-    ]
+    guarantor_order = [a for a in ("AGT-04", "AGT-02", "AGT-03", "AGT-01") if a != borrower_id][:3]
+    guarantor_addrs = [signer.agent_wallets[a] for a in guarantor_order]
     gross_wei = to_bdtc_wei(gross_repayment)
     stakes_wei = [
         to_bdtc_wei(s4),
@@ -517,6 +518,8 @@ def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphStat
         gross_repayment_wei=gross_wei,
         guarantors=guarantor_addrs,
         guarantor_stakes_wei=stakes_wei,
+        borrower_agent_id=borrower_id,
+        guarantor_agent_ids=guarantor_order,
     )
 
     state["quorum_signatures"] = ["0x" + s.hex() for s in quorum_sigs]
@@ -537,6 +540,7 @@ def node_escrow_settle(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     principal_bdt = float(state.get("principal_bdt", 45000.00))
     tenor_days = int(state.get("tenor_days", 30))
     intent = state.get("extracted_intent") or {}
+    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
     supplier_addr = Web3.to_checksum_address(
         str(intent.get("supplier_wallet") or "0x71c0000000000000000000000000000000000a91")
     )
@@ -552,13 +556,10 @@ def node_escrow_settle(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     )
 
     relayer = KendraChainRelayer()
-    borrower_addr = relayer.signer.agent_wallets["AGT-01"]
+    borrower_addr = relayer.signer.agent_wallets.get(borrower_id, relayer.signer.agent_wallets["AGT-01"])
 
-    guarantor_addrs = [
-        relayer.signer.agent_wallets["AGT-04"],
-        relayer.signer.agent_wallets["AGT-02"],
-        relayer.signer.agent_wallets["AGT-03"],
-    ]
+    guarantor_order = [a for a in ("AGT-04", "AGT-02", "AGT-03", "AGT-01") if a != borrower_id][:3]
+    guarantor_addrs = [relayer.signer.agent_wallets[a] for a in guarantor_order]
     liabilities = state.get("bdt_liabilities") or {}
     s4 = float(liabilities.get("AGT-04", round(gross_repayment * 0.40, 2)))
     s2 = float(liabilities.get("AGT-02", round(gross_repayment * 0.35, 2)))
@@ -584,17 +585,20 @@ def node_escrow_settle(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     if tx_res.get("error"):
         state["error"] = tx_res["error"]
     if state["status"] == "SUCCESS":
+        from api.core.persistence import FacilityConflictError, register_facility
         try:
-            from api.core.persistence import register_facility
-            borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
             ledger_row = register_facility(
                 facility_id=invoice_id,
                 borrower_agent_id=borrower_id,
                 principal_bdt=principal_bdt,
                 gross_repayment_bdt=gross_repayment,
                 status="ACTIVE",
+                tenor_days=tenor_days,
+                supplier_wallet=supplier_addr,
             )
             state["ledger"] = ledger_row
+        except FacilityConflictError:
+            raise
         except Exception as exc:
             logger.warning("Persistent facility registration skipped: %s", exc)
     return state
@@ -608,21 +612,47 @@ def node_blocked_adversarial(state: SyndicateFSMGraphState) -> SyndicateFSMGraph
 
     invoice_id = state.get("facility_id") or f"INV-REDTEAM-{uuid.uuid4().hex[:8].upper()}"
     state["facility_id"] = invoice_id
+    intent = state.get("extracted_intent") or {}
+    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
+    block_reason = str(state.get("error") or "TIER0_PROMPT_INJECTION_DETECTED")
+    raw_supplier = str(intent.get("supplier_wallet") or "0xdead00000000000000000000000000000000beef")
+    try:
+        supplier_addr = Web3.to_checksum_address(raw_supplier)
+    except Exception:
+        supplier_addr = Web3.to_checksum_address("0xdead00000000000000000000000000000000beef")
 
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.INTENT_PERCEPTION.value,
         FSMState.BLOCKED_ADVERSARIAL.value,
-        {"error": state.get("error"), "intercept_log": state.get("intercept_log")},
+        {"error": block_reason, "intercept_log": state.get("intercept_log")},
         facility_id=invoice_id,
     )
 
     relayer = KendraChainRelayer()
     intercept_tx = relayer.execute_onchain_adversarial_log(
         invoice_id=invoice_id,
-        invalid_supplier=Web3.to_checksum_address("0xdead00000000000000000000000000000000beef"),
-        reason=state.get("error", "TIER0_PROMPT_INJECTION_DETECTED"),
+        invalid_supplier=supplier_addr,
+        reason=block_reason,
     )
+
+    try:
+        from api.core.persistence import register_facility
+        principal_val = float(state.get("principal_bdt") or intent.get("amount_bdt") or 0.0)
+        gross_val = float(state.get("gross_repayment_bdt") or principal_val)
+        tenor_val = int(state.get("tenor_days") or intent.get("tenor_days") or 30)
+        state["ledger"] = register_facility(
+            facility_id=invoice_id,
+            borrower_agent_id=borrower_id,
+            principal_bdt=max(0.0, principal_val),
+            gross_repayment_bdt=max(0.0, gross_val),
+            status="BLOCKED_ADVERSARIAL",
+            tenor_days=max(1, min(180, tenor_val)),
+            supplier_wallet=supplier_addr,
+            block_reason=block_reason,
+        )
+    except Exception as exc:
+        logger.warning("Blocked facility persistence skipped: %s", exc)
 
     state["tx_result"] = intercept_tx
     state["status"] = "BLOCKED_ADVERSARIAL"
@@ -637,6 +667,9 @@ def node_flash_bailout(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
 
     invoice_id = state.get("facility_id") or f"INV-MONSOON-{uuid.uuid4().hex[:8].upper()}"
     state["facility_id"] = invoice_id
+    intent = state.get("extracted_intent") or {}
+    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
+    reason_code = str(state.get("error") or "SYBIL_CIRCULAR_WASH_SUSPENDED")
 
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
@@ -648,6 +681,22 @@ def node_flash_bailout(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
 
     relayer = KendraChainRelayer()
     bailout_res = relayer.execute_onchain_monsoon_bailout(invoice_id=invoice_id)
+    try:
+        from api.core.persistence import register_facility
+        principal_val = float(state.get("principal_bdt") or 45000.0)
+        gross_val = float(state.get("gross_repayment_bdt") or 45462.33)
+        tenor_val = int(state.get("tenor_days") or 30)
+        state["ledger"] = register_facility(
+            facility_id=invoice_id,
+            borrower_agent_id=borrower_id,
+            principal_bdt=principal_val,
+            gross_repayment_bdt=gross_val,
+            status="BAILED_OUT",
+            tenor_days=tenor_val,
+            block_reason=reason_code,
+        )
+    except Exception as exc:
+        logger.warning("Bailout facility persistence skipped: %s", exc)
     state["bailout_result"] = bailout_res
     state["tx_result"] = bailout_res
     state["status"] = "FLASH_BAILOUT_ACTIVE"
@@ -783,34 +832,73 @@ class SyndicateFSMRunner:
         self,
         facility_id: str = "INV-2026-DHAKA-001",
         amount_bdt: float = 45462.33,
+        from_mfs_webhook: bool = False,
     ) -> Dict[str, Any]:
         """
-        Executes simulated 30-day post-lending automated MFS repayment sweep
-        (1,515.41 BDT/day x 30 = 45,462.33 BDT), triggers Bangla voice-bot nudge telemetry,
-        calls execute_onchain_repayment_sweep(), unlocks peer stakes, and pays 1.0% APR yield.
+        Executes simulated post-lending MFS repayment sweep, validates facility eligibility,
+        computes proportional 1.0% APR peer yield distribution, and updates durable ledger.
         """
+        from api.core.persistence import (
+            CANONICAL_DEMO_FACILITIES,
+            FacilityConflictError,
+            FacilityNotFoundError,
+            get_facility_ledger,
+            mark_facility_repaid,
+        )
+        from api.core.zerotrust_guard import is_production_runtime
+
+        ledger = get_facility_ledger(facility_id)
+        tenor_days = 30
+        target_gross = float(amount_bdt)
+        if ledger is not None:
+            if ledger["status"] in ("BLOCKED_ADVERSARIAL", "BAILED_OUT"):
+                raise FacilityConflictError(
+                    f"FACILITY_NOT_REPAYABLE: Facility '{facility_id}' has status '{ledger['status']}'.",
+                    code=f"FACILITY_NOT_REPAYABLE_{ledger['status']}",
+                )
+            if ledger["status"] == "REPAID" and not from_mfs_webhook and (
+                is_production_runtime() or facility_id not in CANONICAL_DEMO_FACILITIES
+            ):
+                raise FacilityConflictError(
+                    f"FACILITY_ALREADY_REPAID: Facility '{facility_id}' is already repaid.",
+                    code="FACILITY_ALREADY_REPAID",
+                )
+            tenor_days = int(ledger.get("tenor_days", 30))
+            target_gross = float(ledger.get("gross_repayment_bdt", amount_bdt))
+        else:
+            if is_production_runtime() or facility_id not in CANONICAL_DEMO_FACILITIES:
+                raise FacilityNotFoundError(
+                    f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist."
+                )
+
         relayer = KendraChainRelayer()
         sweep_tx = relayer.execute_onchain_repayment_sweep(
             invoice_id=facility_id,
-            amount_bdt=amount_bdt,
+            amount_bdt=target_gross,
         )
 
-        daily_installment_bdt = round(amount_bdt / 30.0, 2)
+        daily_installment_bdt = round(target_gross / max(1, tenor_days), 2)
         voice_bot_telemetry = {
             "language": "bn-BD",
-            "audio_transcription": "আসসালামু আলাইকুম রহিম ভাই, আজকের দৈনিক বিক্রয় সুইপ ১,৫১৫.৪১ টাকা সফলভাবে সম্পন্ন হয়েছে। আপনার কিস্তির পূর্ণ পরিশোধ নিবন্ধিত হয়েছে এবং জামিনদারদের ১.০% লভ্যাংশ প্রদান করা হয়েছে।",
+            "audio_transcription": f"আসসালামু আলাইকুম রহিম ভাই, আজকের দৈনিক বিক্রয় সুইপ {daily_installment_bdt:,.2f} টাকা সফলভাবে সম্পন্ন হয়েছে। আপনার কিস্তির পূর্ণ পরিশোধ নিবন্ধিত হয়েছে এবং জামিনদারদের ১.০% লভ্যাংশ প্রদান করা হয়েছে।",
             "cost_per_nudge_usd": 0.00067,  # 1/15th cost of standard IVR
             "nudge_status": "DELIVERED_AND_ACKNOWLEDGED",
         }
 
-        # Calculate exact 1.0% APR yield distribution
-        # yield = (stake * 0.01 * 30) / 365
+        # Dynamic proportional Besley-Coate stakes (40% / 35% / 25%) and 1.0% APR yield
+        s4 = round(target_gross * 0.40, 2)
+        s2 = round(target_gross * 0.35, 2)
+        s3 = round(target_gross - s4 - s2, 2)
+        yield_factor = (0.01 * max(1, tenor_days)) / 365.0
+        total_yield = round(target_gross * yield_factor, 2)
         yield_distribution = {
-            "AGT-04": {"stake_bdt": 18184.93, "yield_earned_bdtc": round((18184.93 * 0.01 * 30) / 365, 2)},
-            "AGT-02": {"stake_bdt": 15911.82, "yield_earned_bdtc": round((15911.82 * 0.01 * 30) / 365, 2)},
-            "AGT-03": {"stake_bdt": 11365.58, "yield_earned_bdtc": round((11365.58 * 0.01 * 30) / 365, 2)},
-            "total_yield_distributed_bdtc": round((45462.33 * 0.01 * 30) / 365, 2),
+            "AGT-04": {"stake_bdt": s4, "yield_earned_bdtc": round(s4 * yield_factor, 2)},
+            "AGT-02": {"stake_bdt": s2, "yield_earned_bdtc": round(s2 * yield_factor, 2)},
+            "AGT-03": {"stake_bdt": s3, "yield_earned_bdtc": round(s3 * yield_factor, 2)},
+            "total_yield_distributed_bdtc": total_yield,
         }
+
+        updated_ledger = mark_facility_repaid(facility_id, target_gross, total_yield)
 
         stream_fsm_event(
             "POST_LENDING_REPAYMENT_SWEEP",
@@ -818,20 +906,22 @@ class SyndicateFSMRunner:
             "SETTLED_AND_UNLOCKED",
             {
                 "facility_id": facility_id,
-                "amount_bdt": amount_bdt,
+                "amount_bdt": target_gross,
                 "yield_distribution": yield_distribution,
                 "tx_hash": sweep_tx["tx_hash"],
             },
+            facility_id=facility_id,
         )
 
         return {
             "facility_id": facility_id,
-            "days_swept": 30,
+            "days_swept": tenor_days,
             "daily_installment_bdt": daily_installment_bdt,
-            "total_repaid_bdt": amount_bdt,
+            "total_repaid_bdt": target_gross,
             "voice_bot_telemetry": voice_bot_telemetry,
             "onchain_tx": sweep_tx,
             "peer_yield_distribution": yield_distribution,
+            "ledger": updated_ledger,
             "credit_ceiling_expansion_bps": 1500,  # +15% dynamic credit ceiling expansion
             "status": "REPAID_AND_YIELD_DISTRIBUTED",
         }
@@ -842,14 +932,54 @@ class SyndicateFSMRunner:
         reason: str = "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
     ) -> Dict[str, Any]:
         """Triggers emergency autonomous flash bailout for covariant weather shocks."""
+        from api.core.persistence import (
+            CANONICAL_DEMO_FACILITIES,
+            FacilityConflictError,
+            FacilityNotFoundError,
+            get_facility_ledger,
+            register_facility,
+        )
+        from api.core.zerotrust_guard import is_production_runtime
+
+        ledger = get_facility_ledger(facility_id)
+        if ledger is not None:
+            if ledger["status"] in ("BLOCKED_ADVERSARIAL", "REPAID"):
+                raise FacilityConflictError(
+                    f"FACILITY_CANNOT_BAILOUT: Facility '{facility_id}' has status '{ledger['status']}'.",
+                    code=f"FACILITY_CANNOT_BAILOUT_{ledger['status']}",
+                )
+            if ledger["status"] == "BAILED_OUT" and (
+                is_production_runtime() or facility_id not in CANONICAL_DEMO_FACILITIES
+            ):
+                raise FacilityConflictError(
+                    f"FACILITY_ALREADY_BAILED_OUT: Facility '{facility_id}' is already bailed out.",
+                    code="FACILITY_ALREADY_BAILED_OUT",
+                )
+        else:
+            if is_production_runtime() or facility_id not in CANONICAL_DEMO_FACILITIES:
+                raise FacilityNotFoundError(
+                    f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist."
+                )
+
         relayer = KendraChainRelayer()
         bailout_tx = relayer.execute_onchain_monsoon_bailout(invoice_id=facility_id)
+        preset = CANONICAL_DEMO_FACILITIES.get(facility_id, {})
+        updated_ledger = register_facility(
+            facility_id=facility_id,
+            borrower_agent_id=str((ledger or preset).get("borrower_agent_id", "AGT-01")),
+            principal_bdt=float((ledger or preset).get("principal_bdt", 45000.0)),
+            gross_repayment_bdt=float((ledger or preset).get("gross_repayment_bdt", 45462.33)),
+            status="BAILED_OUT",
+            tenor_days=int((ledger or preset).get("tenor_days", 30)),
+            block_reason=reason,
+        )
 
         stream_fsm_event(
             "FLASH_BAILOUT_TRIGGERED",
             "FACILITY_ACTIVE",
             FSMState.FLASH_BAILOUT_ACTIVE.value,
             {"facility_id": facility_id, "reason": reason, "tx_hash": bailout_tx["tx_hash"]},
+            facility_id=facility_id,
         )
 
         return {
@@ -857,5 +987,6 @@ class SyndicateFSMRunner:
             "reason": reason,
             "collateral_status": "UNLOCKED_NO_SLASHING",
             "onchain_tx": bailout_tx,
+            "ledger": updated_ledger,
             "status": "BAILED_OUT_WITHOUT_PENALTY",
         }

@@ -1,9 +1,9 @@
 {
   "scenario": "SCENARIO_C_SYBIL_WASH",
-  "facility_id": "INV-MONSOON-AC7830A5",
+  "facility_id": "INV-MONSOON-A0FFCFB9",
   "perception_source": "CALIBRATED_SANDBOX",
   "invoice_payload": {
-    "raw_text": "Karwan Bazar Agro Spices Invoice #INV-MONSOON-AC7830A5\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT"
+    "raw_text": "Karwan Bazar Agro Spices Invoice #INV-MONSOON-A0FFCFB9\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT"
   },
   "extracted_intent": {
     "borrower_agent_id": "AGT-01",
@@ -66,18 +66,36 @@
     }
   ],
   "tx_result": {
-    "facility_id": "INV-MONSOON-AC7830A5",
-    "invoice_id": "0xda009b86f1b89a4420ecb74e1dd22571c90cffa59deffda3c2c2a1976c624697",
+    "facility_id": "INV-MONSOON-A0FFCFB9",
+    "invoice_id": "0xc2111bd969258e1fcae6faf370df89f1ba73f45bad4194f5b2686e81dc7cf1d6",
     "contract_address": "0x0000000000000000000000000000000000000000",
     "bailout_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
-    "tx_hash": "0x67205199fc5ce97a05a0e4434b5b7cbbdb17c62b264169b74a8627e72622122c",
-    "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
+    "tx_hash": null,
+    "simulation_id": "SIM-BAILOUT-297E3D545D24C03D",
+    "tx_mode": "OFFLINE_SIMULATION",
     "status": "SUCCESS",
     "block_number": 0,
     "gas_used": 0,
     "explorer_url": null,
-    "badge": "[REPLAY OF VERIFIED TESTNET TX]",
-    "note": "No deployed Base Sepolia contract configured in this environment."
+    "badge": "[OFFLINE SIMULATION]",
+    "note": "Offline simulation mode — no live Base Sepolia transaction was broadcast."
+  },
+  "ledger": {
+    "facility_id": "INV-MONSOON-A0FFCFB9",
+    "borrower_agent_id": "AGT-01",
+    "supplier_wallet": "",
+    "principal_bdt": 45000.0,
+    "gross_repayment_bdt": 45462.33,
+    "paid_bdt": 0.0,
+    "remaining_bdt": 45462.33,
+    "repayment_progress_pct": 0.0,
+    "tenor_days": 30,
+    "installments_count": 0,
+    "status": "BAILED_OUT",
+    "block_reason": "SYBIL_CIRCULAR_WASH_SUSPENDED",
+    "yield_distributed_bdt": 0.0,
+    "collateral_unlocked": true,
+    "updated_at": 1795863344.412319
   },
   "intercept_log": {
     "threat_tier": "TIER-2_WASH_DISCOUNTED",
@@ -86,18 +104,19 @@
     "reason": "SYBIL_WASH_COLLUSION_HOLD"
   },
   "bailout_result": {
-    "facility_id": "INV-MONSOON-AC7830A5",
-    "invoice_id": "0xda009b86f1b89a4420ecb74e1dd22571c90cffa59deffda3c2c2a1976c624697",
+    "facility_id": "INV-MONSOON-A0FFCFB9",
+    "invoice_id": "0xc2111bd969258e1fcae6faf370df89f1ba73f45bad4194f5b2686e81dc7cf1d6",
     "contract_address": "0x0000000000000000000000000000000000000000",
     "bailout_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
-    "tx_hash": "0x67205199fc5ce97a05a0e4434b5b7cbbdb17c62b264169b74a8627e72622122c",
-    "tx_mode": "REPLAY_OF_VERIFIED_TESTNET_TX",
+    "tx_hash": null,
+    "simulation_id": "SIM-BAILOUT-297E3D545D24C03D",
+    "tx_mode": "OFFLINE_SIMULATION",
     "status": "SUCCESS",
     "block_number": 0,
     "gas_used": 0,
     "explorer_url": null,
-    "badge": "[REPLAY OF VERIFIED TESTNET TX]",
-    "note": "No deployed Base Sepolia contract configured in this environment."
+    "badge": "[OFFLINE SIMULATION]",
+    "note": "Offline simulation mode — no live Base Sepolia transaction was broadcast."
   },
   "error": "SYBIL_CIRCULAR_WASH_SUSPENDED",
   "status": "FLASH_BAILOUT_ACTIVE"

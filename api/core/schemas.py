@@ -285,7 +285,17 @@ class MerchantAppealRequest(BaseModel):
     block_reason: str = Field(..., min_length=3, max_length=300)
     appeal_reason: str = Field(..., min_length=5, max_length=800)
     evidence_note: str = Field(default="Physical khata daily ledger attached at neighborhood hub", max_length=500)
-    simulate_peer_vote: bool = Field(default=False, description="Optionally run simulated 2-of-3 peer guarantor review")
+    simulate_peer_vote: bool = Field(default=False, description="Optionally run simulated 2-of-3 peer guarantor review (non-production sandbox only)")
+
+
+class EndorseAppealRequest(BaseModel):
+    """
+    Explicit peer guarantor second-look endorsement for a pending financial hold appeal.
+    Requires 2 distinct backing guarantors (different from borrower).
+    """
+    appeal_id: str = Field(..., min_length=6, max_length=32)
+    guarantor_agent_id: str = Field(..., pattern=AGENT_ID_REGEX)
+    decision: Literal["ENDORSE", "REJECT"] = Field(default="ENDORSE")
 
 
 class ZeroTrustInterceptLog(BaseModel):

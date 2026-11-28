@@ -9,7 +9,15 @@ Voices:
 
 import asyncio
 import os
+import sys
 import edge_tts
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 AUDIO_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "public", "audio")
 os.makedirs(AUDIO_DIR, exist_ok=True)

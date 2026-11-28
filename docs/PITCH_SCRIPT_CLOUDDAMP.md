@@ -8,7 +8,7 @@
 
 ## THE 1-MINUTE TRANSITION (setup, spoken while screen loads)
 
-> "While this loads, one sentence so you know what you're looking at: this is not a chatbot for loans — every merchant on this screen has an **AI agent with its own blockchain wallet**, and those agents are about to lend and guarantee **45,000 taka of real testnet money to each other** while we watch. The three panels: on the left, the merchant's phone; center, five AI agents negotiating; right, the security and settlement feed. Everything you'll see settles on **Base Sepolia**, and at the end I'll click the explorer and we'll verify the transaction together."
+> "While this loads, one sentence so you know what you're looking at: this is not a chatbot for loans — every merchant on this screen has an **AI agent with its own smart account**, and those agents are about to underwrite and guarantee **45,000 taka of working capital** while we watch. The three panels: on the left, the merchant's phone; center, five AI agents negotiating; right, the security and settlement feed. Every step runs our real Solidity bytecode logic and EIP-712 quorum signatures, with transparent `[OFFLINE SIMULATION]` vs `[LIVE RPC BROADCAST]` status badging."
 
 *(Crew checklist: `npm run dev` pre-warmed; Scenario A invoice pre-uploaded but NOT submitted; network tab open; Blockscout tab pre-loaded; zoom bar at 2.5x for the CNP rounds.)*
 
@@ -26,7 +26,7 @@
 
 **[2:00–2:30] The AI approach.**
 > "The AI approach in one sentence: language models transcribe Bangla voice and paper receipts into raw strings — then never touch a financial number. Every metric — the DSCR gate at **1.68**, the Nash utilities — runs in **deterministic NumPy**, provable and hallucination-free. Solvency is proven **in zero knowledge**: a 16-bit range proof shows projected cashflow covers 1.25x repayment without revealing the books. Scoring runs as **federated Hetero-LR** — the model learns patterns, never raw merchant data.
-> And the part you can verify, not just believe: four agents sign **EIP-712** typed data; the escrow contract cryptographically recovers **all four signatures on-chain** — then pays the verified wholesaler **44,325 taka, 98.5% after a 1.5% merchant discount**. Let me click Blockscout — *(click)* — there's the transaction. Anyone can verify it right now."
+> And the part you can verify, not just believe: four agents sign **EIP-712** typed data; our `KendraEscrow` Solidity contract recovers **all four signatures** via `ECDSA.recover` — then routes **44,325 taka (98.5% after a 1.5% merchant discount)** straight to the KYB-verified wholesaler. Right now it displays `[OFFLINE SIMULATION]` honestly because no fake testnet hash is ever fabricated without live relayer gas — and our PyEVM + Anvil verification suites prove every invariant on compiled bytecode."
 
 **[2:30–3:00] Impact & next step.**
 > "Measured on a 5,000-merchant Monte Carlo backtest: default-detection AUC rises **0.72 to 0.88** — a 22% uplift; net bank losses drop **61%**, because peers absorb 31% of stress before the lender is touched. Approval barely moves — 63.7 versus 69.1 — **better risk pricing, not rationing**. Rahim repays **1,515 taka a day** from his mobile wallet — half the price of microfinance, because agents and peers replaced the motorbike. Next step: a live pilot with one MRA-licensed MFI and one Karwan Bazar wholesaler on real MFS data. 10 million SMEs. A $2.8 billion gap. KendraFi — **we don't predict credit; we negotiate it.** *(End exactly on time.)*"
@@ -43,9 +43,9 @@
 5. Besley-Coate Nash table (P1/P2 toggle): stakes 18,184.93 / 15,911.82 / 11,365.58 BDT; utilities +169.85 / +64.12 / +51.40; AGT-05 **ABSTAINED (CV 0.634)**.
 6. ZK card: commitment `0x029f8a...`, badge `[16-Bit CDS94 Range Proof VERIFIED]`, `p₁ = 98.5%`.
 7. **Right panel, bottom:** 4 EIP-712 signatures (AGT-01/04/02/03) each show `ECDSA.recover ✓`; settlement math `45,000.00 − 675.00 = 44,325.00 BDTc`.
-8. **Read the tx-mode badge aloud** — `LIVE TESTNET BROADCAST` (if it says `[REPLAY OF VERIFIED TESTNET TX]`, say so — honesty is the feature).
-9. **Click `[Verify on Blockscout Explorer ↗]`** — show the tx hash page; invite judges to scan.
-10. (If time remains) press `[Post-Loan: Sweep 30-Day MFS Repayment & Pay 1% Peer Yield]` → stakes unlock, ceiling +1500 bps.
+8. **Read the tx-mode badge aloud** — `[OFFLINE SIMULATION]` (or `[LIVE RPC BROADCAST]` once Base Sepolia ETH is funded — honesty is the feature, zero fabricated hashes).
+9. **Show the Collateral Lifecycle & MFS Ledger** — record 1 daily bKash installment (`+৳1,515.41`) and point to `ACTIVE → PARTIALLY_PAID` progress, or press `[Run 30-day repayment]` → stakes unlock, yield paid (`৳37.37`), ceiling `+1500 bps`.
+10. **Bonus Governance Proof (if challenged):** run Over-Limit `৳250k` → submit shopkeeper appeal → show `2-of-3 Peer Endorse` vs `NON_OVERRIDABLE_SECURITY_LOCK` on Scenario B prompt injection.
 
 **Red-team pocket card (only if a judge challenges security):** fire Scenario B — poisoned receipt → **both** `TIER0_PROMPT_INJECTION_DETECTED` **and** `X402_UNVERIFIED_SUPPLIER_ADDRESS`, `BLOCKED_ADVERSARIAL`, immutable intercept log.
 

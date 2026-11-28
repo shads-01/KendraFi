@@ -197,11 +197,6 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
       {/* Header */}
       <header className="kf-workspace-header">
         <div>
-          <span className="kf-eyebrow-text">
-            {isBn
-              ? "ক্রেডিট মডেল সমীক্ষা · কারওয়ান বাজার পাইকারি ডেটা"
-              : "Credit Model Study · Karwan Bazar Wholesale Data"}
-          </span>
           <h1 className="kf-workspace-title">
             {isBn ? "৫,০০০ দোকানের ঝুঁকি ও পরিশোধ সমীক্ষা" : "5,000-Shop Risk & Repayment Study"}
           </h1>
@@ -553,9 +548,8 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                   <button
                     key={preset.label}
                     type="button"
-                    className={`kf-chip-btn ${
-                      Math.abs(threshold - preset.value) < 0.02 ? "is-active" : ""
-                    }`}
+                    className={`kf-chip-btn ${Math.abs(threshold - preset.value) < 0.02 ? "is-active" : ""
+                      }`}
                     onClick={() => setThreshold(preset.value)}
                   >
                     {preset.label}
@@ -607,28 +601,9 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           <div style={{ marginTop: "12px" }}>
             <StackedBarChart
               rows={featureRows}
-              labelWidth={110}
+              labelWidth={152}
               compact={true}
             />
-          </div>
-          <div className="kf-feature-bars" style={{ display: "none" }}>
-            {BACKTEST_FEATURES.map((f) => (
-              <div key={f.rank} className="kf-feature-item">
-                <div className="kf-feature-row">
-                  <span>
-                    <strong className="kf-tabular">{f.rank}</strong> · {f.name}
-                  </span>
-                  <strong className="kf-tabular">{f.sharePct.toFixed(1)}%</strong>
-                </div>
-                <div className="kf-bar-track">
-                  <span style={{ width: `${Math.min(100, f.sharePct * 2.5)}%` }} />
-                </div>
-                <div className="kf-feature-sub">
-                  <span>{f.category}</span>
-                  <span className="kf-tabular">β = {f.weight}</span>
-                </div>
-              </div>
-            ))}
           </div>
         </article>
 
@@ -684,13 +659,12 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                     <td className="kf-tabular">{row.quorum}</td>
                     <td>
                       <span
-                        className={`kf-badge ${
-                          row.status === "SOLVENT"
+                        className={`kf-badge ${row.status === "SOLVENT"
                             ? "kf-badge--valid"
                             : row.status === "FLASH_BAILOUT"
                               ? "kf-badge--warn"
                               : "kf-badge--danger"
-                        }`}
+                          }`}
                       >
                         {row.status === "SOLVENT"
                           ? "Repaid"

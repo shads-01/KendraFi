@@ -63,6 +63,7 @@ export interface LiveAppealResult {
   overridable: boolean;
   status: string;
   endorsements: number;
+  peer_guarantor_endorsements?: number;
   required_endorsements?: number;
   reviewer_notes: string;
 }
@@ -604,7 +605,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       {
         tier: "Step 4",
         title: "Emergency reserve payout",
-        detail: "Reserve cushion settlement verified on Base Sepolia escrow",
+        detail: "Reserve cushion modeled locally (PyEVM verified · live Base Sepolia pending)",
         status: "warn",
         badge: "Protected",
       },
@@ -614,7 +615,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       tier: "Weather & circular-transfer check",
       detail:
         "Because sales dropped across the entire market at once (−44.2%), the reserve fund pauses penalties and protects all three backing shops.",
-      ruleRef: "On-chain reserve protection active",
+      ruleRef: "Reserve protection protocol staged (offline simulation)",
     },
     settlement: {
       principalBdt: 45000,

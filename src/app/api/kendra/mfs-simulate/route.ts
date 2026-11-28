@@ -2,8 +2,20 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 
+const ALLOWED_PROVIDERS = new Set(["BKASH", "NAGAD", "ROCKET"]);
+
 export async function POST(req: NextRequest) {
   try {
+    const isProdEnv =
+      process.env.KENDRA_ENV === "production" ||
+      process.env.VERCEL_ENV === "production";
+    if (isProdEnv && process.env.ALLOW_DEMO_SIMULATION !== "true") {
+      return NextResponse.json(
+        { error: "simulation_disabled_in_production" },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json()) as {
       provider?: string;
       provider_tx_id?: string;
@@ -17,12 +29,20 @@ export async function POST(req: NextRequest) {
     const providerTxId = (body.provider_tx_id || "").trim().toUpperCase();
     const facilityId = (body.facility_id || "").trim();
     const amountBdt = Number(body.amount_bdt || 0);
-    const timestamp = (Date.now() / 1000).toFixed(3);
 
+    if (!ALLOWED_PROVIDERS.has(provider) || providerTxId.length < 4 || facilityId.length < 4 || !(amountBdt > 0 && amountBdt <= 500000)) {
+      return NextResponse.json(
+        { error: "Invalid MFS simulation parameters" },
+        { status: 400 }
+      );
+    }
+
+    const timestamp = (Date.now() / 1000).toFixed(3);
+    const isAnyProd = isProdEnv || process.env.NODE_ENV === "production";
     const secret =
       process.env[`MFS_${provider}_WEBHOOK_SECRET`] ||
       process.env.MFS_WEBHOOK_SECRET ||
-      (process.env.KENDRA_ENV !== "production" ? "kendra-dev-mfs-webhook-secret-2026" : "");
+      (!isAnyProd ? "kendra-dev-mfs-webhook-secret-2026" : "");
 
     if (!secret) {
       return NextResponse.json(

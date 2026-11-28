@@ -32,17 +32,30 @@ from api.core.schemas import (
     FlashBailoutRequest,
     MFSWebhookRequest,
     MerchantAppealRequest,
+    EndorseAppealRequest,
 )
-from api.core.mfs_security import verify_mfs_provider_signature, build_mfs_canonical_message
+from api.core.mfs_security import (
+    verify_mfs_provider_signature,
+    build_mfs_canonical_message,
+    get_mfs_provider_secret,
+)
 from api.core.persistence import (
+    PersistenceError,
     process_mfs_payment_atomic,
     create_or_update_appeal,
+    endorse_appeal,
     list_appeals,
     list_facility_ledgers,
     get_facility_ledger,
+    get_storage_diagnostics,
+    validate_storage_configuration,
 )
 import hashlib
-from api.core.zerotrust_guard import verify_zerotrust_headers, get_supabase_client
+from api.core.zerotrust_guard import (
+    verify_zerotrust_headers,
+    get_supabase_client,
+    is_production_runtime,
+)
 from api.core.syndicate_fsm import SyndicateFSMRunner
 from api.core.rate_limit import rate_limit
 from api.core.logging_mw import StructuredLoggingMiddleware
@@ -50,20 +63,25 @@ from api.core.logging_mw import StructuredLoggingMiddleware
 
 def validate_production_security() -> None:
     """
-    Enforces that bypass flags or unconfigured secrets are strictly prohibited in production.
-    Raises at startup if KENDRA_ENV == 'production' and any insecure configuration is present.
+    Enforces that bypass flags, default secrets, or ephemeral serverless SQLite
+    are strictly prohibited in production (KENDRA_ENV=production or VERCEL_ENV=production).
     """
-    if os.getenv("KENDRA_ENV", "").lower() == "production":
+    if is_production_runtime():
         is_bypass = os.getenv("TEST_BYPASS_AUTH", "").lower() in ("true", "1")
         if is_bypass:
             raise RuntimeError(
-                "CRITICAL_SECURITY_ERROR: TEST_BYPASS_AUTH cannot be enabled when KENDRA_ENV=production"
+                "CRITICAL_SECURITY_ERROR: TEST_BYPASS_AUTH cannot be enabled in production"
             )
         secret = os.getenv("ZEROTRUST_INTERNAL_HMAC_SECRET", "").strip()
         if not secret or secret == "change-me-32-bytes":
             raise RuntimeError(
                 "CRITICAL_SECURITY_ERROR: ZEROTRUST_INTERNAL_HMAC_SECRET is missing or invalid in production"
             )
+        if not get_mfs_provider_secret("BKASH"):
+            raise RuntimeError(
+                "CRITICAL_SECURITY_ERROR: MFS_WEBHOOK_SECRET or MFS_<PROVIDER>_WEBHOOK_SECRET must be configured in production"
+            )
+        validate_storage_configuration()
 
 
 @asynccontextmanager
@@ -137,6 +155,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"error": {"code": status.HTTP_400_BAD_REQUEST, "message": str(exc)}},
     )
 
+
+@app.exception_handler(PersistenceError)
+async def persistence_exception_handler(request: Request, exc: PersistenceError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.status_code, "reason": exc.code, "message": str(exc)}},
+    )
+
 runner = SyndicateFSMRunner()
 
 
@@ -154,14 +180,14 @@ async def authenticate_zerotrust_request(
     Bypasses authentication in local development if explicitly allowed or test runner flag is set.
     """
     # Refuse to run bypass or unconfigured secret in production (fail-closed)
-    secret = os.getenv("ZEROTRUST_INTERNAL_HMAC_SECRET", "")
-    is_production = os.getenv("KENDRA_ENV", "").lower() == "production"
+    secret = os.getenv("ZEROTRUST_INTERNAL_HMAC_SECRET", "").strip()
+    is_production = is_production_runtime()
     is_bypass = os.getenv("TEST_BYPASS_AUTH", "").lower() in ("true", "1")
 
     if is_production:
         if is_bypass:
             raise RuntimeError(
-                "CRITICAL_SECURITY_ERROR: TEST_BYPASS_AUTH cannot be enabled when KENDRA_ENV=production"
+                "CRITICAL_SECURITY_ERROR: TEST_BYPASS_AUTH cannot be enabled in production"
             )
         if not secret or secret == "change-me-32-bytes":
             raise RuntimeError(
@@ -246,20 +272,22 @@ async def check_supabase_health(timeout_seconds: float = 2.0) -> bool:
 @app.get("/api/health")
 async def health_check(request: Request):
     """
-    Health check endpoint verifying process integrity and Supabase DB reachability.
-    Returns HTTP 200 with components {"db": "ok"} when healthy.
-    Returns HTTP 503 with components {"db": "fail"} when DB ping fails.
+    Health check endpoint verifying process integrity, Supabase DB reachability,
+    and durable serverless storage readiness.
     """
     request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
     db_ok = await check_supabase_health(timeout_seconds=2.0)
+    storage_diag = get_storage_diagnostics()
+    healthy = db_ok and bool(storage_diag["serverless_safe"])
 
-    status_code = status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE
+    status_code = status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE
     content = {
-        "status": "healthy" if db_ok else "unhealthy",
+        "status": "healthy" if healthy else "unhealthy",
         "service": "kendra-core-engine",
         "version": "1.0.0",
         "components": {
             "db": "ok" if db_ok else "fail",
+            **storage_diag,
         },
         "request_id": request_id,
     }
@@ -360,6 +388,7 @@ async def ingest_mfs_repayment_webhook(
         sweep_res = runner.run_repayment_sweep(
             facility_id=payload.facility_id,
             amount_bdt=float(ledger_row.get("paid_bdt", payload.amount_bdt)),
+            from_mfs_webhook=True,
         )
         return {
             "webhook_status": "MFS_SWEEP_RECONCILED",
@@ -415,6 +444,25 @@ async def submit_merchant_appeal(
         appeal_reason=payload.appeal_reason,
         evidence_note=payload.evidence_note,
         simulate_peer_vote=payload.simulate_peer_vote,
+    )
+
+
+@app.post("/api/kendra/appeal/endorse", dependencies=[Depends(rate_limit("appeal", limit=30, per_seconds=60))])
+async def endorse_merchant_appeal(
+    payload: EndorseAppealRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """
+    Records a distinct peer guarantor endorsement/rejection for an open financial-hold appeal.
+    Requires 2 distinct backing guarantors (different from borrower).
+    """
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return endorse_appeal(
+        appeal_id=payload.appeal_id,
+        guarantor_agent_id=payload.guarantor_agent_id,
+        decision=payload.decision,
     )
 
 

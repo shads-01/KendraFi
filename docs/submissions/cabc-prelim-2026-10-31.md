@@ -26,7 +26,7 @@ Calibrated synthetic Karwan Bazar sandbox (seed 2026, 90 days, `api/data/`). Mer
 
 ## 4. Demo (Live or Recorded)
 
-Working 3-panel web app: merchant smartphone (Bangla voice note → invoice OCR), 5-agent negotiation arena (CNP rounds → Nash quorum), security & settlement feed (4 EIP-712 signatures verified on-chain, Blockscout explorer link). Scenarios: A valid restock, B red-team prompt-injection intercept, C monsoon flash bailout. Run-sheet: `docs/PITCH_SCRIPT_CLOUDDAMP.md`.
+Working 3-panel web app: merchant smartphone (Bangla voice note → invoice OCR), 5-agent negotiation arena (CNP rounds → Nash quorum), security & settlement feed (4 EIP-712 signatures verified on compiled bytecode, honest `[OFFLINE SIMULATION]` badge when un-funded or Blockscout explorer link when funded). Scenarios: A valid restock, B red-team prompt-injection intercept, C monsoon flash bailout. Run-sheet: `docs/PITCH_SCRIPT_CLOUDDAMP.md`.
 
 ## 5. Scalability Roadmap
 
@@ -43,4 +43,4 @@ Zero-LLM-math gate (no hallucination surface on financial numbers), Tier-0 promp
 - [ ] Shows system flow: voice note → OCR → NumPy gate → agent negotiation → on-chain escrow
 - [ ] Bangla localization visible: Bangla voice note, Bangla UI labels
 - [ ] KPIs on screen: DSCR 1.6800x · AUC 0.8769 vs 0.7190 (+21.96%) · NPL 27.21% → 10.68% (−60.76%) · APR 12.50% vs 24–27% MFI
-- [ ] Ends on the Blockscout verification click
+- [ ] Ends with honest settlement verification (`[OFFLINE SIMULATION]` PyEVM proof or live Blockscout explorer receipt once Base Sepolia ETH is funded)

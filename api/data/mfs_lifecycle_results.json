@@ -1,0 +1,300 @@
+{
+  "facility_id": "INV-2026-DHAKA-001",
+  "principal_bdt": 45000.0,
+  "gross_repayment_bdt": 45462.33,
+  "daily_installment_bdt": 1515.41,
+  "installments": [
+    {
+      "day": 1,
+      "tx_id": "BKASH-TX-DAY01-1795864085",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 1515.41,
+      "remaining_bdt": 43946.92,
+      "progress_pct": 3.33
+    },
+    {
+      "day": 2,
+      "tx_id": "BKASH-TX-DAY02-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 3030.82,
+      "remaining_bdt": 42431.51,
+      "progress_pct": 6.67
+    },
+    {
+      "day": 3,
+      "tx_id": "BKASH-TX-DAY03-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 4546.23,
+      "remaining_bdt": 40916.1,
+      "progress_pct": 10.0
+    },
+    {
+      "day": 4,
+      "tx_id": "BKASH-TX-DAY04-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 6061.64,
+      "remaining_bdt": 39400.69,
+      "progress_pct": 13.33
+    },
+    {
+      "day": 5,
+      "tx_id": "BKASH-TX-DAY05-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 7577.05,
+      "remaining_bdt": 37885.28,
+      "progress_pct": 16.67
+    },
+    {
+      "day": 6,
+      "tx_id": "BKASH-TX-DAY06-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 9092.46,
+      "remaining_bdt": 36369.87,
+      "progress_pct": 20.0
+    },
+    {
+      "day": 7,
+      "tx_id": "BKASH-TX-DAY07-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 10607.87,
+      "remaining_bdt": 34854.46,
+      "progress_pct": 23.33
+    },
+    {
+      "day": 8,
+      "tx_id": "BKASH-TX-DAY08-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 12123.28,
+      "remaining_bdt": 33339.05,
+      "progress_pct": 26.67
+    },
+    {
+      "day": 9,
+      "tx_id": "BKASH-TX-DAY09-1795864086",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 13638.69,
+      "remaining_bdt": 31823.64,
+      "progress_pct": 30.0
+    },
+    {
+      "day": 10,
+      "tx_id": "BKASH-TX-DAY10-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 15154.1,
+      "remaining_bdt": 30308.23,
+      "progress_pct": 33.33
+    },
+    {
+      "day": 11,
+      "tx_id": "BKASH-TX-DAY11-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 16669.51,
+      "remaining_bdt": 28792.82,
+      "progress_pct": 36.67
+    },
+    {
+      "day": 12,
+      "tx_id": "BKASH-TX-DAY12-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 18184.92,
+      "remaining_bdt": 27277.41,
+      "progress_pct": 40.0
+    },
+    {
+      "day": 13,
+      "tx_id": "BKASH-TX-DAY13-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 19700.33,
+      "remaining_bdt": 25762.0,
+      "progress_pct": 43.33
+    },
+    {
+      "day": 14,
+      "tx_id": "BKASH-TX-DAY14-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 21215.74,
+      "remaining_bdt": 24246.59,
+      "progress_pct": 46.67
+    },
+    {
+      "day": 15,
+      "tx_id": "BKASH-TX-DAY15-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 22731.15,
+      "remaining_bdt": 22731.18,
+      "progress_pct": 50.0
+    },
+    {
+      "day": 16,
+      "tx_id": "BKASH-TX-DAY16-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 24246.56,
+      "remaining_bdt": 21215.77,
+      "progress_pct": 53.33
+    },
+    {
+      "day": 17,
+      "tx_id": "BKASH-TX-DAY17-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 25761.97,
+      "remaining_bdt": 19700.36,
+      "progress_pct": 56.67
+    },
+    {
+      "day": 18,
+      "tx_id": "BKASH-TX-DAY18-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 27277.38,
+      "remaining_bdt": 18184.95,
+      "progress_pct": 60.0
+    },
+    {
+      "day": 19,
+      "tx_id": "BKASH-TX-DAY19-1795864087",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 28792.79,
+      "remaining_bdt": 16669.54,
+      "progress_pct": 63.33
+    },
+    {
+      "day": 20,
+      "tx_id": "BKASH-TX-DAY20-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 30308.2,
+      "remaining_bdt": 15154.13,
+      "progress_pct": 66.67
+    },
+    {
+      "day": 21,
+      "tx_id": "BKASH-TX-DAY21-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 31823.61,
+      "remaining_bdt": 13638.72,
+      "progress_pct": 70.0
+    },
+    {
+      "day": 22,
+      "tx_id": "BKASH-TX-DAY22-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 33339.02,
+      "remaining_bdt": 12123.31,
+      "progress_pct": 73.33
+    },
+    {
+      "day": 23,
+      "tx_id": "BKASH-TX-DAY23-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 34854.43,
+      "remaining_bdt": 10607.9,
+      "progress_pct": 76.67
+    },
+    {
+      "day": 24,
+      "tx_id": "BKASH-TX-DAY24-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 36369.84,
+      "remaining_bdt": 9092.49,
+      "progress_pct": 80.0
+    },
+    {
+      "day": 25,
+      "tx_id": "BKASH-TX-DAY25-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 37885.25,
+      "remaining_bdt": 7577.08,
+      "progress_pct": 83.33
+    },
+    {
+      "day": 26,
+      "tx_id": "BKASH-TX-DAY26-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 39400.66,
+      "remaining_bdt": 6061.67,
+      "progress_pct": 86.67
+    },
+    {
+      "day": 27,
+      "tx_id": "BKASH-TX-DAY27-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 40916.07,
+      "remaining_bdt": 4546.26,
+      "progress_pct": 90.0
+    },
+    {
+      "day": 28,
+      "tx_id": "BKASH-TX-DAY28-1795864088",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 42431.48,
+      "remaining_bdt": 3030.85,
+      "progress_pct": 93.33
+    },
+    {
+      "day": 29,
+      "tx_id": "BKASH-TX-DAY29-1795864089",
+      "amount_bdt": 1515.41,
+      "status": "PARTIALLY_PAID",
+      "paid_bdt": 43946.89,
+      "remaining_bdt": 1515.44,
+      "progress_pct": 96.67
+    },
+    {
+      "day": 30,
+      "tx_id": "BKASH-TX-DAY30-1795864089",
+      "amount_bdt": 1515.44,
+      "status": "REPAID",
+      "paid_bdt": 45462.33,
+      "remaining_bdt": 0.0,
+      "progress_pct": 100.0
+    }
+  ],
+  "security_tests": [
+    {
+      "test": "duplicate_replay",
+      "result": "REJECTED",
+      "status": "PASS"
+    },
+    {
+      "test": "expired_timestamp",
+      "result": "MFS_PROVIDER_TIMESTAMP_EXPIRED",
+      "status": "PASS"
+    },
+    {
+      "test": "wrong_hmac",
+      "result": "MFS_PROVIDER_SIGNATURE_MISMATCH",
+      "status": "PASS"
+    },
+    {
+      "test": "tampered_amount",
+      "result": "MFS_PROVIDER_SIGNATURE_MISMATCH",
+      "status": "PASS"
+    }
+  ]
+}

@@ -7,7 +7,7 @@
 
 Bangladesh's SME base (~10M micro-enterprises ≈ 25% of GDP) carries a documented working-capital credit gap of ~US$2.8B (IFC, 2023) — with a cited secondary estimate of ~US$73B (IFC MSME Finance Gap Report 2025, unverified against PDF) — while street-market merchants pay **24–27% APR** to traditional microfinance (human loan-officer overhead) and digital lenders without local knowledge default at **27.21%** (solo-MFS baseline, `docs/backtest_results.json`).
 
-**KendraFi** turns the merchant into a financial participant: a Bangla voice note + OCR invoice become a loan intent (Tier 0); solvency is gated deterministically in pure NumPy (Tier 2); peer guarantees clear via the 3-round Contract Net Protocol; solvency is proven in zero-knowledge; a 4-of-5 EIP-712 escrow settles on-chain.
+**KendraFi** turns the merchant into a financial participant: a Bangla voice note + OCR invoice become a loan intent (Tier 0); solvency is gated deterministically in pure NumPy (Tier 2); peer guarantees clear via the 3-round Contract Net Protocol; solvency is proven in zero-knowledge; and a 4-of-5 EIP-712 escrow verifies signatures against compiled Solc 0.8.20 bytecode (running in honest `[OFFLINE SIMULATION]` PyEVM mode until Base Sepolia relayer gas is funded).
 
 **Year-one success signals (all locked):** faster access (**12.50% APR** vs 24–27%), lower defaults (ROC-AUC **0.8769** vs 0.7190; net NPL **10.68%** vs 27.21%), responsible access (approval **63.70%** — prudent, not exclusionary).
 

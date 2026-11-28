@@ -46,21 +46,9 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: [
-          "'Noto Sans'",
-          "-apple-system",
-          "BlinkMacSystemFont",
-          '"Segoe UI"',
-          "Roboto",
-          '"Helvetica Neue"',
-          "Arial",
-          "sans-serif",
-        ],
-        mono: [
-          "'JetBrains Mono'",
-          "'Fira Code'",
-          "monospace",
-        ],
+        sans: ["var(--font-sans)"],
+        display: ["var(--font-display)"],
+        mono: ["var(--font-mono)"],
       },
       borderRadius: {
         "card": "16px",

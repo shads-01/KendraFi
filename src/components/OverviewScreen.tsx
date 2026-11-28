@@ -135,7 +135,7 @@ export function OverviewScreen({
               <Icon name="arrowRight" size={14} />
             </button>
 
-            <h1 className="kf-hero-title">
+            <h1 className={`kf-hero-title ${isBn ? "is-bn" : ""}`}>
               {isBn ? (
                 <>
                   মাত্র <span className="kf-hero-rate kf-tabular">১২.৫০% সুদে</span> মালামাল কিনুন,{" "}
@@ -224,9 +224,9 @@ export function OverviewScreen({
                 >
                   {(
                     [
-                      { id: "valid", label: "Approved" },
-                      { id: "blocked", label: "Blocked" },
-                      { id: "bailout", label: "Relief" },
+                      { id: "valid", label: isBn ? "অনুমোদিত" : "Approved" },
+                      { id: "blocked", label: isBn ? "বাতিল" : "Blocked" },
+                      { id: "bailout", label: isBn ? "সহায়তা" : "Relief" },
                     ] as const
                   ).map((tab) => (
                     <button
@@ -283,8 +283,16 @@ export function OverviewScreen({
             <div className="kf-ticket-body">
               <div className="kf-coverage-block">
                 <StackedBarChart
-                  title="Co-signer backing"
-                  subtitle={heroScenario === "blocked" ? "Stopped before backing" : "100% covered (৳45,462.33)"}
+                  title={isBn ? "প্রতিবেশী জামিন ভাগ" : "Co-signer backing"}
+                  subtitle={
+                    heroScenario === "blocked"
+                      ? isBn
+                        ? "ঝুঁকির আগে আটকানো হয়েছে"
+                        : "Stopped before backing"
+                      : isBn
+                        ? "১০০% সুরক্ষিত (৳৪৫,৪৬২.৩৩)"
+                        : "100% covered (৳45,462.33)"
+                  }
                   legend={overviewLegend}
                   rows={overviewRows}
                   labelWidth={62}
@@ -294,7 +302,7 @@ export function OverviewScreen({
 
               <dl className="kf-ticket-math">
                 <div>
-                  <dt>Cash-flow ratio</dt>
+                  <dt>{isBn ? "নগদ আয় অনুপাত" : "Cash-flow ratio"}</dt>
                   <dd
                     className={`kf-tabular ${heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
                       }`}
@@ -303,14 +311,18 @@ export function OverviewScreen({
                   </dd>
                 </div>
                 <div>
-                  <dt>Supplier discount (1.50%)</dt>
+                  <dt>{isBn ? "পাইকার ডিসকাউন্ট (১.৫০%)" : "Supplier discount (1.50%)"}</dt>
                   <dd className="kf-tabular">−৳{preview.settlement.mdrRebateBdt.toFixed(2)}</dd>
                 </div>
                 <div className="kf-ticket-math-total">
                   <dt>
                     {heroScenario === "blocked"
-                      ? "Sent to unregistered seller"
-                      : "Paid directly to supplier"}
+                      ? isBn
+                        ? "অনিবন্ধিত বিক্রেতাকে প্রদান"
+                        : "Sent to unregistered seller"
+                      : isBn
+                        ? "সরাসরি পাইকারকে প্রদান"
+                        : "Paid directly to supplier"}
                   </dt>
                   <dd
                     className={`kf-tabular ${heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
@@ -386,7 +398,6 @@ export function OverviewScreen({
       <section className="kf-section">
         <div className="kf-section-header">
           <div>
-            <span className="kf-eyebrow-text">{isBn ? "নমুনা কেসসমূহ" : "Sample Cases"}</span>
             <h2 className="kf-section-title">
               {isBn
                 ? "অনুমোদন, জাল রসিদ প্রতিরোধ ও বন্যাকালীন সুরক্ষা সরাসরি দেখুন।"
@@ -458,14 +469,16 @@ export function OverviewScreen({
       <section className="kf-section">
         <div className="kf-section-header">
           <div>
-            <span className="kf-eyebrow-text">Karwan Bazar Group #01</span>
             <h2 className="kf-section-title">
-              Five neighboring businesses that know each other&apos;s trade.
+              {isBn
+                ? "পাশাপাশি ৫টি পরিচিত দোকান যারা একে অপরের ব্যবসার খোঁজ রাখে।"
+                : "Five neighboring businesses that know each other's trade."}
             </h2>
           </div>
           <p className="kf-section-desc">
-            Each shop sets a strict cap on how much it will guarantee and only backs a loan when the
-            borrower&apos;s daily sales are steady.
+            {isBn
+              ? "প্রতিটি দোকান জামিনের কঠোর সর্বোচ্চ সীমা ঠিক করে এবং কেবল নিয়মিত বিক্রির ক্ষেত্রেই জামিন দেয়।"
+              : "Each shop sets a strict cap on how much it will guarantee and only backs a loan when the borrower's daily sales are steady."}
           </p>
         </div>
 

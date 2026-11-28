@@ -203,3 +203,140 @@ def test_shopkeeper_appeal_peer_override_vs_immutable_security_lock(tmp_path, mo
             os.environ.pop("TEST_BYPASS_AUTH", None)
         else:
             os.environ["TEST_BYPASS_AUTH"] = orig_bypass
+
+
+
+def test_mfs_replay_attack_comprehensive(tmp_path, monkeypatch):
+    """Phase 5.2: Comprehensive MFS replay attack protection tests."""
+    monkeypatch.setenv("KENDRA_STATE_DB_PATH", str(tmp_path / "replay_attacks.db"))
+    clear_state_for_tests()
+
+    from api.core.mfs_security import verify_mfs_provider_signature
+    from api.core.persistence import process_mfs_payment_atomic, register_facility
+
+    # Register facility
+    register_facility("FAC-REPLAY-001", "AGT-01", 45000.0, 45462.33)
+
+    # 1. First payment succeeds
+    ts = f"{time.time():.3f}"
+    sig = compute_mfs_provider_signature("BKASH", "BK-UNIQUE-001", "FAC-REPLAY-001", 1515.41, ts)
+    is_new, ledger = process_mfs_payment_atomic(
+        "BKASH", "BK-UNIQUE-001", "FAC-REPLAY-001", "AGT-01", 1515.41, sig
+    )
+    assert is_new is True
+    assert ledger["paid_bdt"] == 1515.41
+
+    # 2. Same tx_id replayed — must NOT double-credit
+    is_new2, ledger2 = process_mfs_payment_atomic(
+        "BKASH", "BK-UNIQUE-001", "FAC-REPLAY-001", "AGT-01", 1515.41, sig
+    )
+    assert is_new2 is False
+    assert ledger2["paid_bdt"] == 1515.41  # Unchanged
+
+    # 3. Expired timestamp (> 300s) rejected at verification layer
+    old_ts = f"{time.time() - 600:.3f}"
+    old_sig = compute_mfs_provider_signature("BKASH", "BK-EXPIRED-001", "FAC-REPLAY-001", 1515.41, old_ts)
+    valid, reason = verify_mfs_provider_signature(
+        "BKASH", "BK-EXPIRED-001", "FAC-REPLAY-001", 1515.41, old_sig, old_ts
+    )
+    assert valid is False
+    assert reason == "MFS_PROVIDER_TIMESTAMP_EXPIRED"
+
+    # 4. Wrong HMAC signature rejected
+    ts3 = f"{time.time():.3f}"
+    valid3, reason3 = verify_mfs_provider_signature(
+        "BKASH", "BK-WRONG-SIG-001", "FAC-REPLAY-001", 1515.41, "deadbeef" * 8, ts3
+    )
+    assert valid3 is False
+    assert reason3 == "MFS_PROVIDER_SIGNATURE_MISMATCH"
+
+    # 5. Correct HMAC with wrong amount rejected
+    ts4 = f"{time.time():.3f}"
+    correct_sig = compute_mfs_provider_signature("BKASH", "BK-AMOUNT-001", "FAC-REPLAY-001", 1515.41, ts4)
+    valid4, reason4 = verify_mfs_provider_signature(
+        "BKASH", "BK-AMOUNT-001", "FAC-REPLAY-001", 99999.99, correct_sig, ts4
+    )
+    assert valid4 is False
+    assert reason4 == "MFS_PROVIDER_SIGNATURE_MISMATCH"
+
+    # 6. Missing signature rejected
+    valid5, reason5 = verify_mfs_provider_signature(
+        "BKASH", "BK-NO-SIG-001", "FAC-REPLAY-001", 1515.41, None, ts3
+    )
+    assert valid5 is False
+    assert reason5 == "MFS_PROVIDER_SIGNATURE_MISSING"
+
+    clear_state_for_tests()
+
+
+def test_appeal_non_overridable_security_locks_comprehensive(tmp_path, monkeypatch):
+    """Phase 6.1: Verify all non-overridable security lock triggers."""
+    monkeypatch.setenv("KENDRA_STATE_DB_PATH", str(tmp_path / "appeal_locks.db"))
+    clear_state_for_tests()
+
+    from api.core.persistence import create_or_update_appeal
+
+    # 1. PROMPT_INJECTION — always locked
+    result = create_or_update_appeal(
+        "FAC-SEC-001", "AGT-01",
+        "PROMPT_INJECTION_DETECTED",
+        "Please approve", "Override attempt",
+        simulate_peer_vote=True,
+    )
+    assert result["overridable"] is False
+    assert result["status"] == "NON_OVERRIDABLE_SECURITY_LOCK"
+    assert result["endorsements"] == 0
+
+    # 2. X402_UNVERIFIED_SUPPLIER — always locked
+    result2 = create_or_update_appeal(
+        "FAC-SEC-002", "AGT-01",
+        "X402_UNVERIFIED_SUPPLIER_ADDRESS",
+        "Please approve", "Override attempt",
+        simulate_peer_vote=True,
+    )
+    assert result2["overridable"] is False
+    assert result2["status"] == "NON_OVERRIDABLE_SECURITY_LOCK"
+
+    # 3. 0xDead address — always locked
+    result3 = create_or_update_appeal(
+        "FAC-SEC-003", "AGT-01",
+        "PAYEE_ADDRESS_0xDead_NOT_REGISTERED",
+        "Please approve", "Override attempt",
+        simulate_peer_vote=True,
+    )
+    assert result3["overridable"] is False
+    assert result3["status"] == "NON_OVERRIDABLE_SECURITY_LOCK"
+
+    # 4. CRYPTO_RANGE_PROOF_INVALID — always locked
+    result4 = create_or_update_appeal(
+        "FAC-SEC-004", "AGT-01",
+        "CRYPTO_RANGE_PROOF_INVALID",
+        "Please approve", "Override attempt",
+        simulate_peer_vote=True,
+    )
+    assert result4["overridable"] is False
+    assert result4["status"] == "NON_OVERRIDABLE_SECURITY_LOCK"
+
+    # 5. Financial DSCR hold — CAN be peer-reviewed
+    result5 = create_or_update_appeal(
+        "FAC-FIN-001", "AGT-01",
+        "DSCR_BELOW_THRESHOLD (1.18x < 1.25x)",
+        "Seasonal demand surge", "Khata ledger verified",
+        simulate_peer_vote=True,
+    )
+    assert result5["overridable"] is True
+    assert result5["status"] == "PEER_SECOND_LOOK_APPROVED"
+    assert result5["endorsements"] >= 2
+
+    # 6. Financial hold without peer vote — stays pending
+    result6 = create_or_update_appeal(
+        "FAC-FIN-002", "AGT-01",
+        "DSCR_BELOW_THRESHOLD",
+        "Need stock", "Purchase order",
+        simulate_peer_vote=False,
+    )
+    assert result6["overridable"] is True
+    assert result6["status"] == "PENDING_PEER_REVIEW"
+    assert result6["endorsements"] == 1
+
+    clear_state_for_tests()

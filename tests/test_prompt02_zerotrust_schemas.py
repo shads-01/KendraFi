@@ -171,7 +171,7 @@ def test_cross_runtime_hmac_node_to_python():
     """
     node_script = "const { signZeroTrustPayload } = require('./src/lib/zerotrust.ts'); const payload = { test: 'cross_runtime_interop', amount: 45000 }; const signed = signZeroTrustPayload(payload); console.log(JSON.stringify(signed));"
     res = subprocess.run(
-        [_resolve_node_bin(), "-e", node_script],
+        [_resolve_node_bin(), "--conditions=react-server", "-e", node_script],
         capture_output=True,
         text=True,
         check=True,
@@ -206,7 +206,7 @@ def test_cross_runtime_hmac_python_to_node():
     node_verify_script = f"const {{ verifyZeroTrustPayload }} = require('./src/lib/zerotrust.ts'); const payload = Buffer.from('{b64_payload}', 'base64').toString('utf8'); const result = verifyZeroTrustPayload('{signature}', '{timestamp}', payload); if (!result.valid) {{ console.error('Node verification failed:', result.error); process.exit(1); }} console.log('NODE_VERIFIED_OK');"
 
     res = subprocess.run(
-        [_resolve_node_bin(), "-e", node_verify_script],
+        [_resolve_node_bin(), "--conditions=react-server", "-e", node_verify_script],
         capture_output=True,
         text=True,
         check=True,

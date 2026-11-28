@@ -1,6 +1,6 @@
 import type { AuthContext } from "@/lib/auth-context";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ROLES, can, type Role } from "@/lib/rbac";
+import { ROLES, can } from "@/lib/rbac";
 
 // ---------------------------------------------------------------------------
 // Session seam: only getAuthContext() is stubbed; requirePermission, can(),

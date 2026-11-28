@@ -154,7 +154,7 @@ test("Scenario A renders locked CNP negotiation, ZK solvency and settlement from
 
   // Tx-mode badge: header pill + settlement panel badge for LIVE_RPC_BROADCAST.
   await expect(page.getByText("LIVE TESTNET")).toBeVisible();
-  await expect(page.getByText("[LIVE RPC BROADCAST]")).toBeVisible();
+  await expect(page.getByText("[LIVE RPC BROADCAST]").first()).toBeVisible();
 
   // Co-signer drawer renders all 4 live EIP-712 signers when expanded.
   await page.getByRole("button", { name: /Show co-signer approvals/ }).click();

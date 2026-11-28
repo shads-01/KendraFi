@@ -31,6 +31,14 @@ def test_bangla_custom_extraction_and_prompt_injection_firewall(monkeypatch):
     assert extracted["supplier_id"] == "MEGHNA-01"
     assert "৬০,০০০" in extracted["raw_ocr_text"]
 
+    # South Asian lakh comma grouping (২,৫০,০০০ -> 250,000 BDT)
+    lakh_extracted, _ = parse_custom_request_with_ai(
+        raw_text="ইসলামপুর থেকে ২,৫০,০০০ টাকার কাপড় ৩০ দিনের জন্য চাই",
+        borrower_agent_id="AGT-01",
+    )
+    assert lakh_extracted["amount_bdt"] == 250000.0
+    assert lakh_extracted["supplier_id"] == "ISLAMPUR-02"
+
     runner = SyndicateFSMRunner()
     blocked_res = runner.run_scenario(
         "CUSTOM_LIVE",

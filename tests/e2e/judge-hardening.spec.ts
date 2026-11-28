@@ -98,13 +98,13 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
 
   // Navigate to Workspace
   await page.getByRole("button", { name: "ওয়ার্কস্পেস", exact: true }).click();
-  await expect(page.getByText("[OFFLINE SIMULATION]")).toBeVisible();
+  await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible();
 
   // Switch to Over-Limit custom Bangla preset -> blocked cleanly + Shopkeeper Appeal works
   await page.getByRole("button", { name: "সীমার বেশি ৳২.৫ লাখ" }).click();
   await expect(page.getByText("Offline Simulation (SIM-INTERCEPT-E2E99)")).toBeVisible();
   await page.getByRole("button", { name: /প্রতিবেশীদের পুনঃবিবেচনার জন্য পাঠান/ }).click();
-  await expect(page.getByText("PEER_SECOND_LOOK_APPROVED")).toBeVisible();
+  await expect(page.getByText("PEER_SECOND_LOOK_APPROVED", { exact: true })).toBeVisible();
 
   // Flip to Shopkeeper Receipt tab cleanly
   await page.getByRole("tab", { name: "দোকানদারের সহজ রসিদ" }).click();

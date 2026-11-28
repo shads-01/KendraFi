@@ -335,6 +335,8 @@ class ZeroTrustSessionKeySigner:
         gross_repayment_wei: int,
         guarantors: List[str],
         guarantor_stakes_wei: List[int],
+        borrower_agent_id: str = "AGT-01",
+        guarantor_agent_ids: Optional[List[str]] = None,
     ) -> List[bytes]:
         if len(guarantors) != 3 or len(guarantor_stakes_wei) != 3:
             raise ValueError("Exactly 3 guarantors and 3 stakes required for syndicate quorum.")
@@ -342,7 +344,7 @@ class ZeroTrustSessionKeySigner:
         borrower_checksum = Web3.to_checksum_address(borrower)
         supplier_checksum = Web3.to_checksum_address(supplier)
 
-        b_key = self.agent_keys["AGT-01"]
+        b_key = self.agent_keys.get(borrower_agent_id, self.agent_keys["AGT-01"])
         sig_borrower = self.sign_borrower_intent(
             borrower_key=b_key,
             invoice_id=invoice_id,
@@ -352,7 +354,7 @@ class ZeroTrustSessionKeySigner:
             gross_repayment_wei=gross_repayment_wei,
         )
 
-        guarantor_key_order = ["AGT-04", "AGT-02", "AGT-03"]
+        guarantor_key_order = guarantor_agent_ids if guarantor_agent_ids and len(guarantor_agent_ids) == 3 else ["AGT-04", "AGT-02", "AGT-03"]
         guarantor_sigs: List[bytes] = []
 
         for i in range(3):
@@ -446,7 +448,8 @@ class KendraChainRelayer:
         self._local_nonce_counter: Optional[int] = None
 
         if allow_offline_replay is None:
-            is_prod = _env_nonempty("KENDRA_ENV", "development").lower() == "production"
+            from api.core.zerotrust_guard import is_production_runtime
+            is_prod = is_production_runtime()
             self.allow_offline_replay = (not is_prod) or bool(VERIFIED_TESTNET_RECEIPTS)
         else:
             self.allow_offline_replay = allow_offline_replay

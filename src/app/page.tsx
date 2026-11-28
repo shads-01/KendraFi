@@ -378,7 +378,7 @@ export default function HomePage() {
     if (isSweeping || executionStep > 0) return;
     setIsSweeping(true);
 
-    const activeValid = liveReceipts.valid;
+    const activeValid = isCustomActive ? customReceipt : liveReceipts.valid;
     const facilityId = activeValid?.facilityId || "INV-2026-DHAKA-001";
     const amountBdt = activeValid?.grossRepaymentBdt ?? 45462.33;
 
@@ -504,7 +504,7 @@ export default function HomePage() {
     simulatePeerVote: boolean;
   }) => {
     try {
-      const res = await fetch("/api/kendra/appeal", {
+      let res = await fetch("/api/kendra/appeal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -516,6 +516,20 @@ export default function HomePage() {
           simulate_peer_vote: payload.simulatePeerVote,
         }),
       });
+      if (res.status === 403 && payload.simulatePeerVote) {
+        res = await fetch("/api/kendra/appeal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            facility_id: payload.facilityId,
+            borrower_agent_id: payload.borrowerAgentId,
+            block_reason: payload.blockReason,
+            appeal_reason: payload.appealReason,
+            evidence_note: payload.evidenceNote,
+            simulate_peer_vote: false,
+          }),
+        });
+      }
       const data = (await res.json().catch(() => null)) as LiveAppealResult | null;
       if (!res.ok || !data) {
         setToast(`Appeal error (HTTP ${res.status})`);
@@ -529,6 +543,49 @@ export default function HomePage() {
       );
     } catch (err) {
       setToast(err instanceof Error ? err.message : "Network error submitting appeal");
+    }
+  };
+
+  const handleEndorseAppeal = async (payload: {
+    appealId: string;
+    facilityId: string;
+    guarantorAgentId: "AGT-04" | "AGT-02" | "AGT-03";
+    decision?: "ENDORSE" | "REJECT";
+  }) => {
+    try {
+      const res = await fetch("/api/kendra/appeal/endorse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          appeal_id: payload.appealId,
+          guarantor_agent_id: payload.guarantorAgentId,
+          decision: payload.decision ?? "ENDORSE",
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | (LiveAppealResult & { error?: { message?: string } | string })
+        | null;
+      if (!res.ok || !data) {
+        const msg =
+          (typeof data?.error === "object" ? data.error?.message : data?.error) ||
+          `Endorsement error (HTTP ${res.status})`;
+        setToast(msg);
+        return;
+      }
+      setAppealsByFacility((prev) => ({
+        ...prev,
+        [payload.facilityId]: {
+          ...prev[payload.facilityId],
+          ...data,
+          appeal_reason: prev[payload.facilityId]?.appeal_reason ?? "",
+          evidence_note: prev[payload.facilityId]?.evidence_note ?? "",
+        },
+      }));
+      setToast(
+        `${payload.guarantorAgentId} voted (${data.peer_guarantor_endorsements ?? data.endorsements}/2): ${data.status}`,
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Network error recording peer endorsement");
     }
   };
 
@@ -690,16 +747,24 @@ export default function HomePage() {
                   )}
                 </span>
               </button>
-            ) : (
-              <span className="kf-net-badge">
-                <span className="kf-dot kf-dot--valid" />
-                <span>
-                  {liveReceipts[scenario]?.txMode === "LIVE_RPC_BROADCAST"
-                    ? "LIVE TESTNET"
-                    : "Base Sepolia"}
+            ) : (() => {
+              const activeMode = isCustomActive
+                ? customReceipt?.txMode
+                : liveReceipts[scenario]?.txMode;
+              const isLiveRpc = activeMode === "LIVE_RPC_BROADCAST";
+              return (
+                <span className="kf-net-badge">
+                  <span className={`kf-dot ${isLiveRpc ? "kf-dot--valid" : "kf-dot--bailout"}`} />
+                  <span>
+                    {isLiveRpc
+                      ? "LIVE TESTNET"
+                      : lang === "bn"
+                        ? "অফলাইন সিমুলেশন"
+                        : "Offline Simulation"}
+                  </span>
                 </span>
-              </span>
-            )}
+              );
+            })()}
 
             {/* Subtle, aligned account status */}
             <AuthNav />
@@ -743,6 +808,7 @@ export default function HomePage() {
             onRunCustomRequest={runCustomLiveRequest}
             onRecordMfsInstallment={handleRecordMfsInstallment}
             onSubmitAppeal={handleSubmitAppeal}
+            onEndorseAppeal={handleEndorseAppeal}
           />
         )}
 
@@ -755,7 +821,14 @@ export default function HomePage() {
           <span>
             <strong>KendraFi</strong> · Peer-backed inventory credit &amp; direct supplier payments
           </span>
-          <span className="kf-tabular">12.50% APR · 1.68× cash-flow ratio · Base Sepolia</span>
+          <span className="kf-tabular">
+            {(isCustomActive ? customReceipt?.txMode : liveReceipts[scenario]?.txMode) ===
+            "LIVE_RPC_BROADCAST"
+              ? "12.50% APR · 1.68× cash-flow ratio · Base Sepolia Live"
+              : lang === "bn"
+                ? "১২.৫০% APR · ১.৬৮× ক্যাশ-ফ্লো অনুপাত · PyEVM সিমুলেশন"
+                : "12.50% APR · 1.68× cash-flow ratio · PyEVM Offline Simulation"}
+          </span>
         </div>
       </footer>
 

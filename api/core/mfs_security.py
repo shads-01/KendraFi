@@ -13,6 +13,7 @@ import hmac
 import os
 import time
 from typing import Optional, Tuple
+from api.core.zerotrust_guard import is_production_runtime
 
 DEFAULT_DEV_MFS_SECRET = "kendra-dev-mfs-webhook-secret-2026"
 MAX_MFS_WEBHOOK_SKEW_SECONDS = 300
@@ -26,7 +27,7 @@ def get_mfs_provider_secret(provider: str) -> Optional[str]:
     shared = os.getenv("MFS_WEBHOOK_SECRET", "").strip()
     if shared:
         return shared
-    if os.getenv("KENDRA_ENV", "").lower() == "production":
+    if is_production_runtime():
         return None
     return DEFAULT_DEV_MFS_SECRET
 

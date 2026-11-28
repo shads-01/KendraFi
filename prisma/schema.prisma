@@ -222,3 +222,85 @@ model RelayerNonceLock {
   // RPC inserts/updates on this natural key — a surrogate UUID would break it.
   @@map("relayer_nonce_lock")
 }
+
+// ============================================================================
+// SERVERLESS PROTOCOL LEDGER, MFS DEDUPLICATION, APPEALS & RATE LIMITS
+// ============================================================================
+
+model KendraFacilityLedger {
+  facilityId          String  @id @map("facility_id")
+  borrowerAgentId     String  @map("borrower_agent_id")
+  supplierWallet      String  @default("") @map("supplier_wallet")
+  principalBdt        Float   @map("principal_bdt")
+  grossRepaymentBdt   Float   @map("gross_repayment_bdt")
+  paidBdt             Float   @default(0) @map("paid_bdt")
+  tenorDays           Int     @default(30) @map("tenor_days")
+  installmentsCount   Int     @default(0) @map("installments_count")
+  status              String
+  blockReason         String  @default("") @map("block_reason")
+  yieldDistributedBdt Float   @default(0) @map("yield_distributed_bdt")
+  createdAt           Float   @map("created_at")
+  updatedAt           Float   @map("updated_at")
+
+  webhooks MfsWebhookEvent[]
+
+  @@index([status, updatedAt])
+  @@map("facility_ledger")
+}
+
+model MfsWebhookEvent {
+  dedupeKey       String @id @map("dedupe_key")
+  provider        String
+  providerTxId    String @map("provider_tx_id")
+  facilityId      String @map("facility_id")
+  borrowerAgentId String @map("borrower_agent_id")
+  amountBdt       Float  @map("amount_bdt")
+  signatureDigest String @map("signature_digest")
+  receivedAt      Float  @map("received_at")
+
+  facility KendraFacilityLedger @relation(fields: [facilityId], references: [facilityId])
+
+  @@index([facilityId])
+  @@map("mfs_webhooks")
+}
+
+model MerchantAppeal {
+  appealId        String @id @map("appeal_id")
+  facilityId      String @map("facility_id")
+  borrowerAgentId String @map("borrower_agent_id")
+  blockReason     String @map("block_reason")
+  appealReason    String @map("appeal_reason")
+  evidenceNote    String @map("evidence_note")
+  overridable     Int
+  status          String
+  endorsements    Int    @default(0)
+  reviewerNotes   String @map("reviewer_notes")
+  createdAt       Float  @map("created_at")
+  updatedAt       Float  @map("updated_at")
+
+  endorsementVotes MerchantAppealEndorsement[]
+
+  @@index([facilityId, createdAt])
+  @@map("merchant_appeals")
+}
+
+model MerchantAppealEndorsement {
+  id               String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  appealId         String @map("appeal_id")
+  guarantorAgentId String @map("guarantor_agent_id")
+  decision         String
+  createdAt        Float  @map("created_at")
+
+  appeal MerchantAppeal @relation(fields: [appealId], references: [appealId], onDelete: Cascade)
+
+  @@unique([appealId, guarantorAgentId], map: "uq_appeal_guarantor")
+  @@map("merchant_appeal_endorsements")
+}
+
+model ApiRateLimitBucket {
+  scopeKey     String @id @map("scope_key")
+  windowStart  Float  @map("window_start")
+  requestCount Int    @default(0) @map("request_count")
+
+  @@map("api_rate_limits")
+}

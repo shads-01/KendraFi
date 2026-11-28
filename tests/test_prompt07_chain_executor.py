@@ -335,37 +335,181 @@ def test_execute_onchain_adversarial_log_replay_mode(relayer):
 
 
 # ==============================================================================
-# 5. LIVE ON-CHAIN BROADCAST INTEGRATION TEST (LOCAL ANVIL TESTNET)
+# 5. LIVE ON-CHAIN BROADCAST INTEGRATION TEST (ANVIL OR IN-PROCESS PY-EVM RPC)
 # ==============================================================================
 
-@pytest.mark.skipif(
-    not os.path.exists(os.path.expanduser("~/.foundry/bin/anvil")),
-    reason="Anvil not installed",
-)
+def _find_anvil_binary() -> str | None:
+    import shutil
+    for cand in (
+        shutil.which("anvil"),
+        shutil.which("anvil.exe"),
+        os.path.expanduser("~/.foundry/bin/anvil"),
+        os.path.expanduser("~/.foundry/bin/anvil.exe"),
+    ):
+        if cand and os.path.exists(cand):
+            return cand
+    return None
+
+
+def _start_pyevm_jsonrpc_server():
+    """
+    Starts a real local HTTP JSON-RPC server backed by eth-tester / PyEVMBackend
+    so KendraChainRelayer executes full HTTP Web3 live RPC broadcasts even when
+    the external Foundry `anvil` CLI binary is not installed on Windows/CI.
+    """
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from eth_tester import EthereumTester, PyEVMBackend
+    from web3.providers.eth_tester import EthereumTesterProvider
+
+    tester = EthereumTester(PyEVMBackend())
+    provider = EthereumTesterProvider(tester)
+    lock = threading.Lock()
+
+    def _json_safe(obj):
+        if isinstance(obj, (bytes, bytearray)):
+            return "0x" + obj.hex()
+        if hasattr(obj, "hex") and not isinstance(obj, str):
+            val = obj.hex()
+            return val if str(val).startswith("0x") else f"0x{val}"
+        if isinstance(obj, dict):
+            return {k: _json_safe(v) for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [_json_safe(v) for v in obj]
+        return obj
+
+    def _to_camel_rpc(obj, int_hex_keys):
+        if obj is None:
+            return None
+        if isinstance(obj, list):
+            return [_to_camel_rpc(x, int_hex_keys) for x in obj]
+        if not isinstance(obj, dict):
+            return obj
+        key_map = {
+            "transaction_hash": "transactionHash",
+            "transaction_index": "transactionIndex",
+            "block_hash": "blockHash",
+            "block_number": "blockNumber",
+            "gas_used": "gasUsed",
+            "cumulative_gas_used": "cumulativeGasUsed",
+            "contract_address": "contractAddress",
+            "logs_bloom": "logsBloom",
+            "effective_gas_price": "effectiveGasPrice",
+            "state_root": "stateRoot",
+            "log_index": "logIndex",
+            "parent_hash": "parentHash",
+            "sha3_uncles": "sha3Uncles",
+            "transactions_root": "transactionsRoot",
+            "receipts_root": "receiptsRoot",
+            "gas_limit": "gasLimit",
+            "base_fee_per_gas": "baseFeePerGas",
+        }
+        out = {}
+        for k, v in obj.items():
+            ck = key_map.get(k, k)
+            if ck == "logs" and isinstance(v, list):
+                out[ck] = [_to_camel_rpc(item, int_hex_keys) for item in v]
+            elif ck in int_hex_keys and isinstance(v, int) and not isinstance(v, bool):
+                out[ck] = hex(v)
+            else:
+                out[ck] = _json_safe(v)
+        return out
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            payload = json.loads(raw.decode("utf-8"))
+            batch = payload if isinstance(payload, list) else [payload]
+            responses = []
+            hex_fields = {
+                "transactionIndex", "blockNumber", "gasUsed", "cumulativeGasUsed",
+                "effectiveGasPrice", "status", "logIndex", "gasLimit", "baseFeePerGas",
+                "timestamp", "size",
+            }
+            default_caller = tester.get_accounts()[0]
+            for item in batch:
+                method = item.get("method")
+                params = list(item.get("params", []))
+                if method in ("eth_call", "eth_estimateGas") and params and isinstance(params[0], dict) and not params[0].get("from"):
+                    params[0] = {**params[0], "from": default_caller}
+                req_id = item.get("id")
+                try:
+                    with lock:
+                        res = provider.make_request(method, params)
+                    if "error" in res and res["error"] is not None:
+                        err = res["error"]
+                        responses.append({"jsonrpc": "2.0", "id": req_id, "error": err if isinstance(err, dict) else {"code": -32000, "message": str(err)}})
+                    else:
+                        result_val = res.get("result")
+                        if method in ("eth_chainId", "eth_blockNumber", "eth_getTransactionCount", "eth_gasPrice", "eth_estimateGas") and isinstance(result_val, int):
+                            result_val = hex(result_val)
+                        elif method == "net_version" and isinstance(result_val, int):
+                            result_val = str(result_val)
+                        elif method in ("eth_getTransactionReceipt", "eth_getBlockByNumber", "eth_getBlockByHash"):
+                            result_val = _to_camel_rpc(result_val, hex_fields)
+                        responses.append({"jsonrpc": "2.0", "id": req_id, "result": _json_safe(result_val)})
+                except Exception as exc:
+                    responses.append({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}})
+
+            out = responses if isinstance(payload, list) else responses[0]
+            body = json.dumps(out).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, tester, f"http://127.0.0.1:{port}"
+
+
 def test_live_anvil_escrow_execution_and_repayment():
     """
-    Spins up a lightweight local Anvil node, deploys KendraEscrow + MockBDTc,
-    and executes live transactions on-chain with tx_mode == 'LIVE_RPC_BROADCAST'.
+    Executes full KendraEscrow + MockBDTc deployment, guarantor collateral locks,
+    live 4-of-5 EIP-712 quorum settlement (`tx_mode == 'LIVE_RPC_BROADCAST'`),
+    and full repayment sweep over HTTP JSON-RPC (external Anvil when available,
+    or in-process PyEVM JSON-RPC server so zero test environments skip).
     """
-    anvil_bin = os.path.expanduser("~/.foundry/bin/anvil")
-    port = 8599
-    rpc_url = f"http://127.0.0.1:{port}"
+    anvil_bin = _find_anvil_binary()
+    proc = None
+    pyevm_server = None
+    rpc_url = ""
+    deployer_key = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+    deployer_acct = Account.from_key(deployer_key)
 
-    # Start Anvil process
-    proc = subprocess.Popen(
-        [anvil_bin, "--port", str(port), "--silent"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    time.sleep(1.0)
+    if anvil_bin:
+        port = 8599
+        rpc_url = f"http://127.0.0.1:{port}"
+        proc = subprocess.Popen(
+            [anvil_bin, "--port", str(port), "--silent"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        time.sleep(1.0)
+        chain_id = 31337
+    else:
+        pyevm_server, tester, rpc_url = _start_pyevm_jsonrpc_server()
+        w3_seed = Web3(Web3.HTTPProvider(rpc_url))
+        # Fund Anvil deployer key on PyEVM using pre-funded genesis account[0]
+        tester.send_transaction({
+            "from": w3_seed.eth.accounts[0],
+            "to": deployer_acct.address,
+            "value": 50 * 10**18,
+            "gas": 21_000,
+            "gas_price": w3_seed.eth.gas_price,
+        })
+        chain_id = w3_seed.eth.chain_id
 
     try:
         w3 = Web3(Web3.HTTPProvider(rpc_url))
-        assert w3.is_connected(), "Anvil failed to start"
-
-        # Deployer / Relayer is Anvil account 0
-        deployer_key = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-        deployer_acct = Account.from_key(deployer_key)
+        assert w3.is_connected(), "Local RPC node failed to start"
 
         # Load bytecode and ABIs from Foundry artifacts
         contracts_out = Path(__file__).resolve().parent.parent / "contracts" / "out"
@@ -380,7 +524,8 @@ def test_live_anvil_escrow_execution_and_repayment():
             "from": deployer_acct.address,
             "nonce": w3.eth.get_transaction_count(deployer_acct.address),
             "gas": 3000000,
-            "gasPrice": w3.eth.gas_price,
+            "gasPrice": max(w3.eth.gas_price, 10**9),
+            "chainId": chain_id,
         })
         signed = w3.eth.account.sign_transaction(tx_bdtc, deployer_key)
         h = w3.eth.send_raw_transaction(signed.raw_transaction)
@@ -393,7 +538,8 @@ def test_live_anvil_escrow_execution_and_repayment():
             "from": deployer_acct.address,
             "nonce": w3.eth.get_transaction_count(deployer_acct.address),
             "gas": 4000000,
-            "gasPrice": w3.eth.gas_price,
+            "gasPrice": max(w3.eth.gas_price, 10**9),
+            "chainId": chain_id,
         })
         signed = w3.eth.account.sign_transaction(tx_escrow, deployer_key)
         h = w3.eth.send_raw_transaction(signed.raw_transaction)
@@ -410,7 +556,8 @@ def test_live_anvil_escrow_execution_and_repayment():
             "from": deployer_acct.address,
             "nonce": w3.eth.get_transaction_count(deployer_acct.address, "pending"),
             "gas": 200000,
-            "gasPrice": w3.eth.gas_price,
+            "gasPrice": max(w3.eth.gas_price, 10**9),
+            "chainId": chain_id,
         })
         signed_wl = w3.eth.account.sign_transaction(tx_wl, deployer_key)
         h_wl = w3.eth.send_raw_transaction(signed_wl.raw_transaction)
@@ -421,7 +568,8 @@ def test_live_anvil_escrow_execution_and_repayment():
             "from": deployer_acct.address,
             "nonce": w3.eth.get_transaction_count(deployer_acct.address, "pending"),
             "gas": 200000,
-            "gasPrice": w3.eth.gas_price,
+            "gasPrice": max(w3.eth.gas_price, 10**9),
+            "chainId": chain_id,
         })
         signed_app = w3.eth.account.sign_transaction(tx_app, deployer_key)
         w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_app.raw_transaction))
@@ -439,18 +587,20 @@ def test_live_anvil_escrow_execution_and_repayment():
                 "from": deployer_acct.address,
                 "nonce": w3.eth.get_transaction_count(deployer_acct.address, "pending"),
                 "gas": 200000,
-                "gasPrice": w3.eth.gas_price,
+                "gasPrice": max(w3.eth.gas_price, 10**9),
+                "chainId": chain_id,
             })
             signed_dep = w3.eth.account.sign_transaction(tx_dep, deployer_key)
             w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_dep.raw_transaction))
 
-        # 4. Initialize Relayer on Anvil RPC
+        # 4. Initialize Relayer on HTTP JSON-RPC
         live_relayer = KendraChainRelayer(
             rpc_url=rpc_url,
             relayer_private_key=deployer_key,
             escrow_address=escrow_addr,
             bdtc_address=bdtc_addr,
-            chain_id=31337,  # Anvil chainId
+            chain_id=chain_id,
+            allow_anvil_defaults=True,
         )
 
         # 5. Execute On-Chain Escrow Live
@@ -488,5 +638,9 @@ def test_live_anvil_escrow_execution_and_repayment():
         assert res_sweep["amount_repaid_bdt"] == 45462.33
 
     finally:
-        proc.terminate()
-        proc.wait()
+        if proc is not None:
+            proc.terminate()
+            proc.wait()
+        if pyevm_server is not None:
+            pyevm_server.shutdown()
+            pyevm_server.server_close()

@@ -1,9 +1,11 @@
 :root {
-  /* Typography */
-  --font-display: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif-accent: "Instrument Serif", Georgia, serif;
-  --font-sans: "Instrument Sans", "Hind Siliguri", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Typography (wired to self-hosted next/font/google variables with system fallbacks)
+     Display/headings: Plus Jakarta Sans · Body/UI/data: Inter
+     Bangla: Hind Siliguri (kept in BOTH stacks so .kf-bn never falls back to a Latin face)
+     Hashes/IDs/axis labels: IBM Plex Mono */
+  --font-display: var(--font-plus-jakarta, "Plus Jakarta Sans"), var(--font-hind-siliguri, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: var(--font-inter, "Inter"), var(--font-hind-siliguri, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-ibm-plex-mono, "IBM Plex Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Warm Complementary Palette: Muslin Sand + Soft Ivory + Espresso + Terracotta & Ultramarine */
   --bg-canvas: #f4eee6;
@@ -56,14 +58,18 @@
   --status-info-bg: #edf1fb;
   --status-info-border: #c5d1f0;
 
-  /* Type Scale (>= 12px minimum) */
-  --text-hero: clamp(2rem, 3.1vw, 2.75rem);
-  --text-title: clamp(1.6rem, 2.4vw, 2.15rem);
-  --text-kpi: clamp(1.55rem, 2.1vw, 2.05rem);
-  --text-h3: 1.125rem;
-  --text-body: 0.9375rem;
-  --text-ui: 0.875rem;
-  --text-meta: 0.75rem;
+  /* Type Scale — compact, role-based. Body 14px · UI/meta 13px · badge/micro 12px.
+     Every role is a distinct step so size alone never has to carry hierarchy. */
+  --text-hero: clamp(2rem, 2.4vw, 2.5rem); /* 32 → 40px  display only */
+  --text-title: clamp(1.4375rem, 1.7vw, 1.625rem); /* 23 → 26px  section titles */
+  --text-kpi: clamp(1.5rem, 1.7vw, 1.75rem); /* 24 → 28px  headline figures */
+  --text-h3: 1.0625rem; /* 17px  card / panel titles */
+  --text-body: 0.875rem; /* 14px  prose */
+  --text-ui: 0.8125rem; /* 13px  labels, buttons, kv keys */
+  --text-meta: 0.8125rem; /* 13px  captions, notes (never smaller) */
+  --text-badge: 0.75rem; /* 12px  pills, chips, tags */
+  --text-micro: 0.75rem; /* 12px  agent IDs, table headers */
+  --text-mono: 0.78125rem; /* 12.5px hashes, ledger IDs, axis labels */
 
   /* Radii & Warm Shadows */
   --radius-xs: 6px;

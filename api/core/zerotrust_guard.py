@@ -9,8 +9,10 @@ import hashlib
 import hmac
 import math
 import os
+import socket
 import time
 from typing import Optional, Tuple, Union
+from urllib.parse import urlparse
 from fastapi import HTTPException, Request, Security, status
 from fastapi.security.api_key import APIKeyHeader
 
@@ -21,6 +23,22 @@ MAX_ALLOWED_TIMESTAMP_SKEW_SECONDS = 30.0
 
 sig_header = APIKeyHeader(name=SIGNATURE_HEADER_NAME, auto_error=False)
 ts_header = APIKeyHeader(name=TIMESTAMP_HEADER_NAME, auto_error=False)
+
+
+def is_production_runtime() -> bool:
+    """
+    Returns True when running in any production environment (custom KENDRA_ENV or Vercel VERCEL_ENV).
+    Prevents accidental fail-open deployments on Vercel when only VERCEL_ENV=production is set.
+    """
+    return (
+        os.getenv("KENDRA_ENV", "").strip().lower() == "production"
+        or os.getenv("VERCEL_ENV", "").strip().lower() == "production"
+    )
+
+
+def is_serverless_runtime() -> bool:
+    """Returns True when executing inside Vercel / AWS Lambda ephemeral serverless containers."""
+    return bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
 
 
 def _load_env_hmac_secret() -> str:
@@ -172,13 +190,38 @@ def verify_zerotrust_headers(
     return True, ""
 
 
+_SUPABASE_DNS_BACKOFF_UNTIL = 0.0
+
+
 def get_supabase_client():
     """
     Returns authenticated Supabase client using server-side service role key if available.
+    Rejects placeholder URLs/keys and unresolvable hosts immediately so offline/local runs
+    never stall 20+ seconds on repeated DNS timeouts.
     """
-    url = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
-    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_PUBLISHABLE_KEY")
+    global _SUPABASE_DNS_BACKOFF_UNTIL
+    url = (os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL") or "").strip()
+    key = (
+        os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or os.getenv("SUPABASE_SECRET_KEY")
+        or os.getenv("SUPABASE_PUBLISHABLE_KEY")
+        or ""
+    ).strip()
     if not url or not key:
+        return None
+    lower_url = url.lower()
+    if "your-project-id" in lower_url or "placeholder" in lower_url:
+        return None
+    if key.startswith("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...") or "sb_secret_..." in key:
+        return None
+    if time.time() < _SUPABASE_DNS_BACKOFF_UNTIL:
+        return None
+    try:
+        host = urlparse(url).hostname
+        if host:
+            socket.getaddrinfo(host, 443)
+    except Exception:
+        _SUPABASE_DNS_BACKOFF_UNTIL = time.time() + 300.0
         return None
     try:
         from supabase import create_client

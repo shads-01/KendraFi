@@ -1,5 +1,38 @@
 import type { Metadata } from "next";
+import { Hind_Siliguri, IBM_Plex_Mono, Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+
+// Display / headings: Plus Jakarta Sans — geometric-humanist, compact, crisp at large sizes.
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  variable: "--font-plus-jakarta",
+  display: "swap",
+});
+
+// Body, UI labels and data: Inter — high x-height, real tabular figures for BDT columns.
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
+// Bangla (EN + বাংলা HUD, merchant names, voice notes) — never substituted.
+const hindSiliguri = Hind_Siliguri({
+  subsets: ["bengali", "latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-hind-siliguri",
+  display: "swap",
+});
+
+// Hashes, wallet addresses, ledger IDs, SVG axis labels only.
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-ibm-plex-mono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "KendraFi | Zero-Trust Multi-Agent SME Finance Protocol",
@@ -16,17 +49,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=Instrument+Serif:ital@0;1&display=swap"
-          rel="stylesheet"
-        />
-      </head>
+    <html
+      lang="en"
+      className={`${plusJakarta.variable} ${inter.variable} ${hindSiliguri.variable} ${ibmPlexMono.variable}`}
+      suppressHydrationWarning
+    >
       <body
-        className="min-h-screen bg-[#F4EEE6] text-[#241915] font-sans antialiased selection:bg-[#C0502B] selection:text-white"
+        className="min-h-screen bg-[#F4EEE6] text-[#241915] antialiased selection:bg-[#C0502B] selection:text-white"
         suppressHydrationWarning
       >
         {children}

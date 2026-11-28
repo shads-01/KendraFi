@@ -34,7 +34,7 @@ A merchant's AI agent borrows 45,000 BDT for 30 days at **12.50% APR** — rough
 | :--- | :--- | :--- | :--- |
 | Platform fee | 1.20% APR component (~44.38 BDT) | Borrower | Ongoing protocol revenue |
 | Wholesaler MDR | **1.50% flat = 675.00 BDT** | Supplier | Price of instant, guaranteed, fraud-screened B2B settlement; funds the Paymaster/relayer gas |
-| Peer yield spread | 1.00% APR to guarantors (~37.40 BDT across stakes) | Protocol → peers | Cost of risk capital; the clearing mechanism (φ* = 1.00% APR) is the knob that balances supply/demand of guarantees in CNP Round 2 |
+| Peer yield spread | 1.00% APR to guarantors (**37.37 BDT** across stakes: Nasrin 14.95 + Fatema 13.08 + Kamal 9.34) | Protocol → peers | Cost of risk capital; the clearing mechanism ($\phi^* = 1.00\%$ APR) balances guarantee supply/demand in CNP Round 2 |
 | Co-lending tranche (roadmap) | 20% of the pool at the 12.50% − 8.50% spread | Platform capital | 20/80 joint lending; platform keeps co-lending economics on its tranche |
 
 Gross protocol take per facility today: **platform fee + 675.00 BDT MDR**, with NPL losses peer-absorbed first (backtest: 31.31% of stress absorbed by stakes) — the platform's loss exposure is behind merchant capital, not in front of it.
@@ -56,7 +56,7 @@ Gross protocol take per facility today: **platform fee + 675.00 BDT MDR**, with 
 | Global context | USD 5.2T formal MSME gap (USD 5.7T incl. informal) | IFC MSME Finance factsheet |
 | Binding constraint today | Bangladesh's **USD 119/day mobile cash-out limit** | Repo docs (`docs/SECURITY_SELF_ASSESSMENT.md` §threat vectors) — daily-sweep-friendly, but caps single-day settlement velocity |
 
-**Serviceable wedge:** cash-dense wholesale-market merchants (grocery/rice, textiles, pharma depo, electronics, cold storage) — precisely the five calibrated Karwan Bazar cluster personas. At 12.50% APR × 30-day tenor, annualized protocol fee revenue per 1,000 active 45,000-BDT facilities ≈ 1.20% × 45,000 × 12 cycles ≈ **6.48M BDT/yr** in platform fees plus 675 × 12,000 = **8.1M BDT/yr** in MDR — a single market cluster (Karwan Bazar has thousands of such stalls) is a viable launch P&L; the 10M-SME universe is the expansion story.
+**Serviceable wedge:** cash-dense wholesale-market merchants (grocery/rice, textiles, pharma depo, electronics, cold storage) — precisely the five calibrated Karwan Bazar cluster personas. Under ACT/365 (`12.50%` APR for 30 days = `44.38 BDT` platform fee per cycle), annualized protocol fee revenue per `1,000` active `45,000-BDT` facility slots (at 12 × 30-day cycles = `360/365` yr) is `1,000 × 44.3836 × 12 ≈` **`0.53M BDT/yr`** (`1.20% APR × 45M BDT`) in platform fees plus `675 × 12,000 =` **`8.10M BDT/yr`** in supplier MDR (**`~8.63M BDT/yr` gross protocol revenue** before partner capital cost) — a single market cluster (Karwan Bazar has thousands of such stalls) is a viable launch P&L; the 10M-SME universe is the expansion story. See `docs/ECONOMICS_WORKED_EXAMPLE.md` for the complete reconciled happy-path, default, and monsoon-bailout ledger.
 
 ## 5. Adoption Pathway (evidence-ranked, honest)
 

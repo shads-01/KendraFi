@@ -33,8 +33,8 @@ flowchart TB
     end
 
     DB[("Supabase Postgres<br/>RLS: private cashflows service_role only")]
-    CHAIN["Base Sepolia<br/>(solc 0.8.20 / EVM paris)"]
-    TX["Blockscout Explorer"]
+    CHAIN["Base Sepolia Target<br/>(solc 0.8.20 / PyEVM offline active)"]
+    TX["Blockscout Explorer<br/>(post-deploy)"]
 
     J --> API
     API --> ZT
@@ -98,8 +98,8 @@ kendrafi/
 | Supabase | Postgres + Realtime + pg_cron + RLS | $0–$25/mo |
 | Google Gemini API | Tier-0 multimodal OCR / Bangla audio | ~$0–$10/mo at demo volume |
 | OpenAI Whisper | Tier-0 transcription (optional) | ~$0–$5/mo |
-| Base Sepolia RPC | Layer-5 settlement (testnet) | $0 |
-| Blockscout | Tx explorer / verification | $0 |
+| Base Sepolia RPC | Layer-5 settlement target (planned testnet broadcast; local PyEVM active offline) | $0 |
+| Blockscout | Tx explorer / verification (after live deploy) | $0 |
 | Foundry / Anvil | Local chain + fuzz tests | $0 |
 
 **Total at current scale:** well under **$50/mo**; ~**$200–300/mo** at 10x scale (Gemini + Supabase pro).

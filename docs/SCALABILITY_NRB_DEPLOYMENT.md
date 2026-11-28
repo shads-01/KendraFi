@@ -12,7 +12,7 @@
 | Judge dashboard + BFF | **Vercel** (Next.js 15 App Router) | Deployed layout per `vercel.json` | Zero-ops autoscale; BFF routes HMAC-sign every call |
 | Deterministic risk core, FSM, ZK prover, relayer | **Vercel Python serverless** (FastAPI, `api/`) | Bundle guard: **<65 MB**, no scipy/sklearn in runtime (sklearn confined to `api/scripts/`) | Stateless functions; nonce safety via Supabase `get_and_increment_nonce()` RPC because serverless instances can't share memory locks |
 | Private merchant data + Realtime | **Supabase** (Postgres RLS + Realtime) | Migration committed | RLS is the isolation model at any tenant count; Realtime drives the live 5-agent arena |
-| Settlement | **Base Sepolia** (chain 84532) today → Base mainnet; **FISCO BCOS v3** for consortium banks | Contracts Blockscout-verified (`docs/ONCHAIN_EXECUTION_EVIDENCE.md`) | `solc 0.8.20 / paris` — no `PUSH0`, so the same bytecode serves public chain *and* enterprise consortium nodes |
+| Settlement | **Base Sepolia** (chain 84532) planned → Base mainnet; **FISCO BCOS v3** for consortium banks | Compiled Solc 0.8.20 bytecode verified in PyEVM (`docs/ONCHAIN_EXECUTION_EVIDENCE.md`); live Base Sepolia deploy awaiting `~0.005` ETH gas | `solc 0.8.20 / paris` — no `PUSH0`, so the same bytecode serves public chain *and* enterprise consortium nodes |
 | Gas | Paymaster/relayer funded by the **1.50% MDR** | Covered by unit economics (`UNITECONOMICS.md` §2.2) | Merchants never hold gas tokens |
 
 Horizontal story in one line: **every stateful bottleneck (nonce, ledger, privacy, audit) already lives in Postgres or on-chain; the compute tier is stateless** — scale = add Vercel region + Supabase compute, nothing in the protocol changes.
@@ -29,7 +29,7 @@ Horizontal story in one line: **every stateful bottleneck (nonce, ledger, privac
 | Chain executor | `api/core/chain_executor.py` | Manual disbursal | EIP-712 sigs, LIVE/REPLAY `tx_mode` |
 | Escrow | `contracts/src/KendraEscrow.sol` | Correspondent-bank settlement | `executeSyndicateEscrow()` 4-of-5 quorum |
 
-Each module is independently testable (the 72-pass suite maps 1:1 to these files) and swappable — e.g., FISCO BCOS relayer replaces Base without touching the FSM; a different LLM replaces Gemini inside the perception sandbox without touching any financial number.
+Each module is independently testable (mapped 1:1 to our automated test suite recorded in `docs/VERIFICATION_PROOF.md`) and swappable — e.g., FISCO BCOS relayer replaces Base without touching the FSM; a different LLM replaces Gemini inside the perception sandbox without touching any financial number.
 
 ## 3. NRB / Global Collaboration Readiness
 

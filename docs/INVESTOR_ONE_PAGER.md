@@ -9,7 +9,7 @@
 Bangladesh's **10 million SMEs** (~25% of GDP) face a **US$2.8B documented credit gap** (IFC, 2023). Street-market merchants like Rahim of Karwan Bazar pay **24–27% APR** to microfinance — the premium funds human loan officers, not risk — while digital lenders without local knowledge default at **27.21%** (our calibrated benchmark).
 
 ## The Product
-Each merchant runs an **AI agent with its own ERC-4337 wallet and private cash-flow ledger**. A Bangla voice note becomes a loan request; peers' agents **negotiate guarantees in a 3-round Contract Net Protocol** under a hard 40% session-key cap; solvency is **proven in zero-knowledge** (DSCR 1.68x ≥ 1.25 without revealing the books); a **4-of-5 EIP-712 quorum settles on-chain**, paying the KYB-verified wholesaler **44,325.00 BDTc** (98.5% after a 1.50% MDR) instantly. No LLM ever computes a financial number — **zero-LLM math**, all risk math in deterministic NumPy.
+Each merchant runs an **AI agent with its own ERC-4337 wallet architecture and private cash-flow ledger**. A Bangla voice note becomes a loan request; peers' agents **negotiate guarantees in a 3-round Contract Net Protocol** under a hard 40% session-key cap; solvency is **proven in zero-knowledge** (DSCR 1.68x ≥ 1.25 without revealing the books); and a **4-of-5 EIP-712 quorum executes compiled Solc 0.8.20 escrow logic**, modeling direct disbursement to the KYB-verified wholesaler **44,325.00 BDTc** (98.5% after a 1.50% MDR). Currently runs in transparent **`[OFFLINE SIMULATION]` (PyEVM bytecode-verified)** mode until Base Sepolia relayer gas (`~0.005 ETH`) is funded for live testnet broadcast. No LLM ever computes a financial number — **zero-LLM math**, all risk math in deterministic NumPy.
 
 ## Why Now
 - **LLM perception is finally cheap and multilingual** (voice → intent at nano-merchant cost).
@@ -25,7 +25,7 @@ Each merchant runs an **AI agent with its own ERC-4337 wallet and private cash-f
 | Calibration (Brier error) | 0.2018 | **0.1338** (−33.71%) |
 | Approval rate | 69.1% | **63.7%** (prudent, not exclusionary) |
 
-Contracts Blockscout-verified on Base Sepolia; full test suite **72-pass green**; adversarial red-team scenario blocked with dual badges (prompt injection + unverified wallet) and immutable logs.
+Contracts authored in Solidity 0.8.20 (Paris EVM) with **14+ PyEVM bytecode invariant assertions** (`tests/test_contracts_evm.py` + `tests/test_contract_invariants.py`); full automated suite (**124+ Python tests + 81 Vitest security specs**) green with saved proof (`docs/VERIFICATION_PROOF.md`); offline execution strictly badged `[OFFLINE SIMULATION]` (`tx_hash=null`) until Base Sepolia relayer gas (`~0.005 ETH`) is funded; adversarial red-team scenario blocked with dual badges (prompt injection + unverified wallet) and immutable audit logs.
 
 ## Business Model
 Borrower pays **12.50% APR** (itemized: 8.50% wholesale capital + 0.40% IT + 1.40% NPL provision + 1.20% platform fee + 1.00% peer yield). Revenue: **platform fee** + **1.50% supplier MDR** + co-lending economics on a 20% tranche (20/80 joint lending). Guarantors earn a 1.00% APR yield — peers are paid to price risk the bank can't see. Launch wedge: anchor wholesalers in one Dhaka market cluster (suppliers pay for instant, fraud-screened settlement), then cluster-by-cluster rollout. Cross-border ready: same bytecode runs on FISCO BCOS v3 consortium chains — bank partners join without public-chain exposure.

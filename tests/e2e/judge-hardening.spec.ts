@@ -89,10 +89,13 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
 
   await page.goto("/");
 
-  // Overview shows honest provenance matrix
-  await expect(page.getByText("Verification Transparency")).toBeVisible();
+  // Default loads cleanly in Bangla first
+  await expect(page.getByText("প্রমাণের মান ও স্বচ্ছতা")).toBeVisible();
+  await expect(page.getByRole("button", { name: "ওয়ার্কস্পেস", exact: true })).toBeVisible();
 
-  // Toggle EN -> বাং
+  // Toggle বাং -> EN -> বাং
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await expect(page.getByText("Verification Transparency")).toBeVisible();
   await page.getByRole("button", { name: "বাং", exact: true }).click();
   await expect(page.getByRole("button", { name: /ওয়ার্কস্পেস/ }).first()).toBeVisible();
 

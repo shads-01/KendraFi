@@ -5,6 +5,9 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
 }) => {
   await page.goto("/");
 
+  // Switch default Bangla landing to EN before verifying English journey selectors
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+
   // 1. Overview shows honest Verification Transparency
   await expect(page.getByText("Verification Transparency")).toBeVisible();
 

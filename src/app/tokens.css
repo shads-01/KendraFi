@@ -1,87 +1,181 @@
-:root {
-  /* Typography (wired to self-hosted next/font/google variables with system fallbacks)
-     Display/headings: Plus Jakarta Sans · Body/UI/data: Inter
-     Bangla: Hind Siliguri (kept in BOTH stacks so .kf-bn never falls back to a Latin face)
-     Hashes/IDs/axis labels: IBM Plex Mono */
-  --font-display: var(--font-plus-jakarta, "Plus Jakarta Sans"), var(--font-hind-siliguri, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: var(--font-inter, "Inter"), var(--font-hind-siliguri, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: var(--font-ibm-plex-mono, "IBM Plex Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
+/* KendraFi Theme Tokens — Balanced 60-30-10 Depth Architecture
+   Default: flag (60% Warm Obsidian Charcoal + 30% Flag Emerald Focal Anchors + 10% Crimson/Gold/Sky/Ivory)
+   Switchable: paper */
 
-  /* Warm Complementary Palette: Muslin Sand + Soft Ivory + Espresso + Terracotta & Ultramarine */
-  --bg-canvas: #f4eee6;
-  --bg-subtle: #e8e0d5;
-  --surface-card: #fcf9f4;
-  --surface-warm: #f6f1ea;
-  --surface-vault: #efe6da;
-  --surface-ink: #241915;
-  --surface-ink-soft: #33241f;
+:root,
+[data-theme="flag"] {
+  --bg: #0C100F;
+  --sf: #141A18;
+  --in: #080B0A;
+  --ink: #F3F0E6;
+  --mu: #A8B3AF;
+  --ln: #27322E;
+  --act: #E63946;
+  --on: #FFFFFF;
+  --good: #F4D35E;
+  --peer: #8ECAE6;
+  --warn: #FF8A5B;
+  --kf-receipt: #F5EFE6;
+  --kf-hdr-bg: rgba(12, 16, 15, 0.90);
+  --kf-vault-bg: linear-gradient(145deg, #0E352B 0%, #09231C 100%);
+  --kf-vault-solid: #0D3027;
+  --kf-vault-border: #1E5A47;
+  --kf-vault-ink: #F3F0E6;
+  --kf-spec: rgba(243, 240, 230, 0.09);
+  color-scheme: dark;
+}
 
-  /* Warm Stone Borders */
-  --border-subtle: #dfd5c7;
-  --border-strong: #c5b6a3;
+[data-theme="paper"] {
+  --bg: #EAE0D5;
+  --sf: #FFFDF9;
+  --in: #F3EBE0;
+  --ink: #241915;
+  --mu: #685850;
+  --ln: #D8C7B6;
+  --act: #B3202D;
+  --on: #FFFFFF;
+  --good: #1F7A4D;
+  --peer: #2F7FA8;
+  --warn: #C4561E;
+  --kf-receipt: #FFFDF8;
+  --kf-hdr-bg: rgba(255, 253, 249, 0.92);
+  --kf-vault-bg: linear-gradient(145deg, #0E352B 0%, #0B2A22 100%);
+  --kf-vault-solid: #0B2A22;
+  --kf-vault-border: #1E5A47;
+  --kf-vault-ink: #F3F0E6;
+  --kf-spec: rgba(255, 255, 255, 0.85);
+  color-scheme: light;
+}
 
-  /* Roasted Espresso Ink (WCAG AAA / AA+ on Soft Ivory #FCF9F4) */
-  --ink-primary: #241915;
-  --ink-secondary: #52423a;
-  --ink-muted: #756359;
+:root,
+[data-theme] {
+  /* Layer 0..3 Depth Tokens */
+  --kf-bg: var(--bg);
+  --kf-surface: var(--sf);
+  --kf-surface-2: var(--in);
+  --kf-input: var(--in);
+  --kf-ink: var(--ink);
+  --kf-mute: var(--mu);
+  --kf-line: var(--ln);
+  --kf-act: var(--act);
+  --kf-accent: #E63946;
+  --kf-accent-ink: color-mix(in srgb, #E63946 76%, var(--ink));
+  --kf-on-accent: var(--on);
+  --kf-gold: #F4D35E;
+  --kf-good: var(--good);
+  --kf-peer: var(--peer);
+  --kf-warn: var(--warn);
+  --kf-deep: var(--ink);
 
-  /* Primary Brand: Terracotta Sienna (Warm Bengal Earth) */
-  --accent-primary: #c0502b;
-  --accent-hover: #a3401f;
-  --accent-soft: #f8ebe4;
-  --accent-border: #e5c2b3;
+  /* Paper Radii & Tactile Stacked Elevation */
+  --kf-r-hero: 20px;
+  --kf-r-card: 14px;
+  --kf-r-chip: 999px;
+  --kf-r-stamp: 4px;
+  --kf-shadow-paper:
+    0 18px 40px -18px rgba(0, 0, 0, 0.72),
+    0 7px 0 -2px var(--kf-surface-2),
+    0 8px 0 -2px var(--kf-line),
+    0 15px 0 -5px color-mix(in srgb, var(--kf-line) 75%, transparent);
 
-  /* Complementary Secondary: French Ultramarine Cobalt (Clean True Complement — Zero Green) */
-  --complement-primary: #3653a5;
-  --complement-soft: #edf1fb;
-  --complement-border: #c5d1f0;
+  /* Crisp FinTech Typography Stack */
+  --font-display: var(--font-display-loaded, "Plus Jakarta Sans"), var(--font-bn-ui-loaded, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: var(--font-body-loaded, "Inter"), var(--font-bn-ui-loaded, "Hind Siliguri"), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-bn: var(--font-bn-loaded, "Tiro Bangla"), var(--font-bn-ui-loaded, "Hind Siliguri"), serif;
+  --font-bn-ui: var(--font-bn-ui-loaded, "Hind Siliguri"), var(--font-sans);
+  --font-mono: var(--font-mono-loaded, "IBM Plex Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --kf-font-display: var(--font-display);
+  --kf-font-body: var(--font-sans);
+  --kf-font-bn: var(--font-bn);
+  --kf-font-mono: var(--font-mono);
+  --kf-t-hero: clamp(2.15rem, 3.8vw, 3.15rem);
 
-  /* Button Word-Accent Highlights (Warm Champagne on Terracotta) */
-  --btn-word-warm: #ffe4d1;
-  --btn-word-aqua: #dce6ff;
-  --btn-word-rose: #ffd9df;
+  /* Semantic App Surface Mapping */
+  --bg-canvas: var(--kf-bg);
+  --bg-subtle: var(--kf-surface-2);
+  --surface-card: var(--kf-surface);
+  --surface-warm: var(--kf-surface-2);
+  --surface-vault: var(--kf-vault-solid);
+  --surface-ink: var(--kf-vault-solid);
+  --surface-ink-soft: var(--kf-surface);
 
-  /* Semantic Status Palette (Ultramarine + Claret + Ochre-Bronze) */
-  --status-valid: #3653a5;
-  --status-valid-bg: #edf1fb;
-  --status-valid-border: #c5d1f0;
+  --border-subtle: var(--kf-line);
+  --border-strong: color-mix(in srgb, var(--kf-ink) 32%, var(--kf-line));
 
-  --status-danger: #9e2b3b;
-  --status-danger-bg: #f8eaec;
-  --status-danger-border: #e5c0c6;
+  --ink-primary: var(--kf-ink);
+  --ink-secondary: color-mix(in srgb, var(--kf-ink) 84%, var(--kf-mute));
+  --ink-muted: var(--kf-mute);
 
-  --status-warn: #8a5a2b;
-  --status-warn-bg: #f5ece0;
-  --status-warn-border: #dfc8ad;
+  --accent-primary: var(--kf-act);
+  --accent-hover: color-mix(in srgb, var(--kf-act) 86%, #000);
+  --accent-soft: color-mix(in srgb, var(--kf-act) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--kf-act) 38%, var(--kf-line));
 
-  --status-info: #3653a5;
-  --status-info-bg: #edf1fb;
-  --status-info-border: #c5d1f0;
+  --complement-primary: var(--kf-peer);
+  --complement-soft: color-mix(in srgb, var(--kf-peer) 14%, transparent);
+  --complement-border: color-mix(in srgb, var(--kf-peer) 38%, var(--kf-line));
 
-  /* Type Scale — compact, role-based. Body 14px · UI/meta 13px · badge/micro 12px.
-     Every role is a distinct step so size alone never has to carry hierarchy. */
-  --text-hero: clamp(2rem, 2.4vw, 2.5rem); /* 32 → 40px  display only */
-  --text-title: clamp(1.4375rem, 1.7vw, 1.625rem); /* 23 → 26px  section titles */
-  --text-kpi: clamp(1.5rem, 1.7vw, 1.75rem); /* 24 → 28px  headline figures */
-  --text-h3: 1.0625rem; /* 17px  card / panel titles */
-  --text-body: 0.875rem; /* 14px  prose */
-  --text-ui: 0.8125rem; /* 13px  labels, buttons, kv keys */
-  --text-meta: 0.8125rem; /* 13px  captions, notes (never smaller) */
-  --text-badge: 0.75rem; /* 12px  pills, chips, tags */
-  --text-micro: 0.75rem; /* 12px  agent IDs, table headers */
-  --text-mono: 0.78125rem; /* 12.5px hashes, ledger IDs, axis labels */
+  --btn-word-warm: #F4D35E;
+  --btn-word-aqua: #8ECAE6;
+  --btn-word-rose: #FF8A5B;
 
-  /* Radii & Warm Shadows */
+  --status-valid: var(--kf-good);
+  --status-valid-bg: color-mix(in srgb, var(--kf-good) 14%, transparent);
+  --status-valid-border: color-mix(in srgb, var(--kf-good) 40%, var(--kf-line));
+
+  --status-danger: var(--kf-accent-ink);
+  --status-danger-bg: color-mix(in srgb, var(--kf-accent) 15%, transparent);
+  --status-danger-border: color-mix(in srgb, var(--kf-accent) 44%, var(--kf-line));
+
+  --status-warn: var(--kf-warn);
+  --status-warn-bg: color-mix(in srgb, var(--kf-warn) 15%, transparent);
+  --status-warn-border: color-mix(in srgb, var(--kf-warn) 42%, var(--kf-line));
+
+  --status-info: var(--kf-peer);
+  --status-info-bg: color-mix(in srgb, var(--kf-peer) 14%, transparent);
+  --status-info-border: color-mix(in srgb, var(--kf-peer) 40%, var(--kf-line));
+
+  /* Type Scale (>= 13px minimum meta legibility) */
+  --text-hero: clamp(2.1rem, 3.2vw, 2.85rem);
+  --text-title: clamp(1.55rem, 2.3vw, 2.05rem);
+  --text-kpi: clamp(1.55rem, 2.1vw, 2.05rem);
+  --text-h3: 1.15rem;
+  --text-body: 0.985rem;
+  --text-ui: 0.9375rem;
+  --text-meta: 0.8125rem;
+
+  /* Radii & Depth Shadows */
   --radius-xs: 6px;
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 20px;
   --radius-pill: 999px;
 
-  --shadow-card: 0 12px 28px -16px rgba(36, 25, 21, 0.08), 0 1px 3px rgba(36, 25, 21, 0.04);
-  --shadow-elevated: 0 24px 48px -20px rgba(36, 25, 21, 0.14), 0 4px 12px rgba(36, 25, 21, 0.05);
+  --shadow-card:
+    inset 0 1px 0 var(--kf-spec),
+    0 14px 28px -18px rgba(0, 0, 0, 0.65),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+  --shadow-elevated:
+    inset 0 1px 0 var(--kf-spec),
+    0 24px 48px -18px rgba(0, 0, 0, 0.78),
+    0 6px 16px rgba(0, 0, 0, 0.36);
 
-  /* Motion */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-motion: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="paper"] {
+  --kf-shadow-paper:
+    0 14px 32px -18px rgba(42, 27, 23, 0.2),
+    0 7px 0 -2px #F6EFE6,
+    0 8px 0 -2px var(--kf-line),
+    0 14px 0 -5px rgba(42, 27, 23, 0.12);
+  --shadow-card:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 12px 26px -14px rgba(42, 27, 23, 0.14),
+    0 2px 5px rgba(42, 27, 23, 0.06);
+  --shadow-elevated:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 24px 48px -16px rgba(42, 27, 23, 0.2),
+    0 6px 16px rgba(42, 27, 23, 0.08);
 }

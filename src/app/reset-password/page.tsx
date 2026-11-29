@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SigningMark } from "@/components/SigningMark";
 
 export default function ResetPasswordPage() {
   const [email, setEmail] = useState("");
@@ -31,14 +32,21 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-[#F4F5F7] px-4">
-      <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 shadow-sm p-8">
-        <h1 className="text-xl font-bold text-[#2D3135] mb-1">Reset your password</h1>
-        <p className="text-sm text-gray-500 mb-6">We&rsquo;ll email you a secure reset link.</p>
-
-        <form onSubmit={handleReset} className="space-y-4">
+    <main className="min-h-screen flex items-center justify-center bg-[var(--kf-bg)] text-[var(--kf-ink)] px-4 py-10">
+      <article className="kf-loan w-full max-w-sm">
+        <div className="flex items-center gap-3 pb-1">
+          <SigningMark variant="seal" signed={4} size={42} label="KendraFi seal mark" />
           <div>
-            <label htmlFor="email" className="block text-xs font-bold text-gray-700 mb-1">
+            <h1 className="text-xl font-extrabold font-display text-[var(--kf-ink)]">
+              Reset your password
+            </h1>
+            <p className="text-xs text-[var(--kf-mute)]">We&rsquo;ll email you a secure reset link.</p>
+          </div>
+        </div>
+
+        <form onSubmit={handleReset} className="space-y-4 mt-2 pb-4">
+          <div>
+            <label htmlFor="email" className="block text-xs font-bold text-[var(--kf-mute)] mb-1.5">
               Email
             </label>
             <input
@@ -48,34 +56,35 @@ export default function ResetPasswordPage() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5C00]"
+              className="w-full min-h-[44px] rounded-[10px] border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 text-sm text-[var(--kf-ink)] placeholder:text-[var(--kf-mute)] focus:outline-none focus:ring-2 focus:ring-[var(--kf-peer)]"
             />
           </div>
           {error && (
-            <p role="alert" className="text-xs font-semibold text-red-600">
+            <p role="alert" className="text-xs font-semibold text-[var(--kf-accent-ink)]">
               {error}
             </p>
           )}
           {notice && (
-            <p role="status" className="text-xs font-semibold text-green-700">
+            <p role="status" className="text-xs font-semibold text-[var(--kf-good)]">
               {notice}
             </p>
           )}
           <button
             type="submit"
             disabled={busy}
-            className="w-full bg-[#FF5C00] hover:bg-[#E65200] disabled:opacity-50 text-white text-sm font-bold rounded-lg py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-2"
+            data-variant="accent"
+            className="kf-btn-paper w-full disabled:opacity-50"
           >
             Send reset link
           </button>
         </form>
 
-        <p className="mt-6 text-xs font-semibold text-center">
-          <a href="/login" className="text-[#FF5C00] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1 rounded">
+        <div className="kf-loan__stub text-center">
+          <a href="/login" className="text-xs font-semibold text-[var(--kf-peer)] hover:underline">
             Back to log in
           </a>
-        </p>
-      </div>
+        </div>
+      </article>
     </main>
   );
 }

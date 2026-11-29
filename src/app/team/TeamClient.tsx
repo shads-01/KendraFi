@@ -12,10 +12,10 @@ type Member = {
 
 const ROLE_OPTIONS = ["ADMIN", "MEMBER", "VIEWER"] as const;
 const ROLE_BADGE: Record<string, string> = {
-  OWNER: "bg-[#FF5C00]",
-  ADMIN: "bg-gray-900",
-  MEMBER: "bg-blue-600",
-  VIEWER: "bg-gray-400",
+  OWNER: "bg-[var(--kf-act)] text-[var(--kf-on-accent)]",
+  ADMIN: "bg-[var(--kf-ink)] text-[var(--kf-bg)]",
+  MEMBER: "bg-[var(--kf-peer)] text-[#0B2A22]",
+  VIEWER: "bg-[var(--kf-surface-2)] text-[var(--kf-mute)] border border-[var(--kf-line)]",
 };
 
 /**
@@ -113,33 +113,34 @@ export default function TeamClient({
   }
 
   return (
-    <div className="mt-4 space-y-4">
+    <div className="mt-5 space-y-4">
       {token && (
-        <div className="flex items-center justify-between bg-orange-50 border border-orange-200 rounded-xl px-4 py-3">
-          <p className="text-xs font-semibold text-gray-800">You have a pending team invite.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--kf-good)] bg-[var(--status-valid-bg)] px-4 py-3">
+          <p className="text-xs font-semibold text-[var(--kf-ink)]">You have a pending team invite.</p>
           <button
             onClick={acceptInvite}
-            className="text-xs font-bold text-white bg-[#FF5C00] rounded-lg px-3 py-1.5 hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1"
+            data-variant="accent"
+            className="kf-btn-paper text-xs"
           >
             Accept invite
           </button>
         </div>
       )}
       {error && (
-        <p role="alert" className="text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+        <p role="alert" className="text-xs font-bold text-[var(--kf-accent-ink)] bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] rounded-lg px-3 py-2">
           {error}
         </p>
       )}
       {notice && (
-        <p role="status" className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 break-all">
+        <p role="status" className="text-xs font-semibold text-[var(--kf-good)] bg-[var(--status-valid-bg)] border border-[var(--status-valid-border)] rounded-lg px-3 py-2 break-all">
           {notice}
         </p>
       )}
 
-      <section className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+      <section className="rounded-2xl border border-[var(--kf-line)] bg-[var(--kf-surface)] shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-left text-xs font-bold text-gray-500 uppercase tracking-wide border-b border-gray-200">
+            <tr className="text-left text-xs font-bold text-[var(--kf-mute)] uppercase tracking-wide border-b border-[var(--kf-line)]">
               <th className="px-4 py-3">Email</th>
               <th className="px-4 py-3">Role</th>
               <th className="px-4 py-3 text-right">Actions</th>
@@ -147,15 +148,15 @@ export default function TeamClient({
           </thead>
           <tbody>
             {members.map((m) => (
-              <tr key={m.id} className="border-b border-gray-100 last:border-0">
-                <td className="px-4 py-3 font-semibold text-gray-900">{m.email}</td>
+              <tr key={m.id} className="border-b border-[var(--kf-line)]/60 last:border-0">
+                <td className="px-4 py-3 font-semibold text-[var(--kf-ink)]">{m.email}</td>
                 <td className="px-4 py-3">
                   {canManage && m.id !== myUserId ? (
                     <select
                       value={m.role}
                       onChange={(e) => changeRole(m.id, e.target.value)}
                       aria-label={`Change role for ${m.email}`}
-                      className="text-xs font-bold border border-gray-300 rounded-lg px-2 py-1 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1"
+                      className="min-h-[38px] text-xs font-bold border border-[var(--kf-line)] rounded-lg px-2.5 py-1 bg-[var(--kf-surface-2)] text-[var(--kf-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kf-peer)]"
                     >
                       {ROLE_OPTIONS.map((r) => (
                         <option key={r} value={r}>
@@ -165,17 +166,17 @@ export default function TeamClient({
                     </select>
                   ) : (
                     <span
-                      className={`inline-block text-xs font-bold text-white rounded-full px-3 py-1 ${ROLE_BADGE[m.role] ?? "bg-gray-400"}`}
+                      className={`inline-block text-xs font-bold rounded-full px-3 py-1 ${ROLE_BADGE[m.role] ?? "bg-[var(--kf-surface-2)] text-[var(--kf-mute)]"}`}
                     >
                       {m.role}
                     </span>
                   )}
                 </td>
-                <td className="px-4 py-3 text-right space-x-2">
+                <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                   {myRole === "OWNER" && m.id !== myUserId && (
                     <button
                       onClick={() => transfer(m.id)}
-                      className="text-xs font-bold text-gray-700 border border-gray-300 rounded-lg px-2 py-1 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1"
+                      className="min-h-[38px] text-xs font-bold text-[var(--kf-ink)] border border-[var(--kf-line)] rounded-lg px-2.5 py-1 hover:border-[var(--kf-peer)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kf-peer)]"
                     >
                       Transfer ownership
                     </button>
@@ -183,7 +184,7 @@ export default function TeamClient({
                   {canManage && m.id !== myUserId && (
                     <button
                       onClick={() => removeMember(m.id)}
-                      className="text-xs font-bold text-red-600 border border-red-200 rounded-lg px-2 py-1 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-1"
+                      className="min-h-[38px] text-xs font-bold text-[var(--kf-accent-ink)] border border-[var(--status-danger-border)] rounded-lg px-2.5 py-1 hover:bg-[var(--status-danger-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kf-accent)]"
                     >
                       Remove
                     </button>
@@ -193,7 +194,7 @@ export default function TeamClient({
             ))}
             {members.length === 0 && (
               <tr>
-                <td colSpan={3} className="px-4 py-6 text-center text-xs font-semibold text-gray-400">
+                <td colSpan={3} className="px-4 py-6 text-center text-xs font-semibold text-[var(--kf-mute)]">
                   No members loaded yet.
                 </td>
               </tr>
@@ -205,7 +206,7 @@ export default function TeamClient({
       {canManage && (
         <form
           onSubmit={createInvite}
-          className="bg-white border border-gray-200 rounded-2xl shadow-sm p-4 flex flex-wrap items-center gap-2"
+          className="rounded-2xl border border-[var(--kf-line)] bg-[var(--kf-surface)] shadow-sm p-4 flex flex-wrap items-center gap-2.5"
         >
           <input
             type="email"
@@ -214,13 +215,13 @@ export default function TeamClient({
             onChange={(e) => setEmail(e.target.value)}
             placeholder="teammate@example.com"
             aria-label="Invite email"
-            className="flex-1 min-w-[200px] text-sm border border-gray-300 rounded-lg px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1"
+            className="flex-1 min-w-[200px] min-h-[44px] text-sm border border-[var(--kf-line)] bg-[var(--kf-surface-2)] text-[var(--kf-ink)] rounded-[10px] px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kf-peer)]"
           />
           <select
             value={inviteRole}
             onChange={(e) => setInviteRole(e.target.value as (typeof ROLE_OPTIONS)[number])}
             aria-label="Invite role"
-            className="text-xs font-bold border border-gray-300 rounded-lg px-2 py-2 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1"
+            className="min-h-[44px] text-xs font-bold border border-[var(--kf-line)] bg-[var(--kf-surface-2)] text-[var(--kf-ink)] rounded-[10px] px-2.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kf-peer)]"
           >
             {ROLE_OPTIONS.map((r) => (
               <option key={r} value={r}>
@@ -230,7 +231,8 @@ export default function TeamClient({
           </select>
           <button
             type="submit"
-            className="text-xs font-bold text-white bg-[#FF5C00] rounded-lg px-4 py-2 hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1"
+            data-variant="accent"
+            className="kf-btn-paper text-xs"
           >
             Invite
           </button>
@@ -239,7 +241,8 @@ export default function TeamClient({
 
       <button
         onClick={leave}
-        className="text-xs font-bold text-gray-700 bg-white border border-gray-300 rounded-lg px-4 py-2 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1"
+        data-variant="ghost"
+        className="kf-btn-paper text-xs"
       >
         Leave organization
       </button>

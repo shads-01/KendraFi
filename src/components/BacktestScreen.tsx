@@ -38,9 +38,14 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
   const displayedSolventPct = Math.max(0, Number((100 - displayedSoloLoss).toFixed(2)));
 
   const nplLegend: LegendItem[] = [
-    { label: isBn ? "নিয়মিত পরিশোধ" : "Solvent Repaid", color: "#7E95B1" },
-    { label: isBn ? "প্রতিবেশী জামিন" : "Peer Guaranteed", color: "#3653A5" },
-    { label: isBn ? "নিট ব্যাংক ক্ষতি" : "Net Bank Loss", color: "#C0502B", pattern: "hatch", hatchColor: "#C0502B" },
+    { label: isBn ? "নিয়মিত পরিশোধ" : "Solvent Repaid", color: "var(--kf-mute)" },
+    { label: isBn ? "প্রতিবেশী জামিন" : "Peer Guaranteed", color: "var(--kf-peer)" },
+    {
+      label: isBn ? "নিট ব্যাংক ক্ষতি" : "Net Bank Loss",
+      color: "var(--kf-accent)",
+      pattern: "hatch",
+      hatchColor: "var(--kf-accent)",
+    },
   ];
 
   const nplRows: BarRow[] = [
@@ -54,7 +59,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           label: "Solvent Repayments",
           sharePct: displayedSolventPct,
           formattedValue: `${displayedSolventPct.toFixed(1)}%`,
-          color: "#7E95B1",
+          color: "var(--kf-mute)",
           pattern: "solid",
           description: "Solo borrowers without mutual support or co-guarantor safety nets.",
         },
@@ -63,9 +68,9 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           label: "Net Bank Loss (NPL)",
           sharePct: displayedSoloLoss,
           formattedValue: `${displayedSoloLoss.toFixed(2)}% Loss`,
-          color: "#C0502B",
+          color: "var(--kf-accent)",
           pattern: "hatch",
-          hatchColor: "#C0502B",
+          hatchColor: "var(--kf-accent)",
           description: "All unhedged merchant defaults hit the lending institution directly.",
         },
       ],
@@ -80,7 +85,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           label: "Solvent Repayments",
           sharePct: displayedSolventPct,
           formattedValue: `${displayedSolventPct.toFixed(1)}%`,
-          color: "#7E95B1",
+          color: "var(--kf-mute)",
           pattern: "solid",
           description: "Baseline organic solvent merchant cashflows.",
         },
@@ -89,7 +94,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           label: "Peer Guaranteed",
           sharePct: displayedPeerAbsorb,
           formattedValue: `${displayedPeerAbsorb.toFixed(2)}% Absorbed`,
-          color: "#3653A5",
+          color: "var(--kf-peer)",
           pattern: "solid",
           description: `Syndicate co-signers absorb ${displayedNplDrop.toFixed(2)}% net bank loss via session collateral.`,
         },
@@ -98,16 +103,23 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           label: "Net Residual Loss",
           sharePct: displayedKendraLoss,
           formattedValue: `${displayedKendraLoss.toFixed(2)}% Loss`,
-          color: "#C0502B",
+          color: "var(--kf-accent)",
           pattern: "hatch",
-          hatchColor: "#C0502B",
+          hatchColor: "var(--kf-accent)",
           description: `Net institutional default loss reduced by ${displayedNplDrop.toFixed(2)}% (from ${displayedSoloLoss.toFixed(2)}% to ${displayedKendraLoss.toFixed(2)}%).`,
         },
       ],
     },
   ];
 
-  const featureColors = ["#3653A5", "#4869BA", "#5B7ECC", "#7193DC", "#8AAAEB", "#A6C1F7"];
+  const featureColors = [
+    "var(--kf-peer)",
+    "var(--kf-good)",
+    "var(--kf-peer)",
+    "var(--kf-good)",
+    "var(--kf-warn)",
+    "var(--kf-mute)",
+  ];
 
   const featureRows: BarRow[] = BACKTEST_FEATURES.map((f, idx) => ({
     id: "feat-" + f.rank,
@@ -228,7 +240,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
 
       {/* 4 Comparative KPI Cards */}
       <section className="kf-kpi-grid" aria-label="Backtest headline metrics">
-        <article className="kf-kpi-card">
+        <article className="kf-kpi-card kf-m-rise" style={{ "--d": "0s" } as React.CSSProperties}>
           <div className="kf-kpi-head">
             <span>{isBn ? "ঝুঁকি পৃথকীকরণ (ROC-AUC)" : "Discrimination (ROC-AUC)"}</span>
             <span className="kf-badge kf-badge--valid">+{displayedUpliftPct.toFixed(2)}% Lift</span>
@@ -240,7 +252,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           </div>
         </article>
 
-        <article className="kf-kpi-card">
+        <article className="kf-kpi-card kf-m-rise" style={{ "--d": "0.12s" } as React.CSSProperties}>
           <div className="kf-kpi-head">
             <span>5-Fold GroupKFold AUC</span>
             <span className="kf-badge kf-badge--info">
@@ -255,7 +267,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           </div>
         </article>
 
-        <article className="kf-kpi-card">
+        <article className="kf-kpi-card kf-m-rise" style={{ "--d": "0.24s" } as React.CSSProperties}>
           <div className="kf-kpi-head">
             <span>Precision-Recall (PR-AUC)</span>
             <span className="kf-badge kf-badge--info">
@@ -273,7 +285,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           </div>
         </article>
 
-        <article className="kf-kpi-card">
+        <article className="kf-kpi-card kf-m-rise" style={{ "--d": "0.36s" } as React.CSSProperties}>
           <div className="kf-kpi-head">
             <span>{isBn ? "নিট ব্যাংক খেলাপি ক্ষতি" : "Net Institutional NPL"}</span>
             <span className="kf-badge kf-badge--valid">−{displayedNplDrop.toFixed(2)}% Loss</span>
@@ -393,8 +405,8 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
             >
               <defs>
                 <linearGradient id="kfLiftArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#3653A5" stopOpacity="0.18" />
-                  <stop offset="100%" stopColor="#3653A5" stopOpacity="0.01" />
+                  <stop offset="0%" stopColor="var(--kf-peer)" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="var(--kf-peer)" stopOpacity="0.02" />
                 </linearGradient>
               </defs>
 
@@ -405,7 +417,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                     y1={plotY(tick)}
                     x2={plotX(1)}
                     y2={plotY(tick)}
-                    stroke="#E5DCD0"
+                    stroke="var(--kf-line)"
                     strokeWidth="1"
                   />
                   <text
@@ -413,8 +425,8 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                     y={plotY(tick) + 4}
                     textAnchor="end"
                     fontSize="12"
-                    fill="#756359"
-                    fontFamily="IBM Plex Mono, monospace"
+                    fill="var(--kf-mute)"
+                    fontFamily="var(--kf-font-mono)"
                   >
                     {tick.toFixed(1)}
                   </text>
@@ -423,7 +435,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                     y1={plotY(0)}
                     x2={plotX(tick)}
                     y2={plotY(1)}
-                    stroke="#E5DCD0"
+                    stroke="var(--kf-line)"
                     strokeWidth="1"
                   />
                   <text
@@ -431,8 +443,8 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                     y={plotY(0) + 19}
                     textAnchor="middle"
                     fontSize="12"
-                    fill="#756359"
-                    fontFamily="IBM Plex Mono, monospace"
+                    fill="var(--kf-mute)"
+                    fontFamily="var(--kf-font-mono)"
                   >
                     {tick.toFixed(1)}
                   </text>
@@ -445,8 +457,8 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                   y1={plotY(0)}
                   x2={plotX(1)}
                   y2={plotY(1)}
-                  stroke="#C5B6A3"
-                  strokeWidth="1.1"
+                  stroke="var(--kf-line)"
+                  strokeWidth="1.2"
                   strokeDasharray="4 4"
                 />
               )}
@@ -455,11 +467,11 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
               <path
                 d={baselinePath}
                 fill="none"
-                stroke="#8A796D"
+                stroke="var(--kf-mute)"
                 strokeWidth="1.75"
                 strokeDasharray="5 4"
               />
-              <path d={kendraPath} fill="none" stroke="#3653A5" strokeWidth="2.4" />
+              <path d={kendraPath} fill="none" stroke="var(--kf-peer)" strokeWidth="2.6" />
 
               {/* Operating Crosshair */}
               <line
@@ -467,7 +479,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                 y1={plotY(0)}
                 x2={cx}
                 y2={cy}
-                stroke="#C0502B"
+                stroke="var(--kf-accent)"
                 strokeWidth="1.2"
                 strokeDasharray="3 3"
               />
@@ -476,12 +488,12 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                 y1={cy}
                 x2={cx}
                 y2={cy}
-                stroke="#C0502B"
+                stroke="var(--kf-accent)"
                 strokeWidth="1.2"
                 strokeDasharray="3 3"
               />
-              <circle cx={cx} cy={cy} r="7.5" fill="rgba(192, 80, 43, 0.16)" />
-              <circle cx={cx} cy={cy} r="4.5" fill="#C0502B" stroke="#FCF9F4" strokeWidth="1.8" />
+              <circle cx={cx} cy={cy} r="7.5" fill="var(--kf-accent)" fillOpacity="0.2" />
+              <circle cx={cx} cy={cy} r="4.5" fill="var(--kf-accent)" stroke="var(--kf-surface)" strokeWidth="1.8" />
 
               <text
                 x={plotX(0.5)}
@@ -489,7 +501,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                 textAnchor="middle"
                 fontSize="12"
                 fontWeight="600"
-                fill="#52423A"
+                fill="var(--kf-mute)"
               >
                 {curveMode === "roc"
                   ? "False Positive Rate (1 − Specificity)"
@@ -607,7 +619,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
           </div>
         </article>
 
-        <article className="kf-card">
+        <article className="kf-card kf-wm kf-wm--sample kf-wm-drift" style={{ "--wm-o": 0.04 } as React.CSSProperties}>
           <div className="kf-cohort-head">
             <div>
               <span className="kf-meta-label">Sampled from 1,000 Dhaka Groups</span>

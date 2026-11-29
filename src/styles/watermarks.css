@@ -1,0 +1,90 @@
+/* KendraFi Watermarks & Cultural Surface Patterns (Zero flower petals)
+   All SVGs track currentColor from --kf-ink / --kf-line across all 5 themes. */
+
+:root {
+  --kf-svg-seal: url("/watermarks/seal-ring.svg");
+  --kf-svg-hub: url("/watermarks/hub-ring.svg");
+  --kf-svg-tip: url("/watermarks/tip-print.svg");
+  --kf-svg-jali: url("/watermarks/jali-tile.svg");
+}
+
+.kf-wm {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.kf-wm::after,
+.kf-wm::before {
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  color: var(--kf-ink);
+  user-select: none;
+}
+
+.kf-wm--hub::after,
+.kf-wm--seal::after,
+.kf-wm--tip::after {
+  content: "";
+  width: var(--wm-size, 58%);
+  aspect-ratio: 1;
+  right: var(--wm-x, -12%);
+  bottom: var(--wm-y, -22%);
+  opacity: var(--wm-o, 0.08);
+  background: currentColor;
+  -webkit-mask: var(--wm-img) center / contain no-repeat;
+  mask: var(--wm-img) center / contain no-repeat;
+}
+
+.kf-wm--seal { --wm-img: var(--kf-svg-seal); }
+.kf-wm--hub { --wm-img: var(--kf-svg-hub); }
+.kf-wm--tip { --wm-img: var(--kf-svg-tip); }
+.kf-wm--tip::after { aspect-ratio: 4 / 5; }
+
+/* The word কেন্দ্র rendered gently in Tiro Bangla */
+.kf-wm--kendra::after {
+  content: "কেন্দ্র";
+  font: 400 var(--wm-size, 8rem)/1 var(--kf-font-bn);
+  right: var(--wm-x, -0.4rem);
+  bottom: var(--wm-y, -1rem);
+  opacity: var(--wm-o, 0.055);
+  transform: rotate(-6deg);
+}
+
+/* Sample data transparency badge strip for synthetic figures */
+.kf-wm--sample::before {
+  content: "নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  \A       নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  \A নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  \A       নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  নমুনা তথ্য  ·  SAMPLE DATA  ·  ";
+  white-space: pre;
+  inset: -25% -35%;
+  font: 600 0.85rem/3.1rem var(--kf-font-body);
+  letter-spacing: 0.14em;
+  transform: rotate(-18deg);
+  opacity: var(--wm-o, 0.055);
+  text-align: center;
+}
+
+/* Ruled Khata Ledger with vertical crimson margin rule */
+.kf-wm--ledger::after {
+  content: "";
+  inset: 0;
+  opacity: var(--wm-o, 0.48);
+  background:
+    linear-gradient(
+      90deg,
+      transparent 2.2rem,
+      color-mix(in srgb, var(--kf-accent) 42%, transparent) 2.2rem calc(2.2rem + 1px),
+      transparent calc(2.2rem + 1px)
+    ),
+    repeating-linear-gradient(180deg, transparent 0 33px, var(--kf-line) 33px 34px);
+}
+
+/* Cultural Structural Pattern */
+.kf-pat-kantha {
+  min-height: 24px;
+  width: 100%;
+  background:
+    repeating-linear-gradient(90deg, var(--kf-accent) 0 10px, transparent 10px 16px) 0 4px / 100% 2.5px no-repeat,
+    repeating-linear-gradient(90deg, var(--kf-peer) 0 10px, transparent 10px 16px) 8px 11px / 100% 2.5px no-repeat,
+    repeating-linear-gradient(90deg, var(--kf-gold) 0 10px, transparent 10px 16px) 0 18px / 100% 2.5px no-repeat;
+}

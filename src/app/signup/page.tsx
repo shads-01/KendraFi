@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { sanitizeRedirect } from "@/lib/next-redirect";
+import { SigningMark } from "@/components/SigningMark";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -47,22 +48,29 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-[#F4F5F7] px-4">
-      <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 shadow-sm p-8">
-        <h1 className="text-xl font-bold text-[#2D3135] mb-1">Create your KendraFi account</h1>
-        <p className="text-sm text-gray-500 mb-6">
-          We&rsquo;ll set up your organization automatically from your email.
-        </p>
+    <main className="min-h-screen flex items-center justify-center bg-[var(--kf-bg)] text-[var(--kf-ink)] px-4 py-10">
+      <article className="kf-loan w-full max-w-sm">
+        <div className="flex items-center gap-3 pb-1">
+          <SigningMark variant="seal" signed={4} size={42} label="KendraFi seal mark" />
+          <div>
+            <h1 className="text-xl font-extrabold font-display text-[var(--kf-ink)]">
+              Create your KendraFi account
+            </h1>
+            <p className="text-xs text-[var(--kf-mute)]">
+              We&rsquo;ll set up your organization automatically from your email.
+            </p>
+          </div>
+        </div>
 
         {invited && (
-          <p className="mb-4 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-semibold text-[#B34700]">
+          <p className="rounded-lg border border-[var(--kf-good)] bg-[var(--status-valid-bg)] px-3 py-2 text-xs font-semibold text-[var(--kf-good)]">
             You were invited to a team — sign up with the invited email to join.
           </p>
         )}
 
-        <form onSubmit={handleSignup} className="space-y-4">
+        <form onSubmit={handleSignup} className="space-y-4 mt-2 pb-4">
           <div>
-            <label htmlFor="email" className="block text-xs font-bold text-gray-700 mb-1">
+            <label htmlFor="email" className="block text-xs font-bold text-[var(--kf-mute)] mb-1.5">
               Work email
             </label>
             <input
@@ -72,12 +80,12 @@ export default function SignupPage() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5C00]"
+              className="w-full min-h-[44px] rounded-[10px] border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 text-sm text-[var(--kf-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--kf-peer)]"
             />
           </div>
           <div>
-            <label htmlFor="password" className="block text-xs font-bold text-gray-700 mb-1">
-              Password <span className="font-normal text-gray-400">(min 8 characters)</span>
+            <label htmlFor="password" className="block text-xs font-bold text-[var(--kf-mute)] mb-1.5">
+              Password <span className="font-normal opacity-75">(min 8 characters)</span>
             </label>
             <input
               id="password"
@@ -87,34 +95,35 @@ export default function SignupPage() {
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5C00]"
+              className="w-full min-h-[44px] rounded-[10px] border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 text-sm text-[var(--kf-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--kf-peer)]"
             />
           </div>
           {error && (
-            <p role="alert" className="text-xs font-semibold text-red-600">
+            <p role="alert" className="text-xs font-semibold text-[var(--kf-accent-ink)]">
               {error}
             </p>
           )}
           {notice && (
-            <p role="status" className="text-xs font-semibold text-green-700">
+            <p role="status" className="text-xs font-semibold text-[var(--kf-good)]">
               {notice}
             </p>
           )}
           <button
             type="submit"
             disabled={busy}
-            className="w-full bg-[#FF5C00] hover:bg-[#E65200] disabled:opacity-50 text-white text-sm font-bold rounded-lg py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-2"
+            data-variant="accent"
+            className="kf-btn-paper w-full disabled:opacity-50"
           >
             Sign up
           </button>
         </form>
 
-        <p className="mt-6 text-xs font-semibold text-center">
-          <a href="/login" className="text-[#FF5C00] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1 rounded">
+        <div className="kf-loan__stub text-center">
+          <a href="/login" className="text-xs font-semibold text-[var(--kf-peer)] hover:underline">
             Already have an account? Log in
           </a>
-        </p>
-      </div>
+        </div>
+      </article>
     </main>
   );
 }

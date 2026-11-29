@@ -1,5 +1,7 @@
 import type { Config } from "tailwindcss";
 
+const v = (name: string) => `var(--kf-${name})`;
+
 const config: Config = {
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -9,73 +11,67 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Planora Light Design System — DESIGN.md §3
-        canvas: "#F4F5F7",
-        "card-white": "#FFFFFF",
-        sidebar: "#F8F9FA",
-        "border-subtle": "#EDEFF2",
-        charcoal: "#1A1D1F",
-        "body-text": "#2D3135",
-        "muted-text": "#717579",
-        // Primary Orange Brand
-        primary: {
-          DEFAULT: "#FF5C00",
-          hover: "#E55200",
-          tint: "#FFF0E6",
-          "tint-border": "#FFD8BF",
+        kf: {
+          bg: v("bg"),
+          surface: v("surface"),
+          surface2: v("surface-2"),
+          ink: v("ink"),
+          mute: v("mute"),
+          line: v("line"),
+          act: v("act"),
+          accent: v("accent"),
+          accentInk: v("accent-ink"),
+          onAccent: v("on-accent"),
+          deep: v("deep"),
+          good: v("good"),
+          gold: v("gold"),
+          peer: v("peer"),
+          warn: v("warn"),
         },
-        // Semantic Feedback Palette
+        canvas: v("bg"),
+        "card-white": v("surface"),
+        charcoal: v("ink"),
+        "body-text": "var(--ink-secondary)",
+        "muted-text": v("mute"),
+        "border-subtle": v("line"),
+        primary: {
+          DEFAULT: v("act"),
+          hover: "var(--accent-hover)",
+          tint: "var(--accent-soft)",
+          "tint-border": "var(--accent-border)",
+        },
         success: {
-          DEFAULT: "#00A35C",
-          alt: "#10B981",
-          tint: "#E8F8F0",
+          DEFAULT: v("good"),
+          tint: "var(--status-valid-bg)",
         },
         attention: {
-          DEFAULT: "#FF1744",
-          alt: "#EF4444",
-          tint: "#FEECEE",
+          DEFAULT: v("accent"),
+          tint: "var(--status-danger-bg)",
         },
         info: {
-          DEFAULT: "#0084FF",
-          alt: "#2563EB",
-          tint: "#EBF5FF",
-        },
-        neutral: {
-          DEFAULT: "#717579",
-          tint: "#F4F5F7",
+          DEFAULT: v("peer"),
+          tint: "var(--status-info-bg)",
         },
       },
       fontFamily: {
-        sans: ["var(--font-sans)"],
-        display: ["var(--font-display)"],
-        mono: ["var(--font-mono)"],
+        display: ["var(--kf-font-display)"],
+        sans: ["var(--kf-font-body)"],
+        bn: ["var(--kf-font-bn)"],
+        mono: ["var(--kf-font-mono)"],
       },
       borderRadius: {
-        "card": "16px",
-        "card-lg": "24px",
-        "pill": "9999px",
+        hero: v("r-hero"),
+        card: v("r-card"),
+        stamp: v("r-stamp"),
+        pill: v("r-chip"),
       },
       boxShadow: {
-        "card": "0 2px 12px -2px rgba(0, 0, 0, 0.04)",
-        "card-elevated": "0 12px 32px -4px rgba(0, 0, 0, 0.08)",
-        "sidebar": "0 2px 16px rgba(0, 0, 0, 0.03)",
-        "cta": "0 4px 14px rgba(255, 92, 0, 0.3)",
+        paper: v("shadow-paper"),
+        card: "var(--shadow-card)",
+        "card-elevated": "var(--shadow-elevated)",
       },
-      animation: {
-        "pulse-slow": "pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite",
-        "spin-slow": "spin 12s linear infinite",
-        "wave-pulse": "wavePulse 1.2s ease-in-out infinite alternate",
-        "fade-in": "fadeIn 0.3s ease-out",
-      },
-      keyframes: {
-        wavePulse: {
-          "0%": { height: "20%" },
-          "100%": { height: "95%" },
-        },
-        fadeIn: {
-          "0%": { opacity: "0", transform: "translateY(4px)" },
-          "100%": { opacity: "1", transform: "translateY(0)" },
-        },
+      fontSize: {
+        hero: ["var(--kf-t-hero)", { lineHeight: "1.08" }],
       },
     },
   },

@@ -1,0 +1,480 @@
+/* KendraFi Paper-Object Card System (from Update Ui-UX v2 cards.css)
+   Loan ticket, shop passport, case file, proof slip, postage stamp, receipt, and Bangla note.
+   Uses var(--kf-*) so every card renders sharply in flag and paper themes. */
+
+/* ---------- Shared Chips, Stamps & Interactive Paper Buttons ---------- */
+.kf-v2-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.25em 0.8em;
+  border-radius: var(--kf-r-chip);
+  font: 600 0.8125rem/1.45 var(--kf-font-body);
+  color: var(--c, var(--kf-ink));
+  background: color-mix(in srgb, var(--c, var(--kf-ink)) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c, var(--kf-ink)) 28%, transparent);
+}
+.kf-v2-chip::before {
+  content: "";
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: currentColor;
+}
+.kf-v2-chip[data-tone="good"] { --c: var(--kf-good); }
+.kf-v2-chip[data-tone="bad"] { --c: var(--kf-accent-ink); }
+.kf-v2-chip[data-tone="peer"] { --c: var(--kf-peer); }
+.kf-v2-chip[data-tone="warn"] { --c: var(--kf-warn); }
+
+.kf-stamp {
+  display: inline-block;
+  padding: 0.14em 0.72em;
+  border: 3px double var(--c, var(--kf-accent));
+  color: var(--c, var(--kf-accent));
+  border-radius: 6px;
+  font: 700 0.95rem/1.35 var(--kf-font-body);
+  transform: rotate(-8deg);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.kf-stamp[data-tone="good"] { --c: var(--kf-good); }
+.kf-stamp[data-tone="peer"] { --c: var(--kf-peer); }
+.kf-stamp[data-tone="bad"] { --c: var(--kf-accent-ink); }
+
+.kf-btn-paper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55em;
+  min-height: 44px;
+  padding: 0.65em 1.2em;
+  border-radius: 12px;
+  border: 1.5px solid var(--kf-ink);
+  background: var(--kf-ink);
+  color: var(--kf-bg);
+  font: 600 0.95rem/1.2 var(--kf-font-body);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out-expo), box-shadow 0.16s var(--ease-out-expo), background-color 0.16s ease;
+}
+.kf-btn-paper:hover { transform: translateY(-1px); }
+.kf-btn-paper:active { transform: translateY(1px); }
+.kf-btn-paper[data-variant="ghost"] {
+  background: transparent;
+  color: var(--kf-ink);
+  border-color: var(--kf-line);
+}
+.kf-btn-paper[data-variant="ghost"]:hover {
+  border-color: var(--kf-peer);
+  background: color-mix(in srgb, var(--kf-surface) 75%, transparent);
+}
+.kf-btn-paper[data-variant="accent"] {
+  background: var(--kf-act);
+  border-color: var(--kf-act);
+  color: var(--kf-on-accent);
+}
+
+/* ---------- 1. Loan Ticket (Hero stacked paper ticket with Vault anchor & perforated stub) ---------- */
+.kf-loan {
+  position: relative;
+  overflow: hidden;
+  background: var(--kf-surface);
+  color: var(--kf-ink);
+  border: 1.5px solid color-mix(in srgb, var(--kf-ink) 75%, var(--kf-line));
+  border-radius: var(--kf-r-hero);
+  box-shadow: var(--kf-shadow-paper);
+  padding: 22px 24px 0;
+  display: grid;
+  gap: 10px;
+}
+
+.kf-loan__vault {
+  margin: -22px -24px 4px;
+  padding: 18px 24px 16px;
+  background: var(--kf-vault-bg, #0B2A22);
+  color: var(--kf-vault-ink, #F3F0E6);
+  border-bottom: 1.5px solid var(--kf-vault-border, color-mix(in srgb, var(--kf-line) 75%, transparent));
+  box-shadow: inset 0 1px 0 rgba(243, 240, 230, 0.14);
+  display: grid;
+  gap: 10px;
+}
+
+.kf-loan__vault .kf-loan__amount,
+.kf-loan__vault .kf-loan__signmark {
+  color: var(--kf-vault-ink, #F3F0E6);
+}
+
+.kf-loan__vault .kf-loan__lede {
+  color: color-mix(in srgb, var(--kf-vault-ink, #F3F0E6) 76%, transparent);
+}
+.kf-loan__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.85rem;
+  color: var(--kf-mute);
+}
+.kf-loan__head-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+}
+.kf-loan__amount {
+  font: 800 clamp(2.1rem, 4.4vw, 2.95rem)/1.02 var(--kf-font-display);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--kf-ink);
+}
+.kf-loan__lede {
+  font-size: 0.9375rem;
+  color: var(--kf-mute);
+  margin-top: 4px;
+}
+.kf-loan__signmark {
+  color: var(--kf-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.kf-loan__stub {
+  position: relative;
+  margin: 12px -24px 0;
+  padding: 16px 24px 20px;
+  border-top: 2px dashed var(--kf-line);
+  display: grid;
+  gap: 8px;
+  background: var(--kf-surface-2);
+}
+.kf-loan__stub::before,
+.kf-loan__stub::after {
+  content: "";
+  position: absolute;
+  top: -11px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--kf-bg);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--kf-ink) 70%, var(--kf-line));
+}
+.kf-loan__stub::before { left: -11px; }
+.kf-loan__stub::after { right: -11px; }
+
+.kf-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.92rem;
+}
+.kf-row::after {
+  content: "";
+  flex: 1;
+  order: 2;
+  border-bottom: 2px dotted var(--kf-line);
+}
+.kf-row > :first-child { order: 1; color: var(--kf-mute); }
+.kf-row > :last-child { order: 3; font-weight: 700; font-variant-numeric: tabular-nums lining-nums; }
+
+/* ---------- 2. Shop Passport Cards ---------- */
+.kf-shop {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+  background: var(--kf-surface);
+  border: 1.5px solid var(--kf-line);
+  border-radius: var(--kf-r-card);
+  box-shadow: var(--shadow-card);
+  padding: 16px;
+}
+.kf-shop__seal {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 1rem var(--kf-font-display);
+  color: var(--kf-ink);
+  background: var(--kf-surface-2);
+  outline: 2px dashed color-mix(in srgb, var(--kf-ink) 60%, var(--kf-line));
+  outline-offset: -5px;
+}
+.kf-shop h3 {
+  font: 700 1.05rem/1.25 var(--kf-font-display);
+  color: var(--kf-ink);
+}
+.kf-shop h3 span {
+  font: 400 0.95rem var(--kf-font-bn);
+  color: var(--kf-mute);
+  display: block;
+  margin-top: 2px;
+}
+.kf-shop p {
+  font-size: 0.85rem;
+  color: var(--kf-mute);
+}
+.kf-shop__id {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font: 600 0.78rem var(--kf-font-mono);
+  color: var(--kf-mute);
+}
+.kf-shop dl {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--kf-line);
+}
+.kf-shop dt { font-size: 0.8125rem; color: var(--kf-mute); }
+.kf-shop dd {
+  font: 700 1.02rem var(--kf-font-display);
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--kf-ink);
+  margin: 2px 0 0;
+}
+.kf-shop[data-role="borrower"] { border-color: color-mix(in srgb, var(--kf-act) 75%, var(--kf-ink)); }
+.kf-shop[data-role="borrower"] .kf-shop__seal {
+  background: var(--kf-act);
+  color: var(--kf-on-accent);
+  outline-color: color-mix(in srgb, var(--kf-on-accent) 75%, transparent);
+}
+.kf-shop[data-role="backer"] .kf-shop__seal {
+  background: var(--kf-vault-solid, color-mix(in srgb, var(--kf-good) 16%, var(--kf-surface)));
+  color: var(--kf-vault-ink, var(--kf-ink));
+  outline-color: color-mix(in srgb, var(--kf-good) 65%, var(--kf-line));
+}
+.kf-shop[data-role="sat-out"] {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--kf-surface) 45%, transparent);
+}
+.kf-shop[data-role="sat-out"] h3,
+.kf-shop[data-role="sat-out"] dd {
+  color: var(--kf-mute);
+}
+
+/* ---------- 3. Case File Cards (Edge color encodes outcome before text) ---------- */
+.kf-case {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--kf-surface);
+  border: 1.5px solid var(--kf-line);
+  border-radius: var(--kf-r-card);
+  box-shadow: var(--shadow-card);
+  padding: 28px 20px 18px;
+  --c: var(--kf-good);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kf-case::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 10px;
+  background: var(--c);
+}
+.kf-case[data-status="blocked"] {
+  --c: var(--kf-accent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 9px,
+    color-mix(in srgb, var(--kf-accent) 7%, transparent) 9px 10px
+  );
+}
+.kf-case[data-status="blocked"]::before {
+  background: repeating-linear-gradient(-45deg, var(--c) 0 8px, var(--kf-surface) 8px 14px);
+}
+.kf-case[data-status="relief"] { --c: var(--kf-peer); }
+.kf-case[data-status="relief"]::before {
+  background: radial-gradient(circle at 10px 0, transparent 6.5px, var(--c) 7px) 0 0 / 20px 10px repeat-x;
+}
+.kf-case h3 {
+  font: 700 1.1875rem/1.25 var(--kf-font-display);
+  margin: 4px 0 2px;
+  max-width: 78%;
+  color: var(--kf-ink);
+}
+.kf-case p {
+  font-size: 0.9375rem;
+  color: var(--kf-mute);
+  line-height: 1.55;
+}
+.kf-case__stamp {
+  position: absolute;
+  right: 16px;
+  top: 24px;
+  --c: inherit;
+}
+.kf-case[data-status="approved"] .kf-stamp { --c: var(--kf-good); }
+.kf-case[data-status="blocked"] .kf-stamp { --c: var(--kf-accent-ink); }
+.kf-case[data-status="relief"] .kf-stamp { --c: var(--kf-peer); }
+.kf-case__foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px dashed var(--kf-line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--kf-ink);
+}
+
+/* ---------- 4. Honesty Proof Slips (Proven | Synthetic | Pending) ---------- */
+.kf-proof {
+  position: relative;
+  background: var(--kf-surface);
+  border-radius: 12px;
+  padding: 18px 18px 18px 22px;
+  border: 1.5px solid color-mix(in srgb, var(--kf-good) 70%, var(--kf-line));
+}
+.kf-proof::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  border-radius: 10px 0 0 10px;
+  background: var(--kf-good);
+}
+.kf-proof__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  font: 700 0.8125rem var(--kf-font-body);
+  color: var(--kf-good);
+}
+.kf-proof h3 {
+  font: 700 1.08rem/1.3 var(--kf-font-display);
+  margin: 8px 0 6px;
+  color: var(--kf-ink);
+}
+.kf-proof p {
+  font-size: 0.91rem;
+  color: var(--kf-mute);
+  line-height: 1.55;
+}
+.kf-proof[data-status="synthetic"] {
+  border-color: color-mix(in srgb, var(--kf-peer) 75%, var(--kf-line));
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 7px,
+    color-mix(in srgb, var(--kf-peer) 10%, transparent) 7px 8px
+  );
+}
+.kf-proof[data-status="synthetic"]::before {
+  background: repeating-linear-gradient(180deg, var(--kf-peer) 0 6px, transparent 6px 10px);
+}
+.kf-proof[data-status="synthetic"] .kf-proof__tag { color: var(--kf-peer); }
+.kf-proof[data-status="pending"] {
+  border: 1.5px dashed var(--kf-warn);
+  background: color-mix(in srgb, var(--kf-surface) 45%, transparent);
+}
+.kf-proof[data-status="pending"]::before { display: none; }
+.kf-proof[data-status="pending"] .kf-proof__tag { color: var(--kf-warn); }
+
+/* ---------- 5. Perforated Postage Stamp Metrics ---------- */
+.kf-stat {
+  padding: 8px;
+  border-radius: 12px;
+  background:
+    radial-gradient(circle, var(--kf-bg) 0 3.2px, transparent 3.6px) 0 0 / 12px 12px,
+    var(--kf-surface);
+}
+.kf-stat__in {
+  border: 1.5px solid var(--kf-line);
+  border-radius: 6px;
+  background: var(--kf-surface);
+  padding: 14px 16px;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  height: 100%;
+}
+.kf-stat b {
+  font: 800 clamp(1.55rem, 2.5vw, 2.15rem)/1.05 var(--kf-font-display);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--kf-ink);
+}
+.kf-stat span { font-size: 0.85rem; color: var(--kf-mute); }
+.kf-stat small { font-size: 0.8125rem; color: var(--kf-mute); opacity: 0.92; }
+.kf-stat[data-tone="good"] b { color: var(--kf-good); }
+.kf-stat[data-tone="bad"] b { color: var(--kf-accent-ink); }
+.kf-stat[data-tone="peer"] b { color: var(--kf-peer); }
+
+/* ---------- 6. Torn Zigzag Supplier Till Receipt ---------- */
+.kf-receipt {
+  position: relative;
+  background: var(--kf-receipt, #F3F0E6);
+  color: #2A1B17;
+  padding: 20px 20px 30px;
+  border-radius: 12px 12px 2px 2px;
+  font-variant-numeric: tabular-nums lining-nums;
+  -webkit-mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 51% repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat;
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 51% repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat;
+}
+.kf-receipt h3 { font: 700 1.05rem var(--kf-font-display); color: #2A1B17; }
+.kf-receipt .kf-row { margin-top: 7px; color: #2A1B17; }
+.kf-receipt .kf-row > :first-child { color: #6B5A53; }
+.kf-receipt .kf-row::after { border-color: #DCCDBE; }
+.kf-receipt__total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 2px solid #2A1B17;
+  font: 800 1.2rem var(--kf-font-display);
+  color: #2A1B17;
+}
+.kf-receipt .kf-stamp,
+.kf-receipt .kf-stamp[data-tone] {
+  --c: #1F7A4D;
+  color: #1F7A4D;
+  border-color: #1F7A4D;
+}
+.kf-receipt .kf-stamp {
+  position: absolute;
+  right: 18px;
+  top: 14px;
+  font-size: 0.8125rem;
+}
+
+/* ---------- 7. Bilingual Editorial Feature Card ---------- */
+.kf-feature {
+  background: var(--kf-surface-2);
+  border: 1px solid var(--kf-line);
+  border-radius: 16px;
+  padding: 20px 22px;
+  display: grid;
+  gap: 6px;
+}
+.kf-feature h3:lang(bn),
+.kf-feature h3.is-bn {
+  font: 400 1.35rem/1.45 var(--kf-font-bn);
+  -webkit-text-stroke: 0.012em currentColor;
+  color: var(--kf-ink);
+}
+.kf-feature p:lang(bn),
+.kf-feature p.is-bn {
+  font: 400 1.02rem/1.85 var(--kf-font-bn);
+  color: color-mix(in srgb, var(--kf-ink) 86%, transparent);
+}

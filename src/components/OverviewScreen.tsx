@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   KENDRA_AGENTS,
   SCENARIOS,
@@ -9,13 +9,40 @@ import {
   type ViewId,
 } from "../data/kendraData";
 import { Icon } from "./Icons";
+import { SigningMark } from "./SigningMark";
 import { StackedBarChart, type BarRow, type LegendItem } from "./StackedBarChart";
+import { pct, taka, times } from "@/lib/format";
 
 interface OverviewScreenProps {
   onNavigate: (view: ViewId) => void;
   onLaunchScenario: (scenario: ScenarioId) => void;
   lang?: UiLang;
 }
+
+const SHOP_SPRITE_BY_AGENT: Record<string, string> = {
+  "AGT-01": "shop-rice",
+  "AGT-02": "shop-textile",
+  "AGT-03": "shop-agro",
+  "AGT-04": "shop-pharmacy",
+  "AGT-05": "shop-electronics",
+};
+
+const JOURNEY_STEPS = [
+  { id: "flow-apply", titleEn: "1. Voice / Khata Apply", titleBn: "১. ভয়েস বা খাতা আবেদন", descEn: "Shopkeeper requests 30-day stock credit", descBn: "দোকানদার ৩০ দিনের পণ্যের অনুরোধ জানান" },
+  { id: "flow-sign", titleEn: "2. Neighbour Tipsahi", titleBn: "২. প্রতিবেশী টিপসই", descEn: "Local syndicate co-signs shared guarantee", descBn: "আশেপাশের দোকানগুলো যৌথ জামিন দেয়" },
+  { id: "flow-scan", titleEn: "3. Receipt Audit", titleBn: "৩. রসিদ ও ঝুঁকি যাচাই", descEn: "Blocks fake receipts & checks 1.68× cashflow", descBn: "ভুয়া রসিদ আটকে ১.৬৮× ক্যাশফ্লো যাচাই" },
+  { id: "flow-escrow", titleEn: "4. Quorum Escrow Lock", titleBn: "৪. ৪/৫ কোরাম এসক্রো", descEn: "Bounded peer session limits locked", descBn: "সদস্যদের জামিন সীমা সুরক্ষিত লক হয়" },
+  { id: "flow-pay", titleEn: "5. Direct Wholesaler Pay", titleBn: "৫. সরাসরি পাইকারকে পরিশোধ", descEn: "৳44,325 settled straight to distributor", descBn: "টাকা সরাসরি সরবরাহকারীর কাছে যায়" },
+  { id: "flow-repay", titleEn: "6. 30-Day MFS Sweep", titleBn: "৬. ৩০ দিনের অটো কিস্তি", descEn: "Daily MFS collections earn peer fee yield", descBn: "দৈনিক কিস্তিতে প্রতিবেশীরা ফি আয় করে" },
+] as const;
+
+const TRUST_PILLARS = [
+  { id: "trust-zk", titleEn: "Privacy Proofs", titleBn: "গোপন সচ্ছলতা প্রমাণ", descEn: "16-bit solvency proved without exposing ledger books", descBn: "আয়ের তথ্য গোপন রেখেই সচ্ছলতা প্রমাণিত" },
+  { id: "trust-evm", titleEn: "Audited Settlement Ledger", titleBn: "অডিটেড স্মার্ট লেজার", descEn: "Deterministic ERC-4337 quorum rules in Solidity 0.8.20", descBn: "অপরিবর্তনীয় ৪/৫ স্বাক্ষর যাচাই ও লেনদেন" },
+  { id: "trust-mfs", titleEn: "HMAC MFS Webhooks", titleBn: "সুরক্ষিত MFS কিস্তি", descEn: "Anti-replay bKash / Nagad daily collection ledger", descBn: "রিপ্লে-সুরক্ষিত বিকাশ ও নগদ কিস্তি জমা" },
+  { id: "trust-relief", titleEn: "Monsoon Buffer Relief", titleBn: "বন্যাকালীন সহায়তা", descEn: "Automatic covariant shock rescheduling when flood hits", descBn: "বন্যা বা ধাক্কায় স্বয়ংক্রিয় কিস্তি সহায়তা" },
+  { id: "trust-peer", titleEn: "Mutual Joint Liability", titleBn: "পারস্পরিক জামিন বন্ধন", descEn: "Social underwriting outperforms solo app credit by +21.96%", descBn: "প্রতিবেশী জামিনে খেলাপি ঝুঁকি ৬০% কম" },
+] as const;
 
 export function OverviewScreen({
   onNavigate,
@@ -24,17 +51,47 @@ export function OverviewScreen({
 }: OverviewScreenProps) {
   const isBn = lang === "bn";
   const [heroScenario, setHeroScenario] = useState<ScenarioId>("valid");
+  const [journeyTab, setJourneyTab] = useState<"journey" | "trust">("journey");
   const preview = SCENARIOS[heroScenario];
+  const targetPrincipal = preview.merchant.invoice.principalBdt;
+  const [displayPrincipal, setDisplayPrincipal] = useState<number>(targetPrincipal);
+
+  useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setDisplayPrincipal(targetPrincipal);
+      return;
+    }
+    const startVal = Math.round(targetPrincipal * 0.65);
+    const t0 = performance.now();
+    const dur = 540;
+    let rafId = 0;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setDisplayPrincipal(startVal + (targetPrincipal - startVal) * eased);
+      if (p < 1) rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [targetPrincipal]);
 
   const overviewLegend: LegendItem[] =
     heroScenario === "blocked"
       ? [
-        { label: "Protected (Zero Risk)", color: "#C0502B", pattern: "hatch", hatchColor: "#C0502B" },
+        {
+          label: isBn ? "সুরক্ষিত (০ ঝুঁকি)" : "Protected (Zero Risk)",
+          color: "var(--kf-accent)",
+          pattern: "hatch",
+          hatchColor: "var(--kf-accent)",
+        },
       ]
       : [
-        { label: "Nasrin 40%", color: "#3653A5" },
-        { label: "Fatema 35%", color: "#5271C2" },
-        { label: "Kamal 25%", color: "#7B96D9" },
+        { label: "Nasrin 40%", color: "var(--kf-good)" },
+        { label: "Fatema 35%", color: "var(--kf-peer)" },
+        { label: "Kamal 25%", color: "var(--kf-gold)" },
       ];
 
   const overviewRows: BarRow[] =
@@ -43,17 +100,18 @@ export function OverviewScreen({
         {
           id: "blocked-row",
           label: "Syndicate",
-          totalValueFormatted: "৳0 Risk",
+          totalValueFormatted: taka(0, lang),
           segments: [
             {
               id: "blocked-seg",
               label: "Protected (Intercepted)",
               sharePct: 100,
-              formattedValue: "৳45,462.33 Protected",
-              color: "#C0502B",
+              formattedValue: `${taka(45462.33, lang, 2)} Protected`,
+              color: "var(--kf-accent)",
               pattern: "hatch",
-              hatchColor: "#C0502B",
-              description: "Security gate blocked unapproved payee before neighboring shops pledged capital.",
+              hatchColor: "var(--kf-accent)",
+              description:
+                "Security gate blocked unapproved payee before neighboring shops pledged capital.",
             },
           ],
         },
@@ -69,8 +127,8 @@ export function OverviewScreen({
                 id: "bailout-seg",
                 label: "Monsoon Cushion",
                 sharePct: 100,
-                formattedValue: "৳45,462.33 Co-Staked",
-                color: "#3653A5",
+                formattedValue: `${taka(45462.33, lang, 2)} Co-Staked`,
+                color: "var(--kf-peer)",
                 pattern: "solid",
                 description: "Automated monsoon relief protocol redistributing repayment obligations.",
               },
@@ -88,37 +146,55 @@ export function OverviewScreen({
                 label: "Nasrin Pharmacy",
                 sharePct: 40.0,
                 formattedValue: "৳18,184.93 (40%)",
-                color: "#3653A5",
+                color: "var(--kf-good)",
                 pattern: "solid",
-                description: "Anchor Guarantor: 40% statutory session cap. Expected utility: +৳169.85.",
+                description:
+                  "Anchor Guarantor: 40% statutory session cap. Expected utility: +৳169.85.",
               },
               {
                 id: "fatema",
                 label: "Fatema Textiles",
                 sharePct: 35.0,
                 formattedValue: "৳15,911.82 (35%)",
-                color: "#5271C2",
+                color: "var(--kf-peer)",
                 pattern: "solid",
-                description: "Lead Peer: 35% liability at 1.00% APR clearing yield. Expected utility: +৳64.12.",
+                description:
+                  "Lead Peer: 35% liability at 1.00% APR clearing yield. Expected utility: +৳64.12.",
               },
               {
                 id: "kamal",
                 label: "Kamal Agro",
                 sharePct: 25.0,
                 formattedValue: "৳11,365.58 (25%)",
-                color: "#7B96D9",
+                color: "var(--kf-gold)",
                 pattern: "solid",
-                description: "Peer Guarantor: 25% absorbed to achieve exact 100% Nash equilibrium. Expected utility: +৳51.40.",
+                description:
+                  "Peer Guarantor: 25% absorbed to achieve exact 100% Nash equilibrium. Expected utility: +৳51.40.",
               },
             ],
           },
         ];
 
+  const heroToneAttr =
+    heroScenario === "blocked" ? "bad" : heroScenario === "bailout" ? "peer" : "good";
+  const heroSignedCount = heroScenario === "blocked" ? 0 : 4;
+
   return (
     <main className="kf-page" aria-label="Protocol overview">
-      {/* Editorial Sovereign Hero + Live Reconciled Facility Ticket */}
-      <section className="kf-hero-stage">
-        <div className="kf-hero-grid-bg" aria-hidden="true" />
+      {/* Hero Stage framed by Hub Ring watermark + geometric m-corner filigree */}
+      <section
+        className="kf-hero-stage kf-wm kf-wm--hub kf-wm-drift"
+        style={{ "--wm-o": 0.045, "--wm-size": "420px", "--wm-x": "-60px", "--wm-y": "-90px" } as React.CSSProperties}
+      >
+        <svg
+          width="48"
+          height="48"
+          className="pointer-events-none absolute top-3 left-3 opacity-35"
+          aria-hidden="true"
+        >
+          <use href="/sprites/kendrafi-sprite-motifs.svg#m-corner" />
+        </svg>
+
         <div className="kf-hero">
           <div className="kf-hero-copy">
             <button
@@ -127,7 +203,7 @@ export function OverviewScreen({
               onClick={() => onLaunchScenario("valid")}
             >
               <span className="kf-hero-pill-tag">{isBn ? "ঢাকা পাইলট" : "Dhaka Pilot"}</span>
-              <span>
+              <span className={isBn ? "kf-bn-ui" : ""}>
                 {isBn
                   ? "ক্ষুদ্র দোকানদারদের জন্য ৩০ দিনের পাইকারি পণ্য ঋণ"
                   : "30-day wholesale stock credit for local retailers"}
@@ -135,7 +211,7 @@ export function OverviewScreen({
               <Icon name="arrowRight" size={14} />
             </button>
 
-            <h1 className={`kf-hero-title ${isBn ? "is-bn" : ""}`}>
+            <h1 className={`kf-hero-title kf-display ${isBn ? "is-bn" : ""}`} lang={lang}>
               {isBn ? (
                 <>
                   মাত্র <span className="kf-hero-rate kf-tabular">১২.৫০% সুদে</span> মালামাল কিনুন,{" "}
@@ -149,7 +225,7 @@ export function OverviewScreen({
               )}
             </h1>
 
-            <p className="kf-hero-lead">
+            <p className={`kf-hero-lead ${isBn ? "kf-bn" : ""}`} lang={lang}>
               {isBn
                 ? "কেন্দ্রফাই বাংলাদেশের ক্ষুদ্র ব্যবসায়ীদের ন্যায্য ৩০ দিনের শর্তে পাইকারি পণ্য তুলতে সাহায্য করে। প্রতিবেশী ৫টি দোকান মিলে জামিন দেয় এবং টাকা সরাসরি পাইকারের কাছে যায়—ফলে ২৭% মহাজনি সুদের চেয়ে খরচ অর্ধেকে নেমে আসে।"
                 : "KendraFi helps small shopkeepers in Bangladesh restock inventory on fair 30-day terms. Neighboring merchants share the guarantee and payment goes straight to the supplier, cutting borrowing costs in half compared with 27% informal loans."}
@@ -158,7 +234,7 @@ export function OverviewScreen({
             <div className="kf-hero-actions">
               <button
                 type="button"
-                className="kf-btn kf-btn--brand"
+                className="kf-btn kf-btn--brand kf-btn--go kf-btn--shine kf-btn--ripple"
                 onClick={() => onLaunchScenario(heroScenario)}
               >
                 <span>
@@ -194,94 +270,107 @@ export function OverviewScreen({
               </button>
             </div>
 
-            <div className="kf-hero-inline-metrics" aria-label="Headline protocol metrics">
-              <div>
-                <strong className="kf-tabular">1.68×</strong>
-                <span>{isBn ? "নগদ আয় সুরক্ষা" : "Cash-flow coverage"}</span>
-              </div>
-              <div>
-                <strong className="kf-tabular">+21.96%</strong>
-                <span>{isBn ? "সঠিক ঝুঁকি নির্ণয়" : "Better risk accuracy"}</span>
-              </div>
-              <div>
-                <strong className="kf-tabular">100%</strong>
-                <span>{isBn ? "প্রতিবেশী জামিনদার" : "Backed by local peers"}</span>
+            {/* Hero Tipsahi Thumbprint Guarantee Strip */}
+            <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-4 py-3">
+              <SigningMark
+                variant="tip"
+                signed={heroSignedCount}
+                size={156}
+                label={`${heroSignedCount} of 5 peer thumbprints inked`}
+              />
+              <div className="min-w-0">
+                <div className="text-[13px] font-bold text-[var(--kf-ink)]">
+                  {isBn
+                    ? `টিপসই ও জামিন স্বাক্ষর (${heroSignedCount}/৫)`
+                    : `Tipsahi Quorum Proof (${heroSignedCount} of 5 signed)`}
+                </div>
+                <div className="text-[13px] text-[var(--kf-mute)]">
+                  {isBn
+                    ? "প্রতিবেশী দোকানদারের অনুমোদনে কাগজের রসিদ-নির্ভর ক্রেডিট"
+                    : "Shop-backed commitment before direct supplier payment"}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Botanical Vault + Alabaster Interactive Facility Ticket */}
+          {/* Stacked-Paper Hero Loan Ticket with High-Contrast Deep Vault Header */}
           <aside className="kf-ledger-ticket" aria-label="Interactive facility preview">
-            <div className={`kf-ticket-vault is-${preview.tone}`}>
-              <div className="kf-ticket-vault-top">
-                <span className="kf-vault-id kf-tabular">
-                  Loan #2026-001 · {preview.merchant.name}
-                </span>
-                <div
-                  className="kf-vault-switch"
-                  role="group"
-                  aria-label="Preview scenario on hero card"
-                >
-                  {(
-                    [
-                      { id: "valid", label: isBn ? "অনুমোদিত" : "Approved" },
-                      { id: "blocked", label: isBn ? "বাতিল" : "Blocked" },
-                      { id: "bailout", label: isBn ? "সহায়তা" : "Relief" },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      aria-pressed={heroScenario === tab.id}
-                      className={heroScenario === tab.id ? "is-active" : ""}
-                      onClick={() => setHeroScenario(tab.id)}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="kf-vault-main">
-                <div>
-                  <span className="kf-vault-caption">
+            <article className="kf-loan kf-m-lift">
+              <div className="kf-loan__vault">
+                <div className="kf-loan__top">
+                  <span className="kf-v2-chip kf-m-live" data-tone={heroToneAttr}>
                     {heroScenario === "blocked"
-                      ? "Flagged invoice request"
-                      : "30-day wholesale stock loan"}
+                      ? isBn
+                        ? "বাতিল"
+                        : "Blocked"
+                      : heroScenario === "bailout"
+                        ? isBn
+                          ? "সহায়তা"
+                          : "Relief Active"
+                        : isBn
+                          ? "অনুমোদিত"
+                          : "Approved"}
                   </span>
-                  <div className="kf-vault-amount kf-tabular">
-                    <span className="kf-currency-mark">৳</span>
-                    {preview.merchant.invoice.principalBdt.toLocaleString()}
-                    <span className="kf-decimals">.00</span>
+
+                  <div
+                    className="kf-vault-switch"
+                    role="group"
+                    aria-label="Preview scenario on hero card"
+                  >
+                    {(
+                      [
+                        { id: "valid", label: isBn ? "অনুমোদিত" : "Approved" },
+                        { id: "blocked", label: isBn ? "বাতিল" : "Blocked" },
+                        { id: "bailout", label: isBn ? "সহায়তা" : "Relief" },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        aria-pressed={heroScenario === tab.id}
+                        className={heroScenario === tab.id ? "is-active" : ""}
+                        onClick={() => setHeroScenario(tab.id)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <span className={`kf-vault-status is-${preview.tone}`}>
-                  <Icon
-                    name={
-                      heroScenario === "blocked"
-                        ? "shieldAlert"
-                        : heroScenario === "bailout"
-                          ? "cloudRain"
-                          : "check"
-                    }
-                    size={14}
-                  />
-                  <span>{preview.quorum.signedCount}</span>
-                </span>
+
+                <div className="text-[13px] font-medium opacity-80 kf-num">
+                  Loan #2026-001 · {preview.merchant.name} (
+                  <span className="kf-bn">{preview.merchant.nameBn}</span>) →{" "}
+                  {preview.merchant.invoice.supplier.split(" (")[0]}
+                </div>
+
+                <div className="kf-loan__head-grid">
+                  <div>
+                    <div className="kf-loan__amount kf-num">
+                      {taka(displayPrincipal, lang, 2)}
+                    </div>
+                    <p className="kf-loan__lede">
+                      {heroScenario === "blocked"
+                        ? isBn
+                          ? "অনিবন্ধিত বিক্রেতা রসিদ — কোনো টাকা ছাড় হয়নি"
+                          : "Flagged invoice blocked — zero capital pledged"
+                        : isBn
+                          ? `৩০ দিনের স্টক ঋণ · ${preview.quorum.signedCount}`
+                          : `30-day wholesale stock loan · ${preview.quorum.signedCount}`}
+                    </p>
+                  </div>
+
+                  <div className="kf-loan__signmark">
+                    <SigningMark
+                      variant="seal"
+                      signed={heroSignedCount}
+                      size={78}
+                      label={`${heroSignedCount} of 5 neighbours signed`}
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="kf-vault-meta">
-                <span>
-                  {preview.merchant.name} <em className="kf-bn">({preview.merchant.nameBn})</em>
-                </span>
-                <span className="kf-tabular">
-                  → {preview.merchant.invoice.supplier.split(" (")[0]}
-                </span>
-              </div>
-            </div>
-
-            <div className="kf-ticket-body">
-              <div className="kf-coverage-block">
+              <div className="pt-1">
                 <StackedBarChart
                   title={isBn ? "প্রতিবেশী জামিন ভাগ" : "Co-signer backing"}
                   subtitle={
@@ -300,22 +389,26 @@ export function OverviewScreen({
                 />
               </div>
 
-              <dl className="kf-ticket-math">
-                <div>
-                  <dt>{isBn ? "নগদ আয় অনুপাত" : "Cash-flow ratio"}</dt>
-                  <dd
-                    className={`kf-tabular ${heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
+              <div className="kf-loan__stub">
+                <div className="kf-row">
+                  <span>{isBn ? "নগদ আয় অনুপাত" : "Cash-flow ratio"}</span>
+                  <span
+                    className={`kf-num ${heroScenario === "blocked"
+                      ? "text-[var(--kf-accent-ink)]"
+                      : "text-[var(--kf-good)]"
                       }`}
                   >
-                    {preview.merchant.dscrLabel}
-                  </dd>
+                    {heroScenario === "blocked"
+                      ? preview.merchant.dscrLabel
+                      : times(1.68, lang)}
+                  </span>
                 </div>
-                <div>
-                  <dt>{isBn ? "পাইকার ডিসকাউন্ট (১.৫০%)" : "Supplier discount (1.50%)"}</dt>
-                  <dd className="kf-tabular">−৳{preview.settlement.mdrRebateBdt.toFixed(2)}</dd>
+                <div className="kf-row">
+                  <span>{isBn ? "পাইকার ডিসকাউন্ট (১.৫০%)" : "Supplier discount (1.50%)"}</span>
+                  <span className="kf-num">−{taka(preview.settlement.mdrRebateBdt, lang, 2)}</span>
                 </div>
-                <div className="kf-ticket-math-total">
-                  <dt>
+                <div className="kf-row">
+                  <span>
                     {heroScenario === "blocked"
                       ? isBn
                         ? "অনিবন্ধিত বিক্রেতাকে প্রদান"
@@ -323,82 +416,111 @@ export function OverviewScreen({
                       : isBn
                         ? "সরাসরি পাইকারকে প্রদান"
                         : "Paid directly to supplier"}
-                  </dt>
-                  <dd
-                    className={`kf-tabular ${heroScenario === "blocked" ? "kf-text-danger" : "kf-text-valid"
+                  </span>
+                  <span
+                    className={`kf-num ${heroScenario === "blocked"
+                      ? "text-[var(--kf-accent-ink)]"
+                      : "text-[var(--kf-good)]"
                       }`}
                   >
-                    ৳
-                    {preview.settlement.netSupplierPayoutBdt.toLocaleString("en-US", {
-                      minimumFractionDigits: 2,
-                    })}
-                  </dd>
+                    {taka(preview.settlement.netSupplierPayoutBdt, lang, 2)}
+                  </span>
                 </div>
-              </dl>
 
-              <button
-                type="button"
-                className="kf-ticket-cta"
-                onClick={() => onLaunchScenario(heroScenario)}
-              >
-                <span>
-                  Review{" "}
-                  <em
-                    className={`kf-btn-word ${heroScenario === "blocked"
-                      ? "is-rose"
-                      : heroScenario === "bailout"
-                        ? "is-aqua"
-                        : ""
-                      }`}
-                  >
-                    {preview.shortTitle}
-                  </em>{" "}
-                  in Workspace
-                </span>
-                <Icon name="arrowRight" size={16} />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className="kf-ticket-cta kf-btn--go kf-btn--ripple mt-2"
+                  onClick={() => onLaunchScenario(heroScenario)}
+                >
+                  <span>
+                    {isBn
+                      ? `ওয়ার্কস্পেসে ${preview.shortTitle} দেখুন`
+                      : `Review ${preview.shortTitle} in Workspace`}
+                  </span>
+                  <Icon name="arrowRight" size={16} />
+                </button>
+              </div>
+            </article>
           </aside>
         </div>
       </section>
 
-      {/* Reconciled 4-Metric Sovereign Benchmark Strip */}
-      <section className="kf-proof-strip" aria-label="Protocol economic benchmarks">
-        <div className="kf-proof-cell">
-          <span className="kf-proof-label">{isBn ? "বার্ষিক সুদের হার" : "Borrower rate"}</span>
-          <strong className="kf-proof-value kf-tabular">12.50% APR</strong>
-          <span className="kf-proof-note">
-            {isBn ? "মহাজনি ২৪–২৭% সুদের তুলনায় অর্ধেক" : "Compared with 24–27% informal lenders"}
-          </span>
+      {/* Perforated Postage Stamp Benchmark Strip (.kf-stat + staggered .kf-m-rise + floating m-coins emblem) */}
+      <section
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 mb-6"
+        aria-label="Protocol economic benchmarks"
+      >
+        <div className="kf-stat kf-m-rise" style={{ "--d": "0s" } as React.CSSProperties} data-tone="good">
+          <div className="kf-stat__in">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-[var(--kf-mute)]">
+                {isBn ? "বার্ষিক সুদের হার" : "Borrower rate"}
+              </span>
+              <div className="relative flex items-center justify-center">
+                <span
+                  aria-hidden="true"
+                  className="kf-m-flicker absolute h-7 w-7 rounded-full bg-[var(--kf-gold)]"
+                />
+                <svg width="26" height="26" className="kf-m-float relative" aria-hidden="true">
+                  <use href="/sprites/kendrafi-sprite-motifs.svg#m-coins" />
+                </svg>
+              </div>
+            </div>
+            <b>{pct(12.5, lang)} APR</b>
+            <small>
+              {isBn ? "মহাজনি ২৪–২৭% সুদের তুলনায় অর্ধেক" : "Compared with 24–27% informal lenders"}
+            </small>
+          </div>
         </div>
-        <div className="kf-proof-cell">
-          <span className="kf-proof-label">{isBn ? "ঝুঁকি মডেলের উন্নতি" : "Risk model lift"}</span>
-          <strong className="kf-proof-value kf-tabular">+21.96% AUC</strong>
-          <span className="kf-proof-note">
-            {isBn ? "একক ঋণ অ্যাপের (0.7190) চেয়ে 0.8769" : "0.8769 vs 0.7190 solo loan apps"}
-          </span>
+
+        <div className="kf-stat kf-m-rise" style={{ "--d": "0.12s" } as React.CSSProperties} data-tone="peer">
+          <div className="kf-stat__in">
+            <span className="text-[13px] font-semibold text-[var(--kf-mute)]">
+              {isBn ? "ঝুঁকি মডেলের উন্নতি" : "Risk model lift"}
+            </span>
+            <b>+21.96% AUC</b>
+            <small>
+              {isBn ? "একক ঋণ অ্যাপের (০.৭১৯০) চেয়ে ০.৮৭৬৯" : "0.8769 vs 0.7190 solo loan apps"}
+            </small>
+          </div>
         </div>
-        <div className="kf-proof-cell">
-          <span className="kf-proof-label">{isBn ? "দৈনিক কিস্তি" : "Daily installment"}</span>
-          <strong className="kf-proof-value kf-tabular">৳1,515.41</strong>
-          <span className="kf-proof-note">
-            {isBn ? "৩০ দিনে বিক্রি থেকে স্বয়ংক্রিয় জমা" : "Collected automatically over 30 days"}
-          </span>
+
+        <div className="kf-stat kf-m-rise" style={{ "--d": "0.24s" } as React.CSSProperties}>
+          <div className="kf-stat__in">
+            <span className="text-[13px] font-semibold text-[var(--kf-mute)]">
+              {isBn ? "দৈনিক কিস্তি" : "Daily installment"}
+            </span>
+            <b>{taka(1515.41, lang, 2)}</b>
+            <small>
+              {isBn ? "৩০ দিনে বিক্রি থেকে স্বয়ংক্রিয় জমা" : "Collected automatically over 30 days"}
+            </small>
+          </div>
         </div>
-        <div className="kf-proof-cell">
-          <span className="kf-proof-label">{isBn ? "ব্যাংক খেলাপি হ্রাস" : "Default loss drop"}</span>
-          <strong className="kf-proof-value kf-tabular">−60.76%</strong>
-          <span className="kf-proof-note">
-            {isBn ? "৪০ / ৩৫ / ২৫% প্রতিবেশী জামিনে সুরক্ষিত" : "Cushioned by 40 / 35 / 25% peer backing"}
-          </span>
+
+        <div className="kf-stat kf-m-rise" style={{ "--d": "0.36s" } as React.CSSProperties} data-tone="good">
+          <div className="kf-stat__in">
+            <span className="text-[13px] font-semibold text-[var(--kf-mute)]">
+              {isBn ? "ব্যাংক খেলাপি হ্রাস" : "Default loss drop"}
+            </span>
+            <b>−60.76%</b>
+            <small>
+              {isBn ? "৪০ / ৩৫ / ২৫% প্রতিবেশী জামিনে সুরক্ষিত" : "Cushioned by 40 / 35 / 25% peer backing"}
+            </small>
+          </div>
         </div>
       </section>
 
-      {/* Interactive 3-Scenario Launchpad */}
+      <div className="my-5 flex justify-center" aria-hidden="true">
+        <svg width="300" height="36" className="opacity-70">
+          <use href="/sprites/kendrafi-sprite-motifs.svg#m-alpana" />
+        </svg>
+      </div>
+
+      {/* Interactive 3-Scenario Case Files (.kf-case + status seal medallions) */}
       <section className="kf-section">
         <div className="kf-section-header">
           <div>
-            <h2 className="kf-section-title">
+            <h2 className={`kf-section-title kf-display ${isBn ? "kf-bn" : ""}`} lang={lang}>
               {isBn
                 ? "অনুমোদন, জাল রসিদ প্রতিরোধ ও বন্যাকালীন সুরক্ষা সরাসরি দেখুন।"
                 : "Walk through an approval, a blocked scam receipt, and flood relief."}
@@ -407,19 +529,25 @@ export function OverviewScreen({
           <p className="kf-section-desc">
             {isBn
               ? "যেকোনো কেস বেছে নিয়ে ধাপে ধাপে নিরাপত্তা ও প্রতিবেশী যাচাই প্রক্রিয়া দেখুন।"
-              : "Pick any case below to open the workspace and see each verification check run step by step."}
+              : "Pick any case file below — top rail pattern and wax seal show the outcome before you read the text."}
           </p>
         </div>
 
         <div className="kf-scenario-cards">
           {(["valid", "blocked", "bailout"] as ScenarioId[]).map((key) => {
             const item = SCENARIOS[key];
+            const caseStatus =
+              key === "valid" ? "approved" : key === "blocked" ? "blocked" : "relief";
+            const statusSeal =
+              key === "valid" ? "st-approved" : key === "blocked" ? "st-blocked" : "st-relief";
+            const stampWord = key === "valid" ? "Paid" : key === "blocked" ? "Blocked" : "Relief";
             return (
               <article
                 key={item.id}
                 tabIndex={0}
                 role="button"
                 aria-label={`Open case: ${item.title}`}
+                data-status={caseStatus}
                 onClick={() => onLaunchScenario(key)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -427,35 +555,31 @@ export function OverviewScreen({
                     onLaunchScenario(key);
                   }
                 }}
-                className={`kf-scenario-card kf-scenario-card--${item.tone}`}
+                className="kf-case kf-m-stamp kf-m-rail kf-m-lift cursor-pointer"
               >
-                <div className="kf-scenario-card-top">
-                  <div className={`kf-icon-box kf-icon-box--${item.tone}`}>
-                    <Icon
-                      name={
-                        key === "valid" ? "store" : key === "blocked" ? "shieldAlert" : "cloudRain"
-                      }
-                      size={18}
-                    />
-                  </div>
-                  <span className={`kf-badge kf-badge--${item.tone}`}>{item.fsmLabel}</span>
+                <span className="kf-case__stamp kf-stamp">{stampWord}</span>
+                <div className="flex items-center gap-2 text-[13px] font-mono font-bold text-[var(--kf-mute)]">
+                  <svg width="24" height="24" className="shrink-0" aria-hidden="true">
+                    <use href={`/sprites/kendrafi-sprite-status.svg#${statusSeal}`} />
+                  </svg>
+                  <span>
+                    Case {item.number} · {item.fsmLabel}
+                  </span>
                 </div>
+                <h3>{item.title}</h3>
+                <p>{item.summary}</p>
 
-                <div className="kf-scenario-num kf-tabular">Case {item.number}</div>
-                <h3 className="kf-card-title">{item.title}</h3>
-                <p className="kf-card-body">{item.summary}</p>
-
-                <div className="kf-scenario-card-foot">
-                  <span className="kf-outcome-line">{item.outcomeHeadline}</span>
+                <div className="kf-case__foot">
+                  <span>{item.outcomeHeadline}</span>
                   <button
                     type="button"
-                    className="kf-inline-action"
+                    className="kf-inline-action kf-btn--go"
                     onClick={(e) => {
                       e.stopPropagation();
                       onLaunchScenario(key);
                     }}
                   >
-                    <span>Open this case</span>
+                    <span>{isBn ? "দেখুন" : "Open case"}</span>
                     <Icon name="arrowRight" size={15} />
                   </button>
                 </div>
@@ -465,11 +589,103 @@ export function OverviewScreen({
         </div>
       </section>
 
-      {/* Dhaka Kendra 5-Member Cooperative Roster */}
+      {/* Animated Kantha Stitch Divider (.kf-m-march) */}
+      <div className="my-5 flex justify-center" aria-hidden="true">
+        <svg viewBox="0 0 320 20" width="320" height="20" className="max-w-full opacity-80">
+          <path className="kf-m-march" d="M0 4h320" style={{ fill: "none", stroke: "var(--kf-accent)", strokeWidth: 2.5, strokeLinecap: "round", strokeDasharray: "10 6" }} />
+          <path className="kf-m-march" d="M0 10h320" style={{ fill: "none", stroke: "var(--kf-peer)", strokeWidth: 2.5, strokeLinecap: "round", strokeDasharray: "10 6", animationDelay: "-0.4s" }} />
+          <path className="kf-m-march" d="M0 16h320" style={{ fill: "none", stroke: "var(--kf-gold)", strokeWidth: 2.5, strokeLinecap: "round", strokeDasharray: "10 6", animationDelay: "-0.8s" }} />
+        </svg>
+      </div>
+
+      {/* Loan Journey (6 steps) & Trust Layer (5 shields) Spot Illustration Showcase */}
+      <section className="kf-section kf-wm kf-wm--seal kf-wm-drift rounded-2xl border border-[var(--kf-line)] bg-[var(--kf-surface)] p-5 shadow-[var(--shadow-card)]" style={{ "--wm-o": 0.045, "--wm-size": "240px", "--wm-x": "-30px", "--wm-y": "-40px" } as React.CSSProperties}>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <span className="kf-eyebrow-text">
+              {isBn ? "প্রক্রিয়া ও নিরাপত্তা স্তর" : "How Shop Credit & Safety Work"}
+            </span>
+            <h2 className="text-xl font-bold font-display text-[var(--kf-ink)] mt-0.5">
+              {journeyTab === "journey"
+                ? isBn
+                  ? "৬ ধাপে পাইকারি ঋণ থেকে পরিশোধ"
+                  : "Six steps from voice request to direct settlement"
+                : isBn
+                  ? "৫টি স্বয়ংক্রিয় নিরাপত্তা স্তর"
+                  : "Five zero-trust layers protecting every taka"}
+            </h2>
+          </div>
+
+          <div className="kf-segmented" role="tablist" aria-label="Journey or trust layers">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={journeyTab === "journey"}
+              className={journeyTab === "journey" ? "is-active" : ""}
+              onClick={() => setJourneyTab("journey")}
+            >
+              {isBn ? "৬ ধাপের যাত্রা" : "6-Step Flow"}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={journeyTab === "trust"}
+              className={journeyTab === "trust" ? "is-active" : ""}
+              onClick={() => setJourneyTab("trust")}
+            >
+              {isBn ? "৫ স্তরের সুরক্ষা" : "5 Trust Shields"}
+            </button>
+          </div>
+        </div>
+
+        <div
+          className={`grid gap-3 ${journeyTab === "journey"
+            ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
+            : "grid-cols-1 sm:grid-cols-3 lg:grid-cols-5"
+            }`}
+        >
+          {(journeyTab === "journey" ? JOURNEY_STEPS : TRUST_PILLARS).map((step) => (
+            <div
+              key={step.id}
+              className="flex flex-col items-start gap-2 rounded-xl border border-[var(--kf-line)] bg-[var(--kf-surface-2)] p-3.5"
+            >
+              <svg width="46" height="46" aria-hidden="true">
+                <use href={`/sprites/kendrafi-sprite-journey.svg#${step.id}`} />
+              </svg>
+              <strong className="text-[13.5px] font-bold font-display text-[var(--kf-ink)] leading-snug">
+                {isBn ? step.titleBn : step.titleEn}
+              </strong>
+              <span className="text-[12.5px] text-[var(--kf-mute)] leading-snug">
+                {isBn ? step.descBn : step.descEn}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Dhaka Kendra 5-Member Cooperative Roster (.kf-shop Shop Passports + Hub Orbit + Pointer 3D Tilt) */}
       <section className="kf-section">
         <div className="kf-section-header">
-          <div>
-            <h2 className="kf-section-title">
+          <div className="flex items-center gap-3">
+            <svg viewBox="0 0 72 72" width="44" height="44" className="shrink-0" aria-hidden="true">
+              <circle cx="36" cy="36" r="26" style={{ fill: "none", stroke: "var(--kf-line)", strokeWidth: 1.5, strokeDasharray: "3 4" }} />
+              <g className="kf-m-orbit" style={{ transformBox: "view-box", transformOrigin: "36px 36px" }}>
+                {[0, 72, 144, 216, 288].map((deg) => {
+                  const rad = ((-90 + deg) * Math.PI) / 180;
+                  return (
+                    <circle
+                      key={deg}
+                      cx={(36 + 24 * Math.cos(rad)).toFixed(1)}
+                      cy={(36 + 24 * Math.sin(rad)).toFixed(1)}
+                      r="4.5"
+                      style={{ fill: "var(--kf-surface)", stroke: "var(--kf-peer)", strokeWidth: 2 }}
+                    />
+                  );
+                })}
+              </g>
+              <circle cx="36" cy="36" r="9" style={{ fill: "var(--kf-accent)" }} />
+            </svg>
+            <h2 className={`kf-section-title kf-display ${isBn ? "kf-bn" : ""}`} lang={lang}>
               {isBn
                 ? "পাশাপাশি ৫টি পরিচিত দোকান যারা একে অপরের ব্যবসার খোঁজ রাখে।"
                 : "Five neighboring businesses that know each other's trade."}
@@ -478,51 +694,92 @@ export function OverviewScreen({
           <p className="kf-section-desc">
             {isBn
               ? "প্রতিটি দোকান জামিনের কঠোর সর্বোচ্চ সীমা ঠিক করে এবং কেবল নিয়মিত বিক্রির ক্ষেত্রেই জামিন দেয়।"
-              : "Each shop sets a strict cap on how much it will guarantee and only backs a loan when the borrower's daily sales are steady."}
+              : "Each shop sets a strict cap on how much it will guarantee and only backs a loan when daily sales are steady."}
           </p>
         </div>
 
-        <div className="kf-roster-grid">
-          {KENDRA_AGENTS.map((agent) => (
-            <article key={agent.id} className="kf-roster-card">
-              <div className="kf-roster-top">
-                <div className={`kf-avatar kf-avatar--${agent.status}`}>{agent.initials}</div>
-                <span className="kf-mono-id">{agent.id}</span>
-              </div>
-              <h3 className="kf-roster-name">
-                {agent.name} <span className="kf-bn">{agent.nameBn}</span>
-              </h3>
-              <p className="kf-roster-market">{agent.market}</p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          {KENDRA_AGENTS.map((agent) => {
+            const roleAttr =
+              agent.status === "borrower"
+                ? "borrower"
+                : agent.status === "abstained"
+                  ? "sat-out"
+                  : "backer";
+            const shopSpriteId = SHOP_SPRITE_BY_AGENT[agent.id] || "shop-rice";
+            return (
+              <article
+                key={agent.id}
+                data-role={roleAttr}
+                className="kf-shop kf-wm kf-wm--tip kf-m-tilt"
+                style={{ "--wm-size": "32%", "--wm-o": 0.08, "--wm-x": "4%", "--wm-y": "14%" } as React.CSSProperties}
+                onPointerMove={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const dx = (e.clientX - r.left) / r.width - 0.5;
+                  const dy = (e.clientY - r.top) / r.height - 0.5;
+                  e.currentTarget.style.setProperty("--rx", `${(-dy * 6).toFixed(2)}deg`);
+                  e.currentTarget.style.setProperty("--ry", `${(dx * 6).toFixed(2)}deg`);
+                }}
+                onPointerLeave={(e) => {
+                  e.currentTarget.style.removeProperty("--rx");
+                  e.currentTarget.style.removeProperty("--ry");
+                }}
+              >
+                <div className="kf-shop__seal">{agent.initials}</div>
+                <div className="min-w-0">
+                  <h3>
+                    {agent.name}
+                    <span lang="bn">{agent.nameBn}</span>
+                  </h3>
+                  <p className="truncate">{agent.market}</p>
+                </div>
+                <span className="kf-shop__id">
+                  <svg width="28" height="28" aria-hidden="true">
+                    <use href={`/sprites/kendrafi-sprite-shops.svg#${shopSpriteId}`} />
+                  </svg>
+                  {agent.id}
+                </span>
 
-              <dl className="kf-roster-stats">
-                <div>
-                  <dt>Daily sales</dt>
-                  <dd className="kf-tabular">৳{agent.dailyInflowBdt.toLocaleString()}</dd>
-                </div>
-                <div>
-                  <dt>Group role</dt>
-                  <dd className="kf-tabular">
-                    {agent.status === "borrower"
-                      ? "Borrower"
-                      : agent.status === "abstained"
-                        ? "Sat out"
-                        : `${agent.sharePct}% backer`}
-                  </dd>
-                </div>
-              </dl>
-            </article>
-          ))}
+                <dl>
+                  <div>
+                    <dt>{isBn ? "দৈনিক বিক্রি" : "Daily sales"}</dt>
+                    <dd>{taka(agent.dailyInflowBdt, lang)}</dd>
+                  </div>
+                  <div>
+                    <dt>{isBn ? "ভূমিকা" : "Group role"}</dt>
+                    <dd>
+                      {agent.status === "borrower"
+                        ? isBn
+                          ? "ঋণগ্রহীতা"
+                          : "Borrower"
+                        : agent.status === "abstained"
+                          ? isBn
+                            ? "বিরত"
+                            : "Sat out"
+                          : `${agent.sharePct}% ${isBn ? "জামিন" : "backer"}`}
+                    </dd>
+                  </div>
+                </dl>
+              </article>
+            );
+          })}
         </div>
       </section>
 
-      {/* Honest Evidence Provenance & Field Readiness Matrix */}
+      <div className="my-4 flex justify-center" aria-hidden="true">
+        <svg width="300" height="24" className="opacity-65">
+          <use href="/sprites/kendrafi-sprite-motifs.svg#m-jali-row" />
+        </svg>
+      </div>
+
+      {/* Honest Evidence Provenance Matrix (.kf-proof + st-proven / st-synthetic / st-pending) */}
       <section className="kf-section" aria-label="Evidence provenance matrix">
         <div className="kf-section-header">
           <div>
             <span className="kf-eyebrow-text">
               {isBn ? "প্রমাণের মান ও স্বচ্ছতা" : "Verification Transparency"}
             </span>
-            <h2 className="kf-section-title">
+            <h2 className={`kf-section-title kf-display ${isBn ? "kf-bn" : ""}`} lang={lang}>
               {isBn
                 ? "কোন অংশ বাস্তবে প্রমাণিত এবং কোনটি মাঠ পর্যায়ের পাইলটের জন্য প্রস্তুত।"
                 : "What is cryptographically proven vs. synthetic vs. pending field pilot."}
@@ -531,53 +788,77 @@ export function OverviewScreen({
           <p className="kf-section-desc">
             {isBn
               ? "আমরা কোনো কাল্পনিক মাঠের তথ্য দেখাই না—প্রতিটি দাবি আলাদাভাবে যাচাইযোগ্য।"
-              : "Zero inflated claims: every layer labels exact verification status honestly."}
+              : "Border encoding marks honesty level: solid for proven code, hatched for synthetic simulation, dashed for pending field items."}
           </p>
         </div>
 
         <div className="kf-scenario-cards">
-          <article className="kf-roster-card">
-            <span className="kf-badge kf-badge--valid">
-              {isBn ? "কোড ও ক্রিপ্টোগ্রাফিতে প্রমাণিত" : "Proven in Running Code"}
-            </span>
-            <h3 className="kf-card-title" style={{ marginTop: "10px" }}>
-              {isBn ? "স্মার্ট কন্ট্র্যাক্ট, ZK ও MFS নিরাপত্তা" : "EVM Contracts, ZK Proofs & Signed MFS"}
-            </h3>
-            <p className="kf-card-body">
+          <article className="kf-proof" data-status="proven">
+            <div className="flex items-center justify-between gap-2">
+              <span className="kf-proof__tag">
+                <Icon name="check" size={16} />
+                {isBn ? "কোড ও ক্রিপ্টোগ্রাফিতে প্রমাণিত" : "Proven in Running Code"}
+              </span>
+              <svg width="28" height="28" aria-hidden="true">
+                <use href="/sprites/kendrafi-sprite-status.svg#st-proven" />
+              </svg>
+            </div>
+            <h3>{isBn ? "স্মার্ট কন্ট্র্যাক্ট, ZK ও MFS নিরাপত্তা" : "EVM Contracts, ZK Proofs & Signed MFS"}</h3>
+            <p>
               {isBn
                 ? "Solidity ৮.২০ বাইটকোড, EIP-712 ৪-সদস্য স্বাক্ষর, secp256k1 ZK প্রমাণ, এবং HMAC স্বাক্ষরিত bKash/Nagad ওয়েববুক ও SQLite কিস্তি লেজার সক্রিয়।"
                 : "Compiled Solc 0.8.20 contracts verified in PyEVM, 16-bit secp256k1 range proofs, NumPy DSCR audit, HMAC-signed MFS webhooks & ACID installment ledger."}
             </p>
           </article>
 
-          <article className="kf-roster-card">
-            <span className="kf-badge kf-badge--info">
-              {isBn ? "সিন্থেটিক পরিসংখ্যান পরীক্ষা" : "Synthetic Empirical Backtest"}
-            </span>
-            <h3 className="kf-card-title" style={{ marginTop: "10px" }}>
-              {isBn ? "৫,০০০ দোকান ও ৫-ফোল্ড স্ট্রেস টেস্ট" : "5,000-Shop Simulation & Stress Sweeps"}
-            </h3>
-            <p className="kf-card-body">
+          <article className="kf-proof" data-status="synthetic">
+            <div className="flex items-center justify-between gap-2">
+              <span className="kf-proof__tag">
+                <Icon name="chart" size={16} />
+                {isBn ? "সিন্থেটিক পরিসংখ্যান পরীক্ষা" : "Synthetic Empirical Backtest"}
+              </span>
+              <svg width="28" height="28" aria-hidden="true">
+                <use href="/sprites/kendrafi-sprite-status.svg#st-synthetic" />
+              </svg>
+            </div>
+            <h3>{isBn ? "৫,০০০ দোকান ও ৫-ফোল্ড স্ট্রেস টেস্ট" : "5,000-Shop Simulation & Stress Sweeps"}</h3>
+            <p>
               {isBn
-                ? "১,০০০টি ৫-দোকানি দলের ওপর ৫-ফোল্ড GroupKFold যাচাই (0.8795 AUC) এবং ৫%–৩৫% বন্যার ধাক্কায় ক্ষতি হ্রাস সিমুলেশনে প্রমাণিত।"
+                ? "১,০০০টি ৫-দোকানি দলের ওপর ৫-ফোল্ড GroupKFold যাচাই (০.৮৭৯৫ AUC) এবং ৫%–৩৫% বন্যার ধাক্কায় ক্ষতি হ্রাস সিমুলেশনে প্রমাণিত।"
                 : "Cluster-isolated 5-fold GroupKFold backtest (+21.96% AUC lift) across 1,000 synthetic groups with 5%–35% regional monsoon flood stress tests."}
             </p>
           </article>
 
-          <article className="kf-roster-card">
-            <span className="kf-badge kf-badge--warn">
-              {isBn ? "পরবর্তী ধাপ: মাঠ পর্যায়ের পাইলট" : "Pending Live Field Pilot"}
-            </span>
-            <h3 className="kf-card-title" style={{ marginTop: "10px" }}>
-              {isBn ? "কারওয়ান বাজার লাইভ পাইলট" : "Karwan Bazar Cohort & Testnet Gas"}
-            </h3>
-            <p className="kf-card-body">
+          <article className="kf-proof" data-status="pending">
+            <div className="flex items-center justify-between gap-2">
+              <span className="kf-proof__tag">
+                <Icon name="clock" size={16} />
+                {isBn ? "পরবর্তী ধাপ: মাঠ পর্যায়ের পাইলট" : "Pending Live Field Pilot"}
+              </span>
+              <svg width="28" height="28" aria-hidden="true">
+                <use href="/sprites/kendrafi-sprite-status.svg#st-pending" />
+              </svg>
+            </div>
+            <h3>{isBn ? "কারওয়ান বাজার লাইভ পাইলট" : "Karwan Bazar Cohort & Testnet Gas"}</h3>
+            <p>
               {isBn
                 ? "৫-জন দোকানদারের ব্যবহারযোগ্যতা পরীক্ষা (USABILITY_PILOT_PROTOCOL), লাইভ bKash মার্চেন্ট ক্রেডেনশিয়াল ও পাবলিক Base Sepolia ডিপ্লয় বাকি আছে।"
                 : "Awaiting live merchant cohort usability sessions, licensed bKash/Nagad sandbox keys, and Base Sepolia gas funding for public Blockscout broadcast."}
             </p>
           </article>
         </div>
+      </section>
+
+      {/* Bilingual Feature Note Card */}
+      <section className="kf-section mt-6">
+        <article className="kf-feature kf-wm kf-wm--kendra" style={{ "--wm-o": 0.055 } as React.CSSProperties}>
+          <h3 lang="bn" className="is-bn">
+            প্রতিবেশী দোকানের গ্যারান্টিতে সাশ্রয়ী স্টক ফাইন্যান্স
+          </h3>
+          <p lang="bn" className="is-bn">
+            বাংলাদেশের ছোট দোকানদারদের জন্য ৩০ দিনের স্টক ঋণ, ১২.৫০% এপিআর। ৳৪৫,০০০ পাইকারি পণ্যে ১.৬৮× ক্যাশ-ফ্লো সুরক্ষা ও সরাসরি সরবরাহকারীকে পরিশোধ।
+          </p>
+        </article>
       </section>
     </main>
   );

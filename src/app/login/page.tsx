@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getAuthBrowserClient } from "@/lib/supabase-auth-browser";
 import { sanitizeRedirect } from "@/lib/next-redirect";
+import { SigningMark } from "@/components/SigningMark";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -53,7 +54,6 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      // Requires the Google provider to be enabled in the Supabase dashboard.
       const { error } = await getAuthBrowserClient().auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: `${window.location.origin}/api/auth/callback` },
@@ -65,14 +65,23 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-[#F4F5F7] px-4">
-      <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 shadow-sm p-8">
-        <h1 className="text-xl font-bold text-[#2D3135] mb-1">Log in to KendraFi</h1>
-        <p className="text-sm text-gray-500 mb-6">Access your organization&rsquo;s syndicate workspace.</p>
-
-        <form onSubmit={handlePasswordLogin} className="space-y-4">
+    <main className="min-h-screen flex items-center justify-center bg-[var(--kf-bg)] text-[var(--kf-ink)] px-4 py-10">
+      <article className="kf-loan w-full max-w-sm">
+        <div className="flex items-center gap-3 pb-1">
+          <SigningMark variant="seal" signed={4} size={42} label="KendraFi seal mark" />
           <div>
-            <label htmlFor="email" className="block text-xs font-bold text-gray-700 mb-1">
+            <h1 className="text-xl font-extrabold font-display text-[var(--kf-ink)]">
+              Log in to KendraFi
+            </h1>
+            <p className="text-xs text-[var(--kf-mute)]">
+              Access your organization&rsquo;s syndicate workspace.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handlePasswordLogin} className="space-y-4 mt-2">
+          <div>
+            <label htmlFor="email" className="block text-xs font-bold text-[var(--kf-mute)] mb-1.5">
               Email
             </label>
             <input
@@ -82,11 +91,11 @@ export default function LoginPage() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5C00]"
+              className="w-full min-h-[44px] rounded-[10px] border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 text-sm text-[var(--kf-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--kf-peer)]"
             />
           </div>
           <div>
-            <label htmlFor="password" className="block text-xs font-bold text-gray-700 mb-1">
+            <label htmlFor="password" className="block text-xs font-bold text-[var(--kf-mute)] mb-1.5">
               Password
             </label>
             <input
@@ -96,54 +105,59 @@ export default function LoginPage() {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5C00]"
+              className="w-full min-h-[44px] rounded-[10px] border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 text-sm text-[var(--kf-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--kf-peer)]"
             />
           </div>
           {error && (
-            <p role="alert" className="text-xs font-semibold text-red-600">
+            <p role="alert" className="text-xs font-semibold text-[var(--kf-accent-ink)]">
               {error}
             </p>
           )}
           {notice && (
-            <p role="status" className="text-xs font-semibold text-green-700">
+            <p role="status" className="text-xs font-semibold text-[var(--kf-good)]">
               {notice}
             </p>
           )}
           <button
             type="submit"
             disabled={busy}
-            className="w-full bg-[#FF5C00] hover:bg-[#E65200] disabled:opacity-50 text-white text-sm font-bold rounded-lg py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-2"
+            data-variant="accent"
+            className="kf-btn-paper w-full disabled:opacity-50"
           >
             Log in
           </button>
         </form>
 
-        <button
-          type="button"
-          onClick={handleMagicLink}
-          disabled={busy || !email}
-          className="w-full mt-3 border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-bold rounded-lg py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-2"
-        >
-          Email me a magic link
-        </button>
-        <button
-          type="button"
-          onClick={handleGoogle}
-          disabled={busy}
-          className="w-full mt-3 border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-bold rounded-lg py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-2"
-        >
-          Continue with Google
-        </button>
+        <div className="space-y-2.5 pt-2 pb-4">
+          <button
+            type="button"
+            onClick={handleMagicLink}
+            disabled={busy || !email}
+            data-variant="ghost"
+            className="kf-btn-paper w-full text-sm disabled:opacity-50"
+          >
+            Email me a magic link
+          </button>
+          <button
+            type="button"
+            onClick={handleGoogle}
+            disabled={busy}
+            data-variant="ghost"
+            className="kf-btn-paper w-full text-sm disabled:opacity-50"
+          >
+            Continue with Google
+          </button>
+        </div>
 
-        <div className="mt-6 flex justify-between text-xs font-semibold">
-          <a href="/reset-password" className="text-gray-500 hover:text-[#FF5C00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1 rounded">
+        <div className="kf-loan__stub flex justify-between text-xs font-semibold">
+          <a href="/reset-password" className="text-[var(--kf-mute)] hover:text-[var(--kf-ink)]">
             Forgot password?
           </a>
-          <a href="/signup" className="text-[#FF5C00] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5C00] focus-visible:ring-offset-1 rounded">
+          <a href="/signup" className="text-[var(--kf-peer)] hover:underline">
             Create an account
           </a>
         </div>
-      </div>
+      </article>
     </main>
   );
 }

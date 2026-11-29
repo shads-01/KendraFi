@@ -144,7 +144,10 @@ test("Scenario A renders locked CNP negotiation, ZK solvency and settlement from
 
   await page.goto("/");
 
-  // Landing is the default view; switch to the 3-panel Workspace via the header tab.
+  // Bangla is default on landing; switch to EN to verify English labels cleanly.
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+
+  // Switch to the 3-panel Workspace via the header tab.
   await page.getByRole("button", { name: "Workspace", exact: true }).click();
 
   // Scenario A ("01 Rice Restock") executes cleanly and populates live receipt state.

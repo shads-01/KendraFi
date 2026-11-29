@@ -18,7 +18,9 @@ import {
   type ViewId,
 } from "@/data/kendraData";
 import AuthNav from "@/components/AuthNav";
+import { SigningMark } from "@/components/SigningMark";
 import SmoothScroll from "@/components/SmoothScroll";
+import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 const VIEW_INDEX: Record<ViewId, number> = {
   overview: 0,
@@ -30,7 +32,7 @@ export default function HomePage() {
   const [view, setView] = useState<ViewId>("overview");
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
   const [scenario, setScenario] = useState<ScenarioId>("valid");
-  const [lang, setLang] = useState<UiLang>("en");
+  const [lang, setLang] = useState<UiLang>("bn");
   const [executionStep, setExecutionStep] = useState<number>(0);
   const [repaidSweep, setRepaidSweep] = useState<boolean>(false);
   const [isSweeping, setIsSweeping] = useState<boolean>(false);
@@ -50,6 +52,10 @@ export default function HomePage() {
   useEffect(() => {
     return () => clearTimers();
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   useEffect(() => {
     if (!toast) return;
@@ -623,19 +629,12 @@ export default function HomePage() {
 
             <button type="button" className="kf-brand" onClick={() => handleNavigate("overview")}>
               <span className="kf-brand-mark" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                  <polygon
-                    points="12,3.2 20.4,9.3 17.2,19.2 6.8,19.2 3.6,9.3"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinejoin="round"
-                  />
-                  <circle cx="12" cy="3.2" r="2.2" fill="#FFE4D1" />
-                  <circle cx="20.4" cy="9.3" r="1.75" fill="#FFFDF9" />
-                  <circle cx="17.2" cy="19.2" r="1.75" fill="#FFFDF9" />
-                  <circle cx="6.8" cy="19.2" r="1.75" fill="#FFFDF9" />
-                  <circle cx="3.6" cy="9.3" r="1.75" fill="#E8C7B4" />
-                </svg>
+                <SigningMark
+                  variant="seal"
+                  signed={scenario === "blocked" ? 0 : 4}
+                  size={28}
+                  label="KendraFi Seal Mark"
+                />
               </span>
               <span className="kf-brand-text">
                 <strong>
@@ -697,6 +696,8 @@ export default function HomePage() {
 
           {/* Live Protocol Status Cluster */}
           <div className="kf-header-status">
+            <ThemeSwitcher compact />
+
             <div className="kf-mini-seg" role="group" aria-label="Interface language">
               <button
                 type="button"
@@ -718,9 +719,8 @@ export default function HomePage() {
 
             <button
               type="button"
-              className={`kf-fsm-pill is-${currentScenario.tone} ${
-                executionStep > 0 ? "is-running" : ""
-              }`}
+              className={`kf-fsm-pill is-${currentScenario.tone} ${executionStep > 0 ? "is-running" : ""
+                }`}
               onClick={() => handleNavigate("command")}
               title="Open loan workspace"
             >
@@ -817,13 +817,19 @@ export default function HomePage() {
 
       {/* Minimal Sovereign Footer */}
       <footer className="kf-footer">
+        <div className="kf-pat-kantha mb-3" aria-hidden="true" />
         <div className="kf-footer-inner">
-          <span>
-            <strong>KendraFi</strong> · Peer-backed inventory credit &amp; direct supplier payments
+          <span className="inline-flex items-center gap-2.5">
+            <svg width="24" height="32" className="shrink-0" aria-hidden="true">
+              <use href="/sprites/kendrafi-sprite-motifs.svg#m-lantern" />
+            </svg>
+            <span>
+              <strong>KendraFi</strong> · Peer-backed inventory credit &amp; direct supplier payments
+            </span>
           </span>
           <span className="kf-tabular">
             {(isCustomActive ? customReceipt?.txMode : liveReceipts[scenario]?.txMode) ===
-            "LIVE_RPC_BROADCAST"
+              "LIVE_RPC_BROADCAST"
               ? "12.50% APR · 1.68× cash-flow ratio · Base Sepolia Live"
               : lang === "bn"
                 ? "১২.৫০% APR · ১.৬৮× ক্যাশ-ফ্লো অনুপাত · PyEVM সিমুলেশন"

@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-11-28T11:12:34.721397+00:00",
+  "generated_at_utc": "2026-11-29T06:44:32.308483+00:00",
   "all_passed": false,
   "steps": [
     {
@@ -7,47 +7,47 @@
       "command": "F:\\Hackaton\\KendraFi\\.venv\\Scripts\\python.exe -m pytest tests/ --ignore=tests/e2e -q --tb=short",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 90.68,
-      "output_tail": "........................................................................ [ 54%]\n............................................................             [100%]\n132 passed in 87.47s (0:01:27)"
+      "duration_seconds": 71.41,
+      "output_tail": "........................................................................ [ 54%]\n............................................................             [100%]\n132 passed in 67.03s (0:01:07)"
     },
     {
       "name": "MFS 30-Day Lifecycle & Replay Protection Simulator (UTF-8)",
       "command": "F:\\Hackaton\\KendraFi\\.venv\\Scripts\\python.exe scripts/simulate_mfs_lifecycle.py",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 5.73,
-      "output_tail": "\n[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: PARTIALLY_PAID  Paid \u09f3  1,515.41 (3.3%)\n  Day 15: PARTIALLY_PAID  Paid \u09f3 22,731.15 (50.0%)\n  Day 30: REPAID          Paid \u09f3 45,462.33 (100.0%)\n  Final: REPAID \u2014 Yield distributed: \u09f337.37\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1795864080' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: F:\\Hackaton\\KendraFi\\api\\data\\mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 PARTIALLY_PAID \u2192 REPAID \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
+      "duration_seconds": 4.31,
+      "output_tail": "\n[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: PARTIALLY_PAID  Paid \u09f3  1,515.41 (3.3%)\n  Day 15: PARTIALLY_PAID  Paid \u09f3 22,731.15 (50.0%)\n  Day 30: REPAID          Paid \u09f3 45,462.33 (100.0%)\n  Final: REPAID \u2014 Yield distributed: \u09f337.37\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1795934599' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: F:\\Hackaton\\KendraFi\\api\\data\\mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 PARTIALLY_PAID \u2192 REPAID \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
     },
     {
       "name": "MFS 30-Day Lifecycle Simulator (Windows cp1252 Console Guard)",
       "command": "F:\\Hackaton\\KendraFi\\.venv\\Scripts\\python.exe scripts/simulate_mfs_lifecycle.py",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 4.62,
-      "output_tail": "\n[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: PARTIALLY_PAID  Paid \u09f3  1,515.41 (3.3%)\n  Day 15: PARTIALLY_PAID  Paid \u09f3 22,731.15 (50.0%)\n  Day 30: REPAID          Paid \u09f3 45,462.33 (100.0%)\n  Final: REPAID \u2014 Yield distributed: \u09f337.37\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1795864085' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: F:\\Hackaton\\KendraFi\\api\\data\\mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 PARTIALLY_PAID \u2192 REPAID \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
+      "duration_seconds": 4.26,
+      "output_tail": "\n[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: PARTIALLY_PAID  Paid \u09f3  1,515.41 (3.3%)\n  Day 15: PARTIALLY_PAID  Paid \u09f3 22,731.15 (50.0%)\n  Day 30: REPAID          Paid \u09f3 45,462.33 (100.0%)\n  Final: REPAID \u2014 Yield distributed: \u09f337.37\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1795934603' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: F:\\Hackaton\\KendraFi\\api\\data\\mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 PARTIALLY_PAID \u2192 REPAID \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
     },
     {
       "name": "Vitest BFF & RBAC Unit Security Suite",
       "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/vitest/vitest.mjs run --config tests/part4/vitest.unit.config.ts",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 3.34,
-      "output_tail": "RUN  v3.2.7 F:/Hackaton/KendraFi\n\n \u2713 tests/part4/rbac.test.ts (68 tests) 14ms\n \u2713 tests/part4/mfs-simulate-guard.test.ts (2 tests) 12ms\n \u2713 tests/part4/public-routes.test.ts (11 tests) 14ms\n\n Test Files  3 passed (3)\n      Tests  81 passed (81)\n   Start at  17:08:10\n   Duration  2.16s (transform 212ms, setup 0ms, collect 1.23s, tests 40ms, environment 1ms, prepare 2.56s)"
+      "duration_seconds": 3.37,
+      "output_tail": "\u001b[1m\u001b[46m RUN \u001b[49m\u001b[22m \u001b[36mv3.2.7 \u001b[39m\u001b[90mF:/Hackaton/KendraFi\u001b[39m\n\n \u001b[32m\u2713\u001b[39m tests/part4/rbac.test.ts \u001b[2m(\u001b[22m\u001b[2m68 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 22\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m\u2713\u001b[39m tests/part4/mfs-simulate-guard.test.ts \u001b[2m(\u001b[22m\u001b[2m2 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 11\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m\u2713\u001b[39m tests/part4/public-routes.test.ts \u001b[2m(\u001b[22m\u001b[2m11 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 14\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m3 passed\u001b[39m\u001b[22m\u001b[90m (3)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m81 passed\u001b[39m\u001b[22m\u001b[90m (81)\u001b[39m\n\u001b[2m   Start at \u001b[22m 12:43:28\n\u001b[2m   Duration \u001b[22m 1.57s\u001b[2m (transform 280ms, setup 0ms, collect 1.15s, tests 48ms, environment 1ms, prepare 1.23s)\u001b[22m"
     },
     {
       "name": "Prisma Schema Validation",
       "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/prisma/build/index.js validate",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 2.23,
-      "output_tail": "The schema at prisma\\schema.prisma is valid \ud83d\ude80\n\nLoaded Prisma config from prisma.config.ts.\n\nPrisma schema loaded from prisma\\schema.prisma."
+      "duration_seconds": 5.64,
+      "output_tail": "The schema at prisma\\schema.prisma is valid \ud83d\ude80\n\nLoaded Prisma config from prisma.config.ts.\n\nPrisma schema loaded from prisma\\schema.prisma.\n\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\n\u2502  Update available 7.10.1 -> 8.0.0-rc.36                 \u2502\n\u2502                                                         \u2502\n\u2502  This is a major update - please follow the guide at    \u2502\n\u2502  https://pris.ly/d/major-version-upgrade                \u2502\n\u2502                                                         \u2502\n\u2502  Run the following to update                            \u2502\n\u2502    npm i --save-dev prisma@latest                       \u2502\n\u2502    npm i @prisma/client@latest                          \u2502\n\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518"
     },
     {
       "name": "TypeScript Typecheck (tsc --noEmit)",
       "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/typescript/bin/tsc --noEmit",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 3.26,
+      "duration_seconds": 2.4,
       "output_tail": ""
     },
     {
@@ -55,16 +55,16 @@
       "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/eslint/bin/eslint.js src tests/part4 playwright.config.ts",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 6.38,
+      "duration_seconds": 3.43,
       "output_tail": ""
     },
     {
       "name": "Playwright Chromium E2E Suite",
-      "command": "playwright test --isolated-ports api=60362 web=60363",
+      "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/@playwright/test/cli.js test --reporter=list",
       "exit_code": 1,
       "passed": false,
-      "duration_seconds": 244.05,
-      "output_tail": "Isolated Next.js (start) failed to start on 127.0.0.1:60363"
+      "duration_seconds": 41.9,
+      "output_tail": "      - waiting for getByText('[OFFLINE SIMULATION]').first()\n\n\n      11 |   // 2. Navigate to Workspace -> runs real Scenario A against live Next.js + FastAPI\n      12 |   await page.getByRole(\"button\", { name: \"Workspace\", exact: true }).first().click();\n    > 13 |   await expect(page.getByText(\"[OFFLINE SIMULATION]\").first()).toBeVisible({ timeout: 30_000 });\n         |                                                                ^\n      14 |\n      15 |   // 3. Submit custom valid Bangla restock request (25,000 BDT / 15 days)\n      16 |   await page.getByRole(\"button\", { name: /Evaluate Live/i }).click();\n        at F:\\Hackaton\\KendraFi\\tests\\e2e\\full-stack-journey.spec.ts:13:64\n\n    Error Context: test-results\\full-stack-journey-Real-fu-8d650--DSCR-Appeal-2-of-3-Endorse-chromium\\error-context.md\n\n    attachment #2: trace (application/zip) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n    test-results\\full-stack-journey-Real-fu-8d650--DSCR-Appeal-2-of-3-Endorse-chromium\\trace.zip\n    Usage:\n\n        npx playwright show-trace test-results\\full-stack-journey-Real-fu-8d650--DSCR-Appeal-2-of-3-Endorse-chromium\\trace.zip\n\n    \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n  1 failed\n    [chromium] \u203a tests\\e2e\\full-stack-journey.spec.ts:3:5 \u203a Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + 2-of-3 Endorse \n  2 passed (41.1s)"
     }
   ]
 }

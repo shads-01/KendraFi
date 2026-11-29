@@ -23,22 +23,25 @@ export default function AuthNav() {
   }
 
   return (
-    <div className="flex items-center gap-1.5 sm:gap-2 pl-2 sm:pl-3 border-l border-[#DFD5C7]/70 shrink-0">
+    <div className="flex items-center gap-1.5 sm:gap-2 pl-2 sm:pl-3 border-l border-[var(--kf-line)] shrink-0">
       {email ? (
         <>
           <a
             href="/team"
-            className="text-[13px] font-semibold text-[#52423A] hover:text-[#241915] whitespace-nowrap transition-colors"
+            className="inline-flex items-center min-h-[44px] sm:min-h-[36px] text-[13px] font-semibold text-[var(--kf-mute)] hover:text-[var(--kf-ink)] whitespace-nowrap transition-colors"
           >
             Dashboard
           </a>
-          <span className="hidden sm:inline text-xs font-mono text-[#756359] max-w-[120px] truncate" title={email}>
+          <span
+            className="hidden sm:inline text-xs font-mono text-[var(--kf-mute)] max-w-[120px] truncate"
+            title={email}
+          >
             {email}
           </span>
           <button
             type="button"
             onClick={handleSignOut}
-            className="text-[13px] font-semibold text-[#756359] hover:text-[#9E2B3B] whitespace-nowrap transition-colors"
+            className="inline-flex items-center min-h-[44px] sm:min-h-[36px] text-[13px] font-semibold text-[var(--kf-mute)] hover:text-[var(--kf-accent-ink)] whitespace-nowrap transition-colors"
           >
             Sign out
           </button>
@@ -47,13 +50,13 @@ export default function AuthNav() {
         <>
           <a
             href="/login"
-            className="text-[13px] font-medium text-[#52423A] hover:text-[#C0502B] px-1.5 sm:px-2 py-1 whitespace-nowrap transition-colors"
+            className="inline-flex items-center min-h-[44px] sm:min-h-[36px] text-[13px] font-medium text-[var(--kf-mute)] hover:text-[var(--kf-ink)] px-1.5 sm:px-2 whitespace-nowrap transition-colors"
           >
             Log in
           </a>
           <a
             href="/signup"
-            className="text-[13px] font-semibold text-[#C0502B] bg-[#F8EBE4] hover:bg-[#F0DDD2] border border-[#E5C2B3] px-2 sm:px-2.5 py-1 rounded-[7px] whitespace-nowrap transition-colors shadow-2xs"
+            className="inline-flex items-center min-h-[44px] sm:min-h-[36px] text-[13px] font-semibold text-[var(--kf-ink)] bg-[var(--kf-surface-2)] hover:border-[var(--kf-peer)] border border-[var(--kf-line)] px-2.5 sm:px-3 rounded-[8px] whitespace-nowrap transition-colors"
           >
             Sign up
           </a>

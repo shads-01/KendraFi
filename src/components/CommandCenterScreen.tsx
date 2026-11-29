@@ -15,6 +15,7 @@ import {
     type UiLang,
 } from "../data/kendraData";
 import { Icon } from "./Icons";
+import { SigningMark } from "./SigningMark";
 import { StackedBarChart, type BarRow, type LegendItem } from "./StackedBarChart";
 
 interface CommandCenterScreenProps {
@@ -185,7 +186,41 @@ export function CommandCenterScreen({
     const [voiceGender, setVoiceGender] = useState<"female" | "male">("female");
     const [isPlayingVoice, setIsPlayingVoice] = useState(false);
     const [voiceTimer, setVoiceTimer] = useState(active.merchant.voiceDuration);
+    const [customErrorShake, setCustomErrorShake] = useState(false);
+    const [endorsedId, setEndorsedId] = useState<string | null>(null);
+    const [holdPct, setHoldPct] = useState(0);
+    const [holdApproved, setHoldApproved] = useState(false);
+    const holdTimerRef = useRef<number | null>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
+
+    const stopHold = (completed = false) => {
+        if (holdTimerRef.current !== null) {
+            window.clearInterval(holdTimerRef.current);
+            holdTimerRef.current = null;
+        }
+        if (!completed) setHoldPct(0);
+    };
+
+    const startHold = () => {
+        if (holdApproved || holdTimerRef.current !== null) return;
+        const t0 = performance.now();
+        holdTimerRef.current = window.setInterval(() => {
+            const pctVal = Math.min(100, ((performance.now() - t0) / 1200) * 100);
+            setHoldPct(pctVal);
+            if (pctVal >= 100) {
+                stopHold(true);
+                setHoldApproved(true);
+                onRunRepaySweep();
+            }
+        }, 30);
+    };
+
+    useEffect(() => {
+        setHoldApproved(false);
+        setHoldPct(0);
+        setEndorsedId(null);
+        return () => stopHold(false);
+    }, [scenario, activeFacilityId]);
 
     // Keep selected node synced cleanly on scenario change
     useEffect(() => {
@@ -474,12 +509,11 @@ export function CommandCenterScreen({
                                 ? isBn
                                     ? "যাচাই চলছে…"
                                     : "Running checks…"
-                                : `${active.latencyMs.toFixed(1)} ms · ${
-                                    txMode === "LIVE_RPC_BROADCAST"
-                                        ? "Base Sepolia Live"
-                                        : isBn
-                                          ? "PyEVM সিমুলেশন"
-                                          : "PyEVM Sim"
+                                : `${active.latencyMs.toFixed(1)} ms · ${txMode === "LIVE_RPC_BROADCAST"
+                                    ? "Base Sepolia Live"
+                                    : isBn
+                                        ? "PyEVM সিমুলেশন"
+                                        : "PyEVM Sim"
                                 }`}
                         </span>
                         <button
@@ -529,6 +563,7 @@ export function CommandCenterScreen({
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
+                            <span className="kf-stage-num kf-tabular">Step 1 · Borrower Request</span>
                             <h2 className="kf-stage-title">
                                 {active.merchant.name} <span className="kf-bn">· {active.merchant.nameBn}</span>
                             </h2>
@@ -760,11 +795,33 @@ export function CommandCenterScreen({
                                 </button>
                                 <button
                                     type="button"
-                                    className="kf-btn kf-btn--brand kf-btn--sm"
-                                    disabled={isExecuting || !customText.trim()}
-                                    onClick={() => onRunCustomRequest({ customText, borrowerAgentId: "AGT-01" })}
+                                    className={`kf-btn kf-btn--brand kf-btn--sm kf-btn--ripple ${customErrorShake ? "is-error" : ""}`}
+                                    aria-busy={isExecuting}
+                                    disabled={isExecuting}
+                                    onClick={() => {
+                                        if (customText.trim().length < 5) {
+                                            setCustomErrorShake(true);
+                                            setMicNote(
+                                                isBn
+                                                    ? "অন্তত ৫ অক্ষরের একটি অনুরোধ লিখুন।"
+                                                    : "Enter at least 5 characters for live audit.",
+                                            );
+                                            window.setTimeout(() => setCustomErrorShake(false), 460);
+                                            return;
+                                        }
+                                        setMicNote("");
+                                        onRunCustomRequest({ customText, borrowerAgentId: "AGT-01" });
+                                    }}
                                 >
-                                    <Icon name="bolt" size={14} />
+                                    {isExecuting ? (
+                                        <span className="kf-coin-spin" aria-hidden="true" />
+                                    ) : isCustomActive && !isLiveBlocked ? (
+                                        <svg className="kf-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path className="kf-draw" d="M5 12.5l4.5 4.5L19 7.5" />
+                                        </svg>
+                                    ) : (
+                                        <Icon name="bolt" size={14} />
+                                    )}
                                     <span>{isBn ? "লাইভ যাচাই করুন" : "Evaluate Live"}</span>
                                 </button>
                             </div>
@@ -812,8 +869,8 @@ export function CommandCenterScreen({
                                             ? "দৈনিক বিক্রি ও স্ক্যান রসিদ লুকান"
                                             : "Hide daily sales & invoice text"
                                         : isBn
-                                          ? "দৈনিক বিক্রি ও স্ক্যান রসিদ দেখুন"
-                                          : "Show daily sales & invoice text"}
+                                            ? "দৈনিক বিক্রি ও স্ক্যান রসিদ দেখুন"
+                                            : "Show daily sales & invoice text"}
                                 </span>
                             </span>
                             <Icon name="chevronDown" size={16} className={showRawOcr ? "kf-rot-180" : ""} />
@@ -838,11 +895,20 @@ export function CommandCenterScreen({
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
+                            <span className="kf-stage-num kf-tabular">Step 2 · Peer Backing</span>
                             <h2 className="kf-stage-title">5-Shop Group Guarantee</h2>
                         </div>
-                        <span className={`kf-badge kf-badge--${active.tone}`}>
-                            {active.quorum.coveragePct}% Backed
-                        </span>
+                        <div className="flex items-center gap-2">
+                            <SigningMark
+                                variant="chain"
+                                signed={isLiveBlocked ? 0 : 4}
+                                size={36}
+                                label="5-shop guarantee chain indicator"
+                            />
+                            <span className={`kf-badge kf-badge--${active.tone}`}>
+                                {active.quorum.coveragePct}% Backed
+                            </span>
+                        </div>
                     </header>
 
                     <div
@@ -880,7 +946,10 @@ export function CommandCenterScreen({
                     </div>
 
                     {arenaTab === "pentagon" && (
-                        <div className="kf-arena-body">
+                        <div
+                            className="kf-arena-body kf-wm kf-wm--hub kf-wm-drift"
+                            style={{ "--wm-o": 0.045, "--wm-size": "240px" } as React.CSSProperties}
+                        >
                             {/* Interactive SVG Pentagon */}
                             <div className="kf-pentagon-stage">
                                 <svg viewBox="0 0 100 100" className="kf-pentagon-svg" aria-hidden="true">
@@ -889,11 +958,11 @@ export function CommandCenterScreen({
                                         points="50,14 84,38 72,76 28,76 16,38"
                                         fill={
                                             scenario === "blocked"
-                                                ? "rgba(158, 43, 59, 0.04)"
-                                                : "rgba(54, 83, 165, 0.045)"
+                                                ? "color-mix(in srgb, var(--kf-accent) 7%, transparent)"
+                                                : "color-mix(in srgb, var(--kf-peer) 7%, transparent)"
                                         }
-                                        stroke="#C5B6A3"
-                                        strokeWidth="0.65"
+                                        stroke="var(--kf-line)"
+                                        strokeWidth="0.7"
                                     />
 
                                     {/* Active Cosigning Chords (AGT-01 <-> AGT-04, AGT-02, AGT-03) */}
@@ -907,7 +976,7 @@ export function CommandCenterScreen({
                                                 y1="38"
                                                 x2="84"
                                                 y2="38"
-                                                stroke="#C5D1F0"
+                                                stroke="var(--kf-peer)"
                                                 strokeWidth="0.65"
                                                 strokeDasharray="2 2"
                                             />
@@ -916,7 +985,7 @@ export function CommandCenterScreen({
                                                 y1="38"
                                                 x2="72"
                                                 y2="76"
-                                                stroke="#C5D1F0"
+                                                stroke="var(--kf-peer)"
                                                 strokeWidth="0.65"
                                                 strokeDasharray="2 2"
                                             />
@@ -927,7 +996,7 @@ export function CommandCenterScreen({
                                             y1="76"
                                             x2="50"
                                             y2="48"
-                                            stroke="#9E2B3B"
+                                            stroke="var(--kf-accent)"
                                             strokeWidth="1"
                                             strokeDasharray="2.5 2.5"
                                         />
@@ -1182,8 +1251,8 @@ export function CommandCenterScreen({
                                                     ? "আনলক + ১% ফলন"
                                                     : "Unlocked + Yield Paid"
                                                 : isBn
-                                                  ? "৪০% / ৩৫% / ২৫% লক"
-                                                  : "40% / 35% / 25% Locked"}
+                                                    ? "৪০% / ৩৫% / ২৫% লক"
+                                                    : "40% / 35% / 25% Locked"}
                                         </strong>
                                     </span>
                                 </span>
@@ -1202,8 +1271,8 @@ export function CommandCenterScreen({
                                             {repaidSweep
                                                 ? `→ +৳${((grossRepayment * 0.4 * 0.01 * displayedTenor) / 365).toFixed(2)}`
                                                 : isBn
-                                                  ? "লকড"
-                                                  : "locked"}
+                                                    ? "লকড"
+                                                    : "locked"}
                                         </dd>
                                     </div>
                                     <div>
@@ -1213,8 +1282,8 @@ export function CommandCenterScreen({
                                             {repaidSweep
                                                 ? `→ +৳${((grossRepayment * 0.35 * 0.01 * displayedTenor) / 365).toFixed(2)}`
                                                 : isBn
-                                                  ? "লকড"
-                                                  : "locked"}
+                                                    ? "লকড"
+                                                    : "locked"}
                                         </dd>
                                     </div>
                                     <div>
@@ -1224,8 +1293,8 @@ export function CommandCenterScreen({
                                             {repaidSweep
                                                 ? `→ +৳${((grossRepayment * 0.25 * 0.01 * displayedTenor) / 365).toFixed(2)}`
                                                 : isBn
-                                                  ? "লকড"
-                                                  : "locked"}
+                                                    ? "লকড"
+                                                    : "locked"}
                                         </dd>
                                     </div>
                                 </dl>
@@ -1240,6 +1309,9 @@ export function CommandCenterScreen({
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
+                            <span className="kf-stage-num kf-tabular">
+                                {isBn ? "ধাপ ৩ · নিরাপত্তা ও পরিশোধ" : "Step 3 · Safety & Payment"}
+                            </span>
                             <h2 className="kf-stage-title">
                                 {isBn ? "যাচাই ও পাইকার পরিশোধ" : "Verification & Supplier Payout"}
                             </h2>
@@ -1269,65 +1341,71 @@ export function CommandCenterScreen({
                     </div>
 
                     {receiptView === "shopkeeper" ? (
-                        <div className={`kf-shopkeeper-receipt is-${effectiveTone}`}>
-                            <div className="kf-shop-receipt-head">
-                                <strong>
+                        <article className="kf-receipt kf-m-print">
+                            <span
+                                className="kf-stamp"
+                                data-tone={isLiveBlocked ? "bad" : "good"}
+                            >
+                                {isLiveBlocked ? "Blocked" : "Paid"}
+                            </span>
+                            <h3>
+                                {isLiveBlocked
+                                    ? isBn
+                                        ? "নিরাপদ সুরক্ষা — কোনো টাকা পাঠানো হয়নি"
+                                        : "Safely Stopped — ৳0 Left the Vault"
+                                    : isBn
+                                        ? "অনুমোদিত — সরাসরি পাইকারের কাছে পরিশোধ"
+                                        : "Approved — Paid Straight to Wholesaler"}
+                            </h3>
+                            <p className="text-[13px] opacity-75 mb-2 kf-num">
+                                {displayedTenor} {isBn ? "দিনের মেয়াদ" : "days"} · {displayedSupplier.split(" (")[0]}
+                            </p>
+                            <div className="kf-row">
+                                <span>{isBn ? "মালামালের মূল্য" : "Stock you requested"}</span>
+                                <span className="kf-num">৳{displayedPrincipal.toLocaleString()}</span>
+                            </div>
+                            <div className="kf-row">
+                                <span>{isBn ? "দৈনিক কিস্তি" : "Daily auto-collection"}</span>
+                                <span className="kf-num">
                                     {isLiveBlocked
-                                        ? isBn
-                                            ? "নিরাপদ সুরক্ষা — কোনো টাকা পাঠানো হয়নি"
-                                            : "Safely Stopped — ৳0 Left the Vault"
-                                        : isBn
-                                            ? "অনুমোদিত — সরাসরি পাইকারের কাছে পরিশোধ"
-                                            : "Approved — Paid Straight to Wholesaler"}
-                                </strong>
-                                <span className="kf-tabular">
-                                    {displayedTenor} {isBn ? "দিনের মেয়াদ" : "days"}
+                                        ? "৳0.00"
+                                        : `৳${(grossRepayment / Math.max(1, displayedTenor)).toFixed(2)} / ${isBn ? "দিন" : "day"}`}
                                 </span>
                             </div>
-                            <dl className="kf-kv-list">
-                                <div>
-                                    <dt>{isBn ? "মালামালের মূল্য" : "Stock you requested"}</dt>
-                                    <dd className="kf-tabular">৳{displayedPrincipal.toLocaleString()}</dd>
-                                </div>
-                                <div>
-                                    <dt>{isBn ? "পাইকারকে প্রদান" : "Sent straight to supplier"}</dt>
-                                    <dd className="kf-tabular kf-text-valid">
-                                        ৳{netSupplierPayout.toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{isBn ? "দৈনিক কিস্তি" : "Daily auto-collection"}</dt>
-                                    <dd className="kf-tabular">
-                                        {isLiveBlocked
-                                            ? "৳0.00"
-                                            : `৳${(grossRepayment / Math.max(1, displayedTenor)).toFixed(2)} / ${isBn ? "দিন" : "day"}`}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{isBn ? "প্রতিবেশী জামিন ভাগ" : "Neighbor guarantee split"}</dt>
-                                    <dd className="kf-tabular">
-                                        {isLiveBlocked
-                                            ? isBn
-                                                ? "প্রয়োজন হয়নি (বাতিল)"
-                                                : "0% (Safely halted)"
-                                            : isBn
-                                                ? "নাসরিন ৪০% · ফাতেমা ৩৫% · কামাল ২৫%"
-                                                : "Nasrin 40% · Fatema 35% · Kamal 25%"}
-                                    </dd>
-                                </div>
-                            </dl>
+                            <div className="kf-row">
+                                <span>{isBn ? "প্রতিবেশী জামিন ভাগ" : "Neighbor guarantee split"}</span>
+                                <span className="kf-num">
+                                    {isLiveBlocked
+                                        ? isBn
+                                            ? "প্রয়োজন হয়নি (বাতিল)"
+                                            : "0% (Safely halted)"
+                                        : isBn
+                                            ? "নাসরিন ৪০% · ফাতেমা ৩৫% · কামাল ২৫%"
+                                            : "Nasrin 40% · Fatema 35% · Kamal 25%"}
+                                </span>
+                            </div>
+                            <div className="kf-receipt__total">
+                                <span>{isBn ? "পাইকারকে প্রদান" : "Sent straight to supplier"}</span>
+                                <span className="kf-num">
+                                    ৳{netSupplierPayout.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                </span>
+                            </div>
                             {currentReceipt?.interceptReason && (
-                                <p className="kf-shop-note">{currentReceipt.interceptReason}</p>
+                                <p className="mt-2 text-xs font-semibold text-[#9E2B3B]">
+                                    {currentReceipt.interceptReason}
+                                </p>
                             )}
                             <button
                                 type="button"
-                                className="kf-btn kf-btn--secondary kf-btn--sm"
+                                className="kf-btn-paper mt-3 w-full text-[13px]"
+                                data-variant="ghost"
+                                style={{ color: "#2A1B17", borderColor: "#C5B6A3" }}
                                 onClick={downloadShopkeeperVoucher}
                             >
                                 <Icon name="fileText" size={14} />
                                 <span>{isBn ? "দোকানদার রসিদ ডাউনলোড করুন" : "Download Shopkeeper Receipt (.txt)"}</span>
                             </button>
-                        </div>
+                        </article>
                     ) : (
                         <>
                             {/* Conditional Security Quarantine / Monsoon / Live Error Alert */}
@@ -1341,8 +1419,8 @@ export function CommandCenterScreen({
                                                     ? "নিরাপত্তা ও ঝুঁকি সুরক্ষা সক্রিয়"
                                                     : "Safety & Risk Guard Triggered"
                                                 : isBn
-                                                  ? "সিনারিও সতর্কবার্তা"
-                                                  : "Scenario Execution Notice"}
+                                                    ? "সিনারিও সতর্কবার্তা"
+                                                    : "Scenario Execution Notice"}
                                         </strong>
                                         <p>
                                             {currentReceipt?.interceptReason ||
@@ -1400,8 +1478,8 @@ export function CommandCenterScreen({
                                                     ? "অন-চেইন ইনভয়েস আইডি"
                                                     : "On-chain invoice ID"
                                                 : isBn
-                                                  ? "সুবিধা লেজার আইডি"
-                                                  : "Facility ledger ID"}
+                                                    ? "সুবিধা লেজার আইডি"
+                                                    : "Facility ledger ID"}
                                         </span>
                                         <strong className="kf-tabular">{currentReceipt.facilityId}</strong>
                                     </div>
@@ -1451,8 +1529,8 @@ export function CommandCenterScreen({
                                                             ? "স্থানীয় PyEVM যাচাই চালান"
                                                             : "Run check (Offline PyEVM Simulation)"
                                                         : isBn
-                                                          ? "অফলাইন PyEVM ও SQLite সিমুলেশন"
-                                                          : "Offline PyEVM Simulation · Local verification"}
+                                                            ? "অফলাইন PyEVM ও SQLite সিমুলেশন"
+                                                            : "Offline PyEVM Simulation · Local verification"}
                                         </small>
                                     </div>
                                     <strong className="kf-tabular">
@@ -1464,22 +1542,27 @@ export function CommandCenterScreen({
                                 </div>
                             </div>
 
-                            {/* Compact 2x2 Safety Gate Summary (Auto-expands on blocks/warnings or toggle) */}
+                            {/* Compact 2x2 Safety Gate Summary (Crisp non-truncating chips + status seal) */}
                             {(!isLiveBlocked && scenario === "valid" && !showFirewallDetails) ? (
                                 <div>
                                     <div className="kf-compact-checks" aria-label="Zero-trust firewall summary">
                                         {active.firewall.map((gate) => {
-                                            const shortGateLabel =
-                                                gate.tier === "Step 1"
-                                                    ? isBn ? "চালান যাচাই" : "Invoice"
-                                                    : gate.tier === "Step 2"
-                                                        ? isBn ? "পাইকার KYB" : "Supplier KYB"
-                                                        : gate.tier === "Step 3"
+                                            const chipLabel =
+                                                gate.tier === "Tier 0" || gate.tier === "Step 1"
+                                                    ? isBn ? "চালান" : "Invoice"
+                                                    : gate.tier === "Tier 1" || gate.tier === "Step 2"
+                                                        ? isBn ? "সরবরাহকারী" : "Supplier"
+                                                        : gate.tier === "Tier 2" || gate.tier === "Step 3"
                                                             ? isBn ? "নগদ আয়" : "Cash-flow"
-                                                            : isBn ? "জামিন স্বাক্ষর" : "Co-signing";
+                                                            : isBn ? "জামিন" : "Co-sign";
                                             return (
                                                 <div key={gate.tier} className={`kf-compact-check-chip is-${gate.status}`}>
-                                                    <strong>{shortGateLabel}</strong>
+                                                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                                                        <svg width="16" height="16" className="shrink-0" aria-hidden="true">
+                                                            <use href="/sprites/kendrafi-sprite-status.svg#st-approved" />
+                                                        </svg>
+                                                        <strong>{chipLabel}</strong>
+                                                    </span>
                                                     <span>{gate.badge}</span>
                                                 </div>
                                             );
@@ -1488,7 +1571,7 @@ export function CommandCenterScreen({
                                     <button
                                         type="button"
                                         className="kf-drawer-toggle"
-                                        style={{ marginTop: "4px" }}
+                                        style={{ marginTop: "6px" }}
                                         onClick={() => setShowFirewallDetails(true)}
                                     >
                                         <span>{isBn ? "৪টি নিরাপত্তা ধাপের বিবরণ দেখুন" : "Inspect 4 safety gate details"}</span>
@@ -1584,16 +1667,44 @@ export function CommandCenterScreen({
                         </div>
                     )}
 
-                    {/* Live MFS Installment Credit Servicing Ledger */}
+                    {/* Live MFS Installment Credit Servicing Ledger (Ruled Khata + 30-day Strip) */}
                     {!isLiveBlocked && activeLedger && (
-                        <div className="kf-custom-composer" aria-label="Persistent MFS installment ledger">
+                        <div
+                            className="kf-custom-composer kf-wm kf-wm--ledger"
+                            style={{ "--wm-o": 0.3 } as React.CSSProperties}
+                            aria-label="Persistent MFS installment ledger"
+                        >
                             <div className="kf-custom-top">
-                                <span className="kf-meta-label">
+                                <span className="kf-meta-label inline-flex items-center gap-1.5">
+                                    <svg width="20" height="20" className="kf-m-float" aria-hidden="true">
+                                        <use href="/sprites/kendrafi-sprite-motifs.svg#m-coins" />
+                                    </svg>
                                     {isBn ? "দৈনিক MFS কিস্তি খাতা (SQLite)" : "MFS Credit Servicing Ledger"}
                                 </span>
                                 <span className="kf-badge kf-badge--info kf-tabular">
                                     {activeLedger.status} · {activeLedger.installments_count} pmt
                                 </span>
+                            </div>
+                            {/* 30-Day Repayment Tick Strip */}
+                            <div
+                                className="flex items-center gap-[3px] my-2"
+                                aria-label={`${activeLedger.installments_count} of 30 daily installments recorded`}
+                            >
+                                {Array.from({ length: 30 }, (_, dayIdx) => {
+                                    const filled = dayIdx < activeLedger.installments_count;
+                                    const isNext = dayIdx === activeLedger.installments_count;
+                                    return (
+                                        <span
+                                            key={dayIdx}
+                                            className={`h-3 flex-1 rounded-[2px] ${filled
+                                                ? "bg-[var(--kf-good)]"
+                                                : isNext
+                                                    ? "bg-[var(--kf-accent)]"
+                                                    : "border border-[var(--kf-line)] bg-transparent"
+                                                }`}
+                                        />
+                                    );
+                                })}
                             </div>
                             <dl className="kf-kv-list">
                                 <div>
@@ -1731,9 +1842,10 @@ export function CommandCenterScreen({
                                             <button
                                                 key={peer.id}
                                                 type="button"
-                                                className="kf-btn kf-btn--secondary kf-btn--sm"
+                                                className={`kf-btn kf-btn--secondary kf-btn--sm kf-btn--stamp ${endorsedId === peer.id ? "is-done" : ""}`}
                                                 disabled={isAppealing}
                                                 onClick={async () => {
+                                                    setEndorsedId(peer.id);
                                                     setIsAppealing(true);
                                                     await onEndorseAppeal({
                                                         appealId: activeAppeal.appeal_id,
@@ -1768,7 +1880,7 @@ export function CommandCenterScreen({
                                 {onRecordMfsInstallment && (
                                     <button
                                         type="button"
-                                        className="kf-btn kf-btn--secondary kf-btn--full"
+                                        className="kf-btn kf-btn--secondary kf-btn--full kf-btn--ripple"
                                         disabled={isExecuting || isSweeping || (activeLedger?.remaining_bdt ?? 1) <= 0}
                                         onClick={() =>
                                             onRecordMfsInstallment(
@@ -1787,7 +1899,7 @@ export function CommandCenterScreen({
                                 )}
                                 <button
                                     type="button"
-                                    className="kf-btn kf-btn--primary kf-btn--full"
+                                    className="kf-btn kf-btn--primary kf-btn--full kf-btn--ripple"
                                     disabled={isExecuting || isSweeping}
                                     onClick={onRunRepaySweep}
                                 >
@@ -1804,6 +1916,45 @@ export function CommandCenterScreen({
                                                 Run <em className="kf-btn-word">30-day repayment</em>
                                             </>
                                         )}
+                                    </span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`kf-btn kf-btn--secondary kf-btn--full kf-btn--hold kf-btn--swap ${holdApproved ? "is-done" : ""}`}
+                                    style={{ "--hold-pct": `${holdPct.toFixed(1)}%` } as React.CSSProperties}
+                                    disabled={isExecuting || isSweeping}
+                                    aria-label={isBn ? "১.২ সেকেন্ড চেপে ধরে ৳৪৫,০০০ অনুমোদন" : "Hold 1.2s to approve ৳45,000"}
+                                    onPointerDown={startHold}
+                                    onPointerUp={() => stopHold(false)}
+                                    onPointerLeave={() => stopHold(false)}
+                                    onPointerCancel={() => stopHold(false)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === " " && !e.repeat) {
+                                            e.preventDefault();
+                                            startHold();
+                                        }
+                                    }}
+                                    onKeyUp={(e) => {
+                                        if (e.key === " ") {
+                                            e.preventDefault();
+                                            stopHold(false);
+                                        }
+                                    }}
+                                >
+                                    <span className="kf-hold-bar" aria-hidden="true" />
+                                    <span className="l1">
+                                        <Icon name="shield" size={15} />
+                                        <span>
+                                            {isBn
+                                                ? "চেপে ধরে ৳৪৫,০০০ অনুমোদন করুন (১.২ সে.)"
+                                                : "Hold 1.2s to approve ৳45,000"}
+                                        </span>
+                                    </span>
+                                    <span className="l2">
+                                        <svg className="kf-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path className="kf-draw" d="M5 12.5l4.5 4.5L19 7.5" />
+                                        </svg>
+                                        <span>{isBn ? "অনুমোদিত" : "Approved"}</span>
                                     </span>
                                 </button>
                             </>
@@ -1876,6 +2027,20 @@ export function CommandCenterScreen({
                         </button>
                         {showSigners && (
                             <div className="kf-signer-list">
+                                <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 mb-2">
+                                    <SigningMark
+                                        variant="tip"
+                                        signed={isLiveBlocked ? 0 : 4}
+                                        size={135}
+                                        label="Tipsahi peer signatures"
+                                    />
+                                    <SigningMark
+                                        variant="tally"
+                                        signed={isLiveBlocked ? 0 : 4}
+                                        size={46}
+                                        label="Khata tally count"
+                                    />
+                                </div>
                                 {displayedSigners.map((s) => (
                                     <div key={s.agentId} className="kf-signer-item">
                                         <div className="kf-signer-top">

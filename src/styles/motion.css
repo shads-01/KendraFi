@@ -1,0 +1,332 @@
+/* KendraFi Tactile Paper & Stamp Motion System (Complete Update Ui-UX v2 Set) */
+
+@keyframes kfMarch {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+@keyframes kfOrbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kfLivePulse {
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--kf-good) 50%, transparent);
+  }
+
+  50% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@keyframes kfReceiptPrint {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kfStampDrop {
+  0% {
+    opacity: 0;
+    transform: scale(1.38) rotate(-14deg);
+  }
+
+  70% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-7deg);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-8deg);
+  }
+}
+@keyframes kfStampBurst {
+  0% { transform: scale(0.55); opacity: 0.72; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+
+@keyframes kfButtonSheen {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+
+  45%,
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+@keyframes kfFloat {
+
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes kfFlicker {
+  0%, 100% { opacity: 0.16; transform: scale(1); }
+  50% { opacity: 0.30; transform: scale(1.07); }
+}
+
+@keyframes kfRippleBurst {
+  0% {
+    transform: scale(0.2);
+    opacity: 0.5;
+  }
+
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+@keyframes kfRise {
+  0% { opacity: 0; transform: translateY(14px) scale(0.985); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes kfRail {
+  0% { clip-path: inset(0 100% 0 0); opacity: 0.35; }
+  100% { clip-path: inset(0 0 0 0); opacity: 1; }
+}
+@keyframes kfShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+@keyframes kfSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes kfDraw {
+  0% { stroke-dashoffset: 32; }
+  100% { stroke-dashoffset: 0; }
+}
+@keyframes kfWmDrift {
+  to { transform: rotate(360deg); }
+}
+
+.kf-m-lift {
+  transition: transform 0.24s var(--ease-out-expo), box-shadow 0.24s var(--ease-out-expo);
+}
+
+/* Interactive 3D Pointer Tilt (reads optional --rx / --ry pointer CSS vars with hover fallback) */
+.kf-m-lift:hover {
+  transform: translateY(-3px);
+}
+
+.kf-m-tilt {
+  transition: transform 0.24s var(--ease-out-expo), box-shadow 0.24s var(--ease-out-expo);
+  transform-style: preserve-3d;
+}
+
+.kf-m-tilt:hover {
+  transform: perspective(760px) rotateX(var(--rx, 1.5deg)) rotateY(var(--ry, -1.5deg)) translateY(-3px);
+}
+
+.kf-m-march { animation: kfMarch 2.2s linear infinite; }
+.kf-m-orbit { animation: kfOrbit 36s linear infinite; }
+.kf-m-live { animation: kfLivePulse 2.4s ease-in-out infinite; }
+.kf-m-print { animation: kfReceiptPrint 0.35s var(--ease-out-expo) both; }
+.kf-m-rise { animation: kfRise 0.48s var(--ease-out-expo) var(--d, 0s) both; }
+.kf-m-rail { animation: kfRail 0.55s var(--ease-out-expo) both; }
+.kf-m-stamp .kf-stamp { animation: kfStampDrop 0.42s var(--ease-out-expo) both; }
+.kf-m-float { animation: kfFloat 3.8s ease-in-out infinite; }
+.kf-m-flicker { animation: kfFlicker 2.8s ease-in-out infinite; transform-origin: center; }
+
+.kf-m-orbit {
+  animation: kfOrbit 36s linear infinite;
+}
+
+.kf-m-live {
+  animation: kfLivePulse 2.4s ease-in-out infinite;
+}
+
+.kf-m-print {
+  animation: kfReceiptPrint 0.35s var(--ease-out-expo) both;
+}
+
+.kf-m-stamp .kf-stamp {
+  animation: kfStampDrop 0.4s var(--ease-out-expo) both;
+}
+
+.kf-m-float {
+  animation: kfFloat 3.8s ease-in-out infinite;
+}
+
+.kf-m-flicker {
+  animation: kfFlicker 2.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.kf-wm-drift::after {
+  animation: kfWmDrift 120s linear infinite;
+}
+
+/* Signature CTA Button Interactions (Go, Shine, Ripple, Stamp, Hold, Coin-Load, Shake, Swap) */
+.kf-btn--go svg {
+  transition: transform 0.2s var(--ease-out-expo);
+}
+
+.kf-btn--go:hover svg {
+  transform: translateX(3px);
+}
+
+.kf-btn--shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.kf-btn--shine::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.26), transparent);
+  animation: kfButtonSheen 4.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.kf-btn--ripple {
+  position: relative;
+  overflow: hidden;
+}
+
+.kf-btn--ripple:active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  animation: kfRippleBurst 0.45s var(--ease-out-expo) forwards;
+  pointer-events: none;
+}
+
+.kf-btn--stamp {
+  position: relative;
+  transition: transform 0.14s var(--ease-out-expo);
+}
+.kf-btn--stamp.is-done::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 2px solid var(--kf-good);
+  animation: kfStampBurst 0.52s var(--ease-out-expo) forwards;
+  pointer-events: none;
+}
+
+.kf-btn--stamp:active {
+  transform: scale(0.95);
+}
+
+.kf-btn--hold {
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+}
+
+.kf-btn--hold .kf-hold-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--hold-pct, 0%);
+  background: color-mix(in srgb, var(--kf-gold) 36%, transparent);
+  transition: width 0.06s linear;
+  pointer-events: none;
+}
+
+.kf-btn--swap {
+  position: relative;
+}
+.kf-btn--swap .l1,
+.kf-btn--swap .l2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 0.22s var(--ease-out-expo), transform 0.22s var(--ease-out-expo);
+}
+.kf-btn--swap .l2 {
+  position: absolute;
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+.kf-btn--swap.is-done .l1 {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+}
+.kf-btn--swap.is-done .l2 {
+  position: static;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.kf-btn.is-error {
+  animation: kfShake 0.42s ease-in-out both;
+  border-color: var(--kf-accent) !important;
+}
+
+.kf-coin-spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: kfSpin 0.72s linear infinite;
+}
+
+.kf-draw {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 0;
+  animation: kfDraw 0.42s var(--ease-out-expo) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .kf-m-march,
+  .kf-m-orbit,
+  .kf-m-live,
+  .kf-m-print,
+  .kf-m-rise,
+  .kf-m-rail,
+  .kf-m-stamp .kf-stamp,
+  .kf-m-float,
+  .kf-m-flicker,
+  .kf-wm-drift::after,
+  .kf-btn.is-error,
+  .kf-coin-spin,
+  .kf-draw,
+  .kf-btn--shine::after,
+  .kf-btn--ripple:active::after,
+  .kf-btn--stamp.is-done::after {
+    animation: none !important;
+  }
+
+  .kf-m-lift:hover,
+  .kf-m-tilt:hover,
+  .kf-btn--go:hover svg {
+    transform: none !important;
+  }
+}

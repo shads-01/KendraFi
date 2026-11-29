@@ -1,11 +1,8 @@
 import { redirect } from "next/navigation";
 import { getAuthContext } from "@/lib/auth-context";
 import TeamClient from "./TeamClient";
+import { SigningMark } from "@/components/SigningMark";
 
-// Team management (Part 4, Task 4): members table + invite / role change /
-// remove / transfer / leave. Middleware already redirects signed-out users to
-// /login; this fail-closed re-check covers direct RSC renders. The endpoints
-// remain the authorization source of truth — the UI only hides controls.
 export default async function TeamPage({
   searchParams,
 }: {
@@ -16,13 +13,16 @@ export default async function TeamPage({
   const { invite_token: inviteToken } = await searchParams;
 
   return (
-    <main className="min-h-screen bg-[#F4F5F7] p-6">
+    <main className="min-h-screen bg-[var(--kf-bg)] text-[var(--kf-ink)] p-6">
       <div className="mx-auto w-full max-w-3xl">
-        <header className="flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="text-lg font-extrabold text-gray-900">Team</h1>
-          <p className="text-xs font-semibold text-gray-500">
-            {ctx.organization.name} ·{" "}
-            <span className="inline-block text-xs font-bold text-white bg-[#FF5C00] rounded-full px-3 py-1">
+        <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--kf-line)]">
+          <div className="flex items-center gap-3">
+            <SigningMark variant="seal" signed={4} size={36} label="KendraFi seal mark" />
+            <h1 className="text-xl font-extrabold font-display text-[var(--kf-ink)]">Team</h1>
+          </div>
+          <p className="text-xs font-semibold text-[var(--kf-mute)] flex items-center gap-2">
+            <span>{ctx.organization.name}</span>
+            <span className="inline-block text-xs font-bold text-[var(--kf-on-accent)] bg-[var(--kf-act)] rounded-full px-3 py-1">
               {ctx.role}
             </span>
           </p>

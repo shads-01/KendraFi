@@ -33,6 +33,8 @@ export default function HomePage() {
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
   const [scenario, setScenario] = useState<ScenarioId>("valid");
   const [lang, setLang] = useState<UiLang>("bn");
+  const [langSwitching, setLangSwitching] = useState<boolean>(false);
+  const langTimerRef = useRef<number | null>(null);
   const [executionStep, setExecutionStep] = useState<number>(0);
   const [repaidSweep, setRepaidSweep] = useState<boolean>(false);
   const [isSweeping, setIsSweeping] = useState<boolean>(false);
@@ -56,6 +58,17 @@ export default function HomePage() {
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  const handleLanguageChange = (next: UiLang) => {
+    if (next === lang) return;
+    if (langTimerRef.current !== null) window.clearTimeout(langTimerRef.current);
+    setLangSwitching(true);
+    setLang(next);
+    langTimerRef.current = window.setTimeout(() => {
+      setLangSwitching(false);
+      langTimerRef.current = null;
+    }, 130);
+  };
 
   useEffect(() => {
     if (!toast) return;
@@ -612,7 +625,7 @@ export default function HomePage() {
                 : "Flood relief active";
 
   return (
-    <div className="kf-shell">
+    <div className="kf-shell" data-lang-switching={langSwitching ? "true" : "false"}>
       <SmoothScroll />
       {/* Sovereign Persistent Header */}
       <header className="kf-header">
@@ -703,7 +716,7 @@ export default function HomePage() {
                 type="button"
                 aria-pressed={lang === "en"}
                 className={lang === "en" ? "is-active" : ""}
-                onClick={() => setLang("en")}
+                onClick={() => handleLanguageChange("en")}
               >
                 EN
               </button>
@@ -711,7 +724,7 @@ export default function HomePage() {
                 type="button"
                 aria-pressed={lang === "bn"}
                 className={lang === "bn" ? "is-active" : ""}
-                onClick={() => setLang("bn")}
+                onClick={() => handleLanguageChange("bn")}
               >
                 বাং
               </button>

@@ -303,7 +303,46 @@
   animation: kfDraw 0.42s var(--ease-out-expo) both;
 }
 
+/* Smooth Non-Resizing Language Dissolve (Zero Scale or Box Shift) */
+.kf-shell .kf-hero-copy,
+.kf-shell .kf-loan,
+.kf-shell .kf-stat__in,
+.kf-shell .kf-case,
+.kf-shell .kf-proof,
+.kf-shell .kf-shop,
+.kf-shell .kf-nav-tab span,
+.kf-shell .kf-header-cta span,
+.kf-shell .kf-stage-card,
+.kf-shell .kf-kpi-card {
+  transition: opacity 0.16s ease-out;
+}
+
+.kf-shell[data-lang-switching="true"] .kf-hero-copy,
+.kf-shell[data-lang-switching="true"] .kf-loan,
+.kf-shell[data-lang-switching="true"] .kf-stat__in,
+.kf-shell[data-lang-switching="true"] .kf-case,
+.kf-shell[data-lang-switching="true"] .kf-proof,
+.kf-shell[data-lang-switching="true"] .kf-shop,
+.kf-shell[data-lang-switching="true"] .kf-nav-tab span,
+.kf-shell[data-lang-switching="true"] .kf-header-cta span,
+.kf-shell[data-lang-switching="true"] .kf-stage-card,
+.kf-shell[data-lang-switching="true"] .kf-kpi-card {
+  opacity: 0.72;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .kf-shell .kf-hero-copy,
+  .kf-shell .kf-loan,
+  .kf-shell .kf-stat__in,
+  .kf-shell .kf-case,
+  .kf-shell .kf-proof,
+  .kf-shell .kf-shop,
+  .kf-shell .kf-nav-tab span,
+  .kf-shell .kf-header-cta span,
+  .kf-shell .kf-stage-card,
+  .kf-shell .kf-kpi-card {
+    transition: none !important;
+  }
 
   .kf-m-march,
   .kf-m-orbit,

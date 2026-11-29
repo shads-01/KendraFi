@@ -238,8 +238,11 @@
   color: var(--ink-secondary);
   font-size: var(--text-ui);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   cursor: pointer;
 }
@@ -275,6 +278,9 @@
   color: var(--status-valid);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   gap: 8px;
   cursor: pointer;
   text-align: left;
@@ -311,8 +317,11 @@
   color: var(--kf-on-accent);
   font-size: var(--text-meta);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   cursor: pointer;
   box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.35);
@@ -340,6 +349,8 @@
   color: var(--ink-secondary);
   font-size: var(--text-meta);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -537,11 +548,9 @@
   padding: 28px 32px;
   margin-bottom: 18px;
   background:
-    radial-gradient(
-      ellipse 46% 78% at 78% 48%,
+    radial-gradient(ellipse 46% 78% at 78% 48%,
       color-mix(in srgb, var(--kf-vault-solid) 44%, transparent),
-      transparent 74%
-    ),
+      transparent 74%),
     var(--surface-card);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
@@ -868,9 +877,9 @@
   min-height: 44px;
   width: 100%;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--kf-ink);
-  background: var(--kf-ink);
-  color: var(--kf-bg);
+  border: 1px solid var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--kf-on-accent);
   font-size: var(--text-ui);
   font-weight: 600;
   display: flex;
@@ -878,12 +887,27 @@
   justify-content: space-between;
   padding: 0 16px;
   cursor: pointer;
+  transition: transform 0.22s var(--ease-out-expo), background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s var(--ease-out-expo);
 }
 
-.kf-ticket-cta:hover {
-  border-color: var(--accent-primary);
-  background: var(--accent-primary);
+.kf-ticket-cta:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-primary) 72%, #ffffff);
+  background: var(--accent-hover);
   color: var(--kf-on-accent);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--accent-primary) 75%, transparent);
+}
+
+.kf-ticket-cta:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .kf-ticket-cta:hover:not(:disabled),
+  .kf-ticket-cta:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 /* Botanical-White Benchmark Strip (Replaces Navy Gradient Bar) */
@@ -962,8 +986,9 @@
 
 .kf-scenario-cards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 24px;
+  align-items: stretch;
 }
 
 /* Card Surface Defaults — Always visible for instant scannability, print & full-page audits */
@@ -1443,7 +1468,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 24px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .kf-stage-card,
@@ -1788,11 +1813,9 @@
   height: 294px;
   margin: 0 auto;
   border-radius: var(--radius-md);
-  background: radial-gradient(
-    circle at center,
-    color-mix(in srgb, var(--kf-vault-solid) 38%, var(--kf-surface-2)) 0%,
-    var(--kf-surface-2) 78%
-  );
+  background: radial-gradient(circle at center,
+      color-mix(in srgb, var(--kf-vault-solid) 38%, var(--kf-surface-2)) 0%,
+      var(--kf-surface-2) 78%);
   border: 1px solid var(--border-subtle);
 }
 
@@ -2351,9 +2374,10 @@
 
 .kf-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
   margin-bottom: 24px;
+  align-items: stretch;
 }
 
 .kf-kpi-card {
@@ -2363,6 +2387,7 @@
   padding: 24px;
   box-shadow: var(--shadow-card);
   display: grid;
+  align-content: space-between;
   gap: 10px;
 }
 
@@ -3513,4 +3538,82 @@ html.lenis body {
 .kf-stress-cell small {
   font-size: 0.75rem;
   color: var(--ink-secondary);
+}
+
+/* Bilingual Zero-Shift Slot Locks (Preserves Both Current Fonts Without Reflow) */
+@media (min-width: 961px) {
+  .kf-nav-tab {
+    min-width: 122px;
+  }
+
+  .kf-header-cta {
+    min-width: 158px;
+  }
+
+  .kf-fsm-pill {
+    min-width: 184px;
+  }
+
+  .kf-hero {
+    align-items: center;
+  }
+
+  .kf-hero-pill {
+    min-width: 404px;
+    white-space: nowrap;
+  }
+
+  .kf-hero-title {
+    min-height: 3.48em;
+    display: block;
+  }
+
+  .kf-hero-lead {
+    min-height: 6em;
+  }
+
+  .kf-hero-actions .kf-btn {
+    min-width: 230px;
+    justify-content: center;
+    white-space: nowrap;
+  }
+
+  .kf-section-header .kf-section-title {
+    min-height: 2.38em;
+  }
+
+  .kf-section-header .kf-section-desc {
+    min-height: 3.1em;
+  }
+
+  .kf-stat {
+    min-height: 138px;
+  }
+
+  .kf-case {
+    min-height: 290px;
+  }
+
+  .kf-proof {
+    min-height: 204px;
+  }
+
+  .kf-shop {
+    min-height: 214px;
+    height: 100%;
+  }
+
+  .kf-kpi-card {
+    min-height: 204px;
+  }
+}
+
+@media (min-width: 1181px) {
+  .kf-pipeline {
+    min-height: 88px;
+  }
+
+  .kf-command-grid > .kf-stage-card {
+    min-height: 980px;
+  }
 }

@@ -390,6 +390,7 @@
 .kf-stat {
   padding: 8px;
   border-radius: 12px;
+  height: 100%;
   background:
     radial-gradient(circle, var(--kf-bg) 0 3.2px, transparent 3.6px) 0 0 / 12px 12px,
     var(--kf-surface);
@@ -400,6 +401,7 @@
   background: var(--kf-surface);
   padding: 14px 16px;
   display: grid;
+  align-content: space-between;
   gap: 4px;
   text-align: left;
   height: 100%;

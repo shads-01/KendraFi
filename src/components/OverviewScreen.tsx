@@ -429,7 +429,7 @@ export function OverviewScreen({
 
                 <button
                   type="button"
-                  className="kf-ticket-cta kf-btn--go kf-btn--ripple mt-2"
+                  className="kf-ticket-cta kf-btn--go kf-btn--shine kf-btn--ripple mt-2"
                   onClick={() => onLaunchScenario(heroScenario)}
                 >
                   <span>
@@ -647,7 +647,7 @@ export function OverviewScreen({
           {(journeyTab === "journey" ? JOURNEY_STEPS : TRUST_PILLARS).map((step) => (
             <div
               key={step.id}
-              className="flex flex-col items-start gap-2 rounded-xl border border-[var(--kf-line)] bg-[var(--kf-surface-2)] p-3.5"
+              className="flex min-h-[164px] flex-col items-start gap-2 rounded-xl border border-[var(--kf-line)] bg-[var(--kf-surface-2)] p-3.5"
             >
               <svg width="46" height="46" aria-hidden="true">
                 <use href={`/sprites/kendrafi-sprite-journey.svg#${step.id}`} />

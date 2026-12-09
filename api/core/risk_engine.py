@@ -16,7 +16,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
-from api.core.risk_models import RiskReport, UtilityBreakdown
+from api.core.attestations import SignedDataAttestation, verify_attestation
+from api.core.risk_models import InsufficientEvidenceError, RiskReport, UtilityBreakdown
 from api.core.schemas import PeerAgentVote
 
 
@@ -805,6 +806,7 @@ def build_risk_report(
     borrower_apr: float = 0.1250,
     c_sub: float = 2200.0,
     now: Optional[int] = None,
+    attestation: Optional[SignedDataAttestation] = None,
 ) -> RiskReport:
     """
     Builds a RiskReport from explicit evidence (R2).
@@ -816,11 +818,24 @@ def build_risk_report(
     of their transfer volume gets ``SYBIL_WASH_COLLUSION_HOLD`` and no DSCR.
 
     Entropy is an anomaly flag, not proof of fraud: it can hold a facility, never convict.
+
+    ``attestation`` is optional for callers without a signer, but a supplied one must be a
+    valid, unexpired attestation naming this borrower *and committing to this exact evidence
+    root*; otherwise the request fails closed rather than reporting unverified provenance.
     """
     flows = [f for f in (cashflows or []) if f.get("net_flow_bdt") is not None]
     graph = list(mfs_graph or [])
     invoices = list(supplier_invoices or [])
     data_root = _evidence_root(flows, graph, invoices)
+
+    if attestation is not None and (
+        not verify_attestation(attestation, "MFS_CASHFLOW_DATA", borrower_id)
+        or attestation.payload_hash.lower() != data_root.lower()
+    ):
+        raise InsufficientEvidenceError(
+            f"Data attestation for {borrower_id} is unsigned, expired, mis-subjected, "
+            "or does not commit to the evidence used"
+        )
 
     flow_ts = [int(f["timestamp_sec"]) for f in flows if f.get("timestamp_sec") is not None]
     graph_ts = [int(t["timestamp_sec"]) for t in graph if t.get("timestamp_sec") is not None]

@@ -349,11 +349,12 @@ def test_dynamic_proportional_yield_for_custom_facility():
         },
         facility_id="INV-CUSTOM-YIELD-25K",
     )
-    assert res["status"] == "SUCCESS"
+    assert res["status"] == "ACTIVE"
     gross = float(res["gross_repayment_bdt"])
 
     sweep = runner.run_repayment_sweep("INV-CUSTOM-YIELD-25K", amount_bdt=gross)
-    expected_total_yield = round((gross * 0.01 * 15) / 365.0, 2)
+    # Yield comes from the injected utility function on the signed terms, never from local math.
+    expected_total_yield = round(sum(v["utility"]["cash_yield_bdt"] for v in res["peer_votes"] if v["utility"]), 2)
     assert sweep["days_swept"] == 15
     assert sweep["peer_yield_distribution"]["total_yield_distributed_bdtc"] == expected_total_yield
     assert sweep["ledger"]["status"] == "REPAID"

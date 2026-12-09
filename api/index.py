@@ -505,12 +505,13 @@ async def execute_flash_bailout(
     x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
 ):
     """
-    Triggers emergency autonomous monsoon flash bailout for covariant weather shocks.
-    Unlocks peer collateral without slashing social reputation.
+    Deprecated route name: requests the one-shot 14-day monsoon grace extension on an ACTIVE facility,
+    gated on a weather attestation hash. Collateral stays locked; there is no bailout.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
-    result = runner.run_flash_bailout(
+    result = runner.run_monsoon_grace(
         facility_id=payload.facility_id,
+        weather_attestation_hash=payload.weather_attestation_hash,
         reason=payload.trigger_reason,
     )
     return result

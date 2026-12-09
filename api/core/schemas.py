@@ -62,8 +62,42 @@ class FSMState(str, Enum):
     SYNDICATE_P2P_NEGOTIATION = "SYNDICATE_P2P_NEGOTIATION"
     ESCROW_COSIGN_AND_SETTLE = "ESCROW_COSIGN_AND_SETTLE"
     BLOCKED_ADVERSARIAL = "BLOCKED_ADVERSARIAL"
-    FLASH_BAILOUT_ACTIVE = "FLASH_BAILOUT_ACTIVE"
+    SYBIL_WASH_COLLUSION_HOLD = "SYBIL_WASH_COLLUSION_HOLD"
     NO_DEAL = "NO_DEAL"
+
+
+# interface-v1.json#DurableState. BAILED_OUT only loads legacy rows; no v1.1 path writes it.
+DurableState = Literal[
+    "DRAFT", "NEGOTIATING", "READY_FOR_CHAIN", "CHAIN_SETTLEMENT_PENDING", "CHAIN_SETTLEMENT_FAILED", "ACTIVE",
+    "OFFCHAIN_PAID", "REPAID", "DEFAULTED", "GRACE_EXTENDED", "BAILED_OUT", "BLOCKED_ADVERSARIAL",
+    "SYBIL_WASH_COLLUSION_HOLD", "INSUFFICIENT_EVIDENCE", "NO_DEAL",
+]
+
+
+class TransactionResult(BaseModel):
+    """interface-v1.json#TransactionResult. OFFLINE_SIMULATED is never presented as chain evidence."""
+    model_config = ConfigDict(frozen=True)
+
+    tx_mode: Literal["LIVE_AA_USEROP", "LIVE_RPC_BROADCAST", "REPLAY_OF_VERIFIED_TESTNET_TX", "OFFLINE_SIMULATION", "ONCHAIN_ERROR"]
+    status: Literal["CHAIN_SETTLEMENT_PENDING", "CHAIN_SETTLEMENT_FAILED", "CHAIN_SETTLED", "OFFLINE_SIMULATED"]
+    userOpHash: Optional[str] = Field(default=None, pattern=r"^0x[0-9a-fA-F]{64}$")
+    tx_hash: Optional[str] = Field(default=None, pattern=r"^0x[0-9a-fA-F]{64}$")
+    explorer_url: Optional[str] = None
+    simulation_id: Optional[str] = None
+    error: Optional[str] = None
+    signer_proofs: Optional[List[Dict[str, Any]]] = None
+
+    @model_validator(mode="after")
+    def _evidence_matches_mode(self) -> "TransactionResult":
+        if (self.status == "OFFLINE_SIMULATED") != (self.tx_mode == "OFFLINE_SIMULATION"):
+            raise ValueError("OFFLINE_SIMULATED status requires tx_mode OFFLINE_SIMULATION and vice versa")
+        if self.status == "OFFLINE_SIMULATED" and (self.tx_hash or self.userOpHash or not self.simulation_id):
+            raise ValueError("Offline simulations carry a simulation_id and no chain hashes")
+        if self.status == "CHAIN_SETTLED" and not self.tx_hash:
+            raise ValueError("CHAIN_SETTLED requires a transaction hash")
+        if self.status == "CHAIN_SETTLEMENT_PENDING" and not (self.userOpHash or self.tx_hash):
+            raise ValueError("A pending submission must keep a hash to reconcile by")
+        return self
 
 
 class ExtractedInvoiceIntent(BaseModel):
@@ -222,29 +256,23 @@ class PeerAgentVote(BaseModel):
 
 
 class EscrowExecutionResult(BaseModel):
-    """
-    Complete audit trail and cryptographic execution receipt for syndicate facility.
-    """
+    """interface-v1.json#EscrowExecutionResult: the v1.1 response envelope; `status` is always a DurableState."""
     model_config = ConfigDict(frozen=True)
 
-    fsm_trace: List[FSMState] = Field(..., description="Ordered list of FSM states traversed during execution")
-    cnp_negotiation_log: List[CNPWallMessage] = Field(..., description="Chronological log of CNP messages")
-    peer_votes: List[PeerAgentVote] = Field(..., description="Formal votes and stakes from all 4 syndicate peers")
-    zk_proof: ZKCommitmentProof = Field(..., description="Verified Zero-Knowledge Solvency Proof")
-    dscr: float = Field(..., ge=0.0, description="Deterministic ACT/365 Debt Service Coverage Ratio (1.6800 for AGT-01)")
-    gross_repayment_bdt: float = Field(..., gt=0.0, description="Gross repayment obligation including 12.5% ACT/365 interest (45,462.33 BDT)")
-    net_supplier_payout_bdt: float = Field(..., gt=0.0, description="Net capital delivered to supplier after 1.5% MDR deduction (44,325.00 BDTc)")
-    tx_mode: Literal[
-        "LIVE_RPC_BROADCAST",
-        "REPLAY_OF_VERIFIED_TESTNET_TX",
-        "OFFLINE_SIMULATION",
-        "ONCHAIN_ERROR",
-    ] = Field(
-        ...,
-        description="Execution mode flag ensuring full transparency on whether live Base Sepolia RPC succeeded, a verified testnet receipt was replayed, or execution ran offline/errored"
-    )
-    tx_hash: Optional[str] = Field(None, description="Blockchain transaction hash (0x...)")
-    blockscout_url: Optional[str] = Field(None, description="Blockscout explorer link for transaction verification")
+    facility_id: str
+    status: DurableState
+    fsm_trace: List[FSMState]
+    cnp_negotiation_log: List[CNPWallMessage]
+    peer_votes: List[PeerAgentVote]
+    zk_proof: Optional[ZKCommitmentProof] = None
+    risk_report: Optional[Dict[str, Any]] = None
+    principal_bdt: float = Field(..., ge=0.0)
+    gross_repayment_bdt: float = Field(..., ge=0.0)
+    net_supplier_payout_bdt: float = Field(..., ge=0.0)
+    capital_stack_bdt: float = Field(..., ge=0.0)
+    tx_result: Optional[TransactionResult] = None
+    ledger: Optional[Dict[str, Any]] = None
+    intercept_logs: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ExecuteScenarioRequest(BaseModel):
@@ -291,10 +319,14 @@ class ExecuteScenarioRequest(BaseModel):
 
 class FlashBailoutRequest(BaseModel):
     """
-    API payload for triggering a covariant monsoon shock flash bailout.
+    Deprecated route name kept for the /api/kendra/bailout BFF: it now requests the one-shot 14-day
+    monsoon grace extension on an ACTIVE facility (interface-v1.json#MonsoonPolicy). No bailout exists.
     """
     facility_id: str = Field(..., min_length=4, description="Unique facility or invoice identifier")
-    trigger_reason: str = Field(default="COVARIANT_MONSOON_SHOCK", description="Justification for emergency bailout")
+    trigger_reason: str = Field(default="COVARIANT_MONSOON_SHOCK", max_length=120, description="Recorded reason")
+    weather_attestation_hash: Optional[str] = Field(
+        default=None, pattern=BYTES32_HEX_REGEX, description="Off-chain verified weather attestation hash (required)"
+    )
 
 
 class RepaymentSweepRequest(BaseModel):

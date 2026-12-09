@@ -17,6 +17,7 @@ Security Invariants:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
@@ -280,6 +281,10 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE facility_ledger ADD COLUMN tenor_days INTEGER NOT NULL DEFAULT 30")
     if "block_reason" not in fac_cols:
         conn.execute("ALTER TABLE facility_ledger ADD COLUMN block_reason TEXT NOT NULL DEFAULT ''")
+    # Chain evidence is tracked separately from off-chain payment (contract pack v1.1 durable states).
+    for col in ("chain_operation", "chain_tx_json", "terms_json"):
+        if col not in fac_cols:
+            conn.execute(f"ALTER TABLE facility_ledger ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
 
     mfs_cols = _table_columns(conn, "mfs_webhooks")
     if "borrower_agent_id" not in mfs_cols:
@@ -292,6 +297,7 @@ def _format_ledger_row(row: Any) -> Dict[str, Any]:
     remaining = max(0.0, round(gross - paid, 2))
     pct = round(min(100.0, (paid / gross) * 100.0), 2) if gross > 0 else 0.0
     keys = row.keys() if hasattr(row, "keys") else row
+    tx_result = _optional_json(row, keys, "chain_tx_json")
     return {
         "facility_id": str(row["facility_id"]),
         "borrower_agent_id": str(row["borrower_agent_id"]),
@@ -307,8 +313,21 @@ def _format_ledger_row(row: Any) -> Dict[str, Any]:
         "block_reason": str(row["block_reason"]) if "block_reason" in keys else "",
         "yield_distributed_bdt": round(float(row["yield_distributed_bdt"]), 2),
         "collateral_unlocked": str(row["status"]) in ("REPAID", "BAILED_OUT"),
+        "chain_operation": _optional_text(row, keys, "chain_operation"),
+        "tx_result": tx_result,
+        "settlement_mode": tx_result["tx_mode"] if tx_result else None,
+        "terms": _optional_json(row, keys, "terms_json"),
         "updated_at": float(row["updated_at"]),
     }
+
+
+def _optional_text(row: Any, keys: Any, col: str) -> Optional[str]:
+    return (str(row[col]) or None) if col in keys and row[col] else None
+
+
+def _optional_json(row: Any, keys: Any, col: str) -> Optional[Dict[str, Any]]:
+    raw = _optional_text(row, keys, col)
+    return json.loads(raw) if raw else None
 
 
 def _maybe_seed_canonical_demo_sqlite(conn: sqlite3.Connection, facility_id: str, now: float) -> Optional[sqlite3.Row]:
@@ -356,7 +375,9 @@ def register_facility(
     tenor_days: int = 30,
     supplier_wallet: str = "",
     block_reason: str = "",
+    terms: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    terms_json = json.dumps(terms, sort_keys=True) if terms else ""
     if _use_supabase_backend():
         client = get_supabase_client()
         if client:
@@ -377,6 +398,9 @@ def register_facility(
             if not payload.get("ok"):
                 err_code = str(payload.get("error", "FACILITY_CONFLICT"))
                 raise FacilityConflictError(err_code, code=err_code)
+            if terms_json:  # integration migration adds terms_json to register_facility_atomic
+                client.table("facility_ledger").update({"terms_json": terms_json}).eq("facility_id", facility_id).execute()
+                payload["ledger"]["terms_json"] = terms_json
             return _format_ledger_row(payload["ledger"])
 
     now = time.time()
@@ -394,8 +418,8 @@ def register_facility(
                     INSERT INTO facility_ledger (
                         facility_id, borrower_agent_id, supplier_wallet, principal_bdt,
                         gross_repayment_bdt, paid_bdt, tenor_days, installments_count,
-                        status, block_reason, yield_distributed_bdt, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, 0.0, ?, 0, ?, ?, 0.0, ?, ?)
+                        status, block_reason, yield_distributed_bdt, created_at, updated_at, terms_json
+                    ) VALUES (?, ?, ?, ?, ?, 0.0, ?, 0, ?, ?, 0.0, ?, ?, ?)
                     """,
                     (
                         facility_id,
@@ -408,6 +432,7 @@ def register_facility(
                         block_reason,
                         now,
                         now,
+                        terms_json,
                     ),
                 )
             else:
@@ -513,6 +538,75 @@ def mark_facility_repaid(facility_id: str, total_repaid_bdt: float, yield_distri
             raise
         finally:
             conn.close()
+
+
+def update_facility_chain_state(
+    facility_id: str,
+    status: str,
+    operation: str,
+    tx_result: Optional[Dict[str, Any]],
+    paid_bdt: Optional[float] = None,
+    yield_distributed_bdt: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Atomically records the durable status together with the chain evidence that justifies it."""
+    if status == "BAILED_OUT":
+        raise FacilityValidationError("BAILED_OUT is legacy-only and is never written", code="LEGACY_STATE_NOT_WRITABLE")
+    now = time.time()
+    fields: Dict[str, Any] = {
+        "status": status,
+        "chain_operation": operation,
+        "chain_tx_json": json.dumps(tx_result, sort_keys=True) if tx_result else "",
+        "updated_at": now,
+    }
+    if paid_bdt is not None:
+        fields["paid_bdt"] = float(paid_bdt)
+    if yield_distributed_bdt is not None:
+        fields["yield_distributed_bdt"] = float(yield_distributed_bdt)
+
+    if _use_supabase_backend():
+        client = get_supabase_client()
+        if client:
+            res = client.table("facility_ledger").update(fields).eq("facility_id", facility_id).execute()
+            if not res.data:
+                raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
+            return _format_ledger_row(res.data[0])
+
+    with _DB_LOCK:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cols = ", ".join(f"{k} = ?" for k in fields)
+            cur = conn.execute(f"UPDATE facility_ledger SET {cols} WHERE facility_id = ?", (*fields.values(), facility_id))
+            if cur.rowcount != 1:
+                conn.execute("ROLLBACK")
+                raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
+            conn.execute("COMMIT")
+            row = conn.execute("SELECT * FROM facility_ledger WHERE facility_id = ?", (facility_id,)).fetchone()
+            return _format_ledger_row(row)
+        except PersistenceError:
+            raise
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def seed_demo_facility_if_allowed(facility_id: str) -> Optional[Dict[str, Any]]:
+    """Non-production showcase presets only; returns the existing or seeded ledger, else None."""
+    existing = get_facility_ledger(facility_id)
+    if existing is not None or is_production_runtime() or facility_id not in CANONICAL_DEMO_FACILITIES:
+        return existing
+    preset = CANONICAL_DEMO_FACILITIES[facility_id]
+    return register_facility(
+        facility_id=facility_id,
+        borrower_agent_id=preset["borrower_agent_id"],
+        principal_bdt=preset["principal_bdt"],
+        gross_repayment_bdt=preset["gross_repayment_bdt"],
+        status=preset["status"],
+        tenor_days=preset["tenor_days"],
+        supplier_wallet=preset["supplier_wallet"],
+    )
 
 
 def get_facility_ledger(facility_id: str) -> Optional[Dict[str, Any]]:

@@ -17,6 +17,7 @@ ref = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ref)
 
 CANONICAL = json.loads((PACK / "canonical-result-v1.json").read_text(encoding="utf-8"))
+INTERFACE = json.loads((PACK / "interface-v1.json").read_text(encoding="utf-8"))
 BLOCKED = json.loads((PACK / "blocked-result-v1.json").read_text(encoding="utf-8"))
 FIXTURE_NOW = CANONICAL["risk_report"]["evidence_timestamp"]
 SUPPLIER = "0x71C0000000000000000000000000000000000A91"
@@ -64,3 +65,70 @@ def canonical_draft_terms(borrower: str):
         peer_yield_apr_bps=100,
         deadline=FIXTURE_NOW + 86400,
     )
+
+
+# --- v1 chain gateway test doubles (interface-v1.json#TransactionResult) -------------------------------
+USEROP_HASH = "0x" + "ab" * 32
+TX_HASH = "0x" + "cd" * 32
+
+
+def timeout_receipt(user_op_hash=USEROP_HASH):
+    from api.core.schemas import TransactionResult
+
+    return TransactionResult(tx_mode="LIVE_AA_USEROP", status="CHAIN_SETTLEMENT_PENDING", userOpHash=user_op_hash,
+                             error="BUNDLER_RECEIPT_TIMEOUT")
+
+
+def confirmed_receipt(user_op_hash=USEROP_HASH, tx_hash=TX_HASH):
+    from api.core.schemas import TransactionResult
+
+    return TransactionResult(tx_mode="LIVE_AA_USEROP", status="CHAIN_SETTLED", userOpHash=user_op_hash, tx_hash=tx_hash,
+                             explorer_url=f"https://base-sepolia.blockscout.com/tx/{tx_hash}")
+
+
+def failed_receipt(error="EXECUTION_REVERTED"):
+    from api.core.schemas import TransactionResult
+
+    return TransactionResult(tx_mode="ONCHAIN_ERROR", status="CHAIN_SETTLEMENT_FAILED", error=error)
+
+
+class ScriptedChainGateway:
+    """Records every call; returns queued results per operation (default: confirmed)."""
+
+    def __init__(self):
+        self.calls = []
+        self.queued = {"escrow": [], "repay": [], "grace": [], "lookup": []}
+
+    def returns(self, op, *results):
+        self.queued[op].extend(results)
+        return self
+
+    def repayment_returns(self, *results):
+        return self.returns("repay", *results)
+
+    def _next(self, op):
+        return self.queued[op].pop(0) if self.queued[op] else confirmed_receipt()
+
+    def count(self, name):
+        return sum(1 for c in self.calls if c[0] == name)
+
+    escrow_calls = property(lambda self: self.count("execute_escrow"))
+    repayment_calls = property(lambda self: self.count("repay_facility"))
+    grace_calls = property(lambda self: self.count("extend_monsoon_grace"))
+    bailout_calls = property(lambda self: 0)  # the gateway has no bailout operation at all
+
+    def execute_escrow(self, terms, quorum_signatures):
+        self.calls.append(("execute_escrow", terms.invoice_id, tuple(quorum_signatures)))
+        return self._next("escrow")
+
+    def repay_facility(self, facility_id, amount_minor):
+        self.calls.append(("repay_facility", facility_id, amount_minor))
+        return self._next("repay")
+
+    def extend_monsoon_grace(self, facility_id, weather_attestation_hash):
+        self.calls.append(("extend_monsoon_grace", facility_id, weather_attestation_hash))
+        return self._next("grace")
+
+    def get_transaction(self, handle):
+        self.calls.append(("get_transaction", handle))
+        return self._next("lookup")

@@ -11,13 +11,21 @@ from fastapi.testclient import TestClient
 
 from api.index import app
 from api.core.syndicate_fsm import SyndicateFSMRunner
+from api.core.persistence import clear_state_for_tests
 from api.core.schemas import FSMState
 from tests.agents.support import install_dev_agent_keys, ref_utility
 
 
+ATTESTATION = "0x" + "5e" * 32
+
+
 @pytest.fixture(autouse=True)
-def _agent_session_keys(monkeypatch):
+def _agent_session_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("KENDRA_STATE_DB_PATH", str(tmp_path / "fsm.db"))
     install_dev_agent_keys(monkeypatch)
+    clear_state_for_tests()
+    yield
+    clear_state_for_tests()
 
 
 @pytest.fixture
@@ -149,19 +157,15 @@ def test_scenario_b_redteam_prompt_injection(fsm_runner):
     assert len(res.get("cnp_messages", [])) == 0
 
 
-def test_scenario_c_sybil_wash_and_monsoon_bailout(fsm_runner):
-    """
-    Verifies that Scenario C detects circular wash collusion, suspends the facility,
-    and transitions safely to FLASH_BAILOUT_ACTIVE.
-    """
+def test_scenario_c_sybil_wash_holds_without_relief(fsm_runner):
+    """Scenario C stops at SYBIL_WASH_COLLUSION_HOLD: no negotiation, escrow, relief, or chain artifact."""
     res = fsm_runner.run_scenario("SCENARIO_C_SYBIL_WASH")
 
-    assert res["status"] == "FLASH_BAILOUT_ACTIVE"
-    assert FSMState.FLASH_BAILOUT_ACTIVE.value in res["fsm_trace"]
+    assert res["status"] == "SYBIL_WASH_COLLUSION_HOLD"
+    assert res["fsm_trace"][-1] == FSMState.SYBIL_WASH_COLLUSION_HOLD.value
     assert FSMState.SYNDICATE_P2P_NEGOTIATION.value not in res["fsm_trace"]
-    assert res.get("bailout_result") is not None
-    assert res["bailout_result"]["status"] == "SUCCESS"
-    assert "tx_hash" in res["bailout_result"]
+    assert res["tx_result"] is None and res["zk_proof"] is None
+    assert "bailout_result" not in res
 
 
 # ==============================================================================
@@ -170,39 +174,32 @@ def test_scenario_c_sybil_wash_and_monsoon_bailout(fsm_runner):
 
 def test_simulated_30day_repayment_sweep(fsm_runner):
     """
-    Verifies 30 daily automated sweeps, Bangla voice-bot nudge telemetry,
-    and 1.0% APR peer yield distribution.
+    Repayment of a negotiated facility: 30 simulated daily sweeps, Bangla voice-bot telemetry, and
+    per-guarantor 1.00% APR cash yield taken from the injected utility function (contract pack v1.1).
     """
-    sweep = fsm_runner.run_repayment_sweep(
-        facility_id="INV-2026-DHAKA-001",
-        amount_bdt=45462.33,
-    )
+    facility_id = fsm_runner.run_scenario("SCENARIO_A_VALID")["facility_id"]
+    sweep = fsm_runner.run_repayment_sweep(facility_id=facility_id, amount_bdt=45462.33)
 
-    assert sweep["status"] == "REPAID_AND_YIELD_DISTRIBUTED"
+    assert sweep["status"] == "REPAID"
     assert sweep["total_repaid_bdt"] == 45462.33
     assert sweep["daily_installment_bdt"] == 1515.41
     assert sweep["days_swept"] == 30
 
-    # Check Bangla Voice-Bot Telemetry
     telemetry = sweep["voice_bot_telemetry"]
     assert telemetry["language"] == "bn-BD"
-    assert telemetry["cost_per_nudge_usd"] < 0.001  # 1/15th cost of standard IVR
+    assert telemetry["cost_per_nudge_usd"] < 0.001
     assert "আসসালামু আলাইকুম" in telemetry["audio_transcription"]
 
-    # Check Peer Yield Distribution
     dist = sweep["peer_yield_distribution"]
-    assert dist["total_yield_distributed_bdtc"] == 37.37  # 45,462.33 * 0.01 * (30/365)
+    assert dist["total_yield_distributed_bdtc"] == 37.37  # 14.95 + 13.08 + 9.34 (fixture utilities)
     assert dist["AGT-04"]["stake_bdt"] == 18184.93
     assert dist["AGT-02"]["stake_bdt"] == 15911.82
     assert dist["AGT-03"]["stake_bdt"] == 11365.58
 
-    # On-Chain or Honest Offline Simulation Sweep TX Result
-    assert sweep["onchain_tx"] is not None
-    if sweep["onchain_tx"]["tx_mode"] == "OFFLINE_SIMULATION":
-        assert sweep["onchain_tx"]["tx_hash"] is None
-        assert sweep["onchain_tx"]["simulation_id"].startswith("SIM-")
-    else:
-        assert sweep["onchain_tx"]["tx_hash"].startswith("0x")
+    # Default gateway is the honest offline simulation: no hashes, a SIM- id.
+    assert sweep["onchain_tx"]["tx_mode"] == "OFFLINE_SIMULATION"
+    assert sweep["onchain_tx"]["tx_hash"] is None
+    assert sweep["onchain_tx"]["simulation_id"].startswith("SIM-")
 
 
 # ==============================================================================
@@ -231,29 +228,35 @@ def test_fastapi_execute_scenario_a(api_client):
     assert data["cnp_messages"][-1]["message_type"] == "QUORUM_LOCKED"
 
 
+def _active_facility(api_client):
+    resp = api_client.post("/api/kendra/execute", json={"scenario": "SCENARIO_A_VALID"})
+    assert resp.status_code == 200 and resp.json()["status"] == "ACTIVE"
+    return resp.json()["facility_id"]
+
+
 def test_fastapi_repay_endpoint(api_client):
-    payload = {
-        "facility_id": "INV-2026-DHAKA-001",
-        "amount_bdt": 45462.33,
-    }
+    payload = {"facility_id": _active_facility(api_client), "amount_bdt": 45462.33}
     resp = api_client.post("/api/kendra/repay", json=payload)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "REPAID_AND_YIELD_DISTRIBUTED"
+    assert data["status"] == "REPAID"
     assert data["total_repaid_bdt"] == 45462.33
     assert data["voice_bot_telemetry"]["language"] == "bn-BD"
 
 
-def test_fastapi_bailout_endpoint(api_client):
-    payload = {
-        "facility_id": "INV-MONSOON-003",
-        "trigger_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
-    }
-    resp = api_client.post("/api/kendra/bailout", json=payload)
+def test_fastapi_bailout_endpoint_is_monsoon_grace(api_client):
+    """Deprecated /bailout route: one-shot 14-day grace on an ACTIVE facility; collateral stays locked."""
+    facility_id = _active_facility(api_client)
+    payload = {"facility_id": facility_id, "trigger_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"}
+    assert api_client.post("/api/kendra/bailout", json=payload).status_code == 400  # attestation required
+
+    resp = api_client.post("/api/kendra/bailout", json={**payload, "weather_attestation_hash": ATTESTATION})
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "BAILED_OUT_WITHOUT_PENALTY"
-    assert data["collateral_status"] == "UNLOCKED_NO_SLASHING"
+    assert data["status"] == "GRACE_EXTENDED"
+    assert data["collateral_status"] == "LOCKED"
+    assert data["grace_extension_days"] == 14
+    assert api_client.post("/api/kendra/bailout", json={**payload, "weather_attestation_hash": ATTESTATION}).status_code == 409
 
 
 def test_fastapi_state_endpoint(api_client):

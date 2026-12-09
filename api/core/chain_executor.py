@@ -22,6 +22,8 @@ import json
 import logging
 import os
 import sys
+import time
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -80,13 +82,33 @@ EIP712_DOMAIN_TYPEHASH = Web3.keccak(
     text="EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
 )
 
-BORROWER_INTENT_TYPEHASH = Web3.keccak(
-    text="BorrowerIntent(bytes32 invoiceId,address borrower,address supplier,uint256 principal,uint256 grossRepayment)"
+FACILITY_TERMS_TYPEHASH = Web3.keccak(
+    text=(
+        "FacilityTerms(bytes32 invoiceId,address borrower,address supplier,address funder,uint256 principal,"
+        "uint256 grossRepayment,uint256 tenorDays,uint256 graceDays,uint256 peerYieldAprBps,uint256 deadline,"
+        "address[3] guarantors,uint256[3] guarantorStakes,bytes32 riskReportHash,bytes32 zkProofHash,"
+        "bytes32 modelVersion)"
+    )
 )
 
-GUARANTEE_STAKE_TYPEHASH = Web3.keccak(
-    text="GuaranteeStake(bytes32 invoiceId,address borrower,address supplier,uint256 principal,address guarantor,uint256 stakeAmount)"
-)
+BORROWER_INTENT_TYPEHASH = Web3.keccak(text="BorrowerIntent(bytes32 termsHash,address borrower)")
+
+GUARANTEE_STAKE_TYPEHASH = Web3.keccak(text="GuaranteeStake(bytes32 termsHash,address guarantor,uint256 stakeAmount)")
+
+ZERO_BYTES32 = b"\x00" * 32
+DEFAULT_MODEL_VERSION = "kendrafi-risk-v1"
+DEFAULT_TERMS_TTL_SECONDS = 3600
+
+FACILITY_TERMS_ABI_COMPONENTS: List[Dict[str, str]] = [
+    {"name": n, "type": t}
+    for n, t in (
+        ("invoiceId", "bytes32"), ("borrower", "address"), ("supplier", "address"), ("funder", "address"),
+        ("principal", "uint256"), ("grossRepayment", "uint256"), ("tenorDays", "uint256"), ("graceDays", "uint256"),
+        ("peerYieldAprBps", "uint256"), ("deadline", "uint256"), ("guarantors", "address[3]"),
+        ("guarantorStakes", "uint256[3]"), ("riskReportHash", "bytes32"), ("zkProofHash", "bytes32"),
+        ("modelVersion", "bytes32"),
+    )
+]
 
 DEFAULT_CHAIN_ID = int(_env_nonempty("NEXT_PUBLIC_CHAIN_ID", "84532"))  # Base Sepolia
 DEFAULT_BLOCKSCOUT_URL = _env_nonempty(
@@ -149,14 +171,87 @@ def to_bytes32(val: Union[str, bytes]) -> bytes:
     raise TypeError(f"Cannot convert {type(val)} to bytes32")
 
 
-def to_bdtc_wei(amount_bdt: Union[int, float]) -> int:
-    """Converts a BDT decimal amount to 18-decimal token wei cleanly without float rounding noise."""
-    return int(round(float(amount_bdt) * 100)) * 10**16
+def to_bdtc_wei(amount_bdt: Union[int, float, str, Decimal]) -> int:
+    """BDT -> 18-decimal minor units, identical to contract pack v1.1 bdt_to_minor (ROUND_HALF_UP to cents)."""
+    cents = Decimal(str(amount_bdt)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return int(cents * 100) * 10**16
 
 
 def from_bdtc_wei(amount_wei: int) -> float:
     """Converts 18-decimal token wei to float BDT."""
     return round(float(amount_wei) / 10**18, 2)
+
+
+def build_facility_terms(
+    *,
+    invoice_id: Union[str, bytes],
+    borrower: str,
+    supplier: str,
+    funder: str,
+    principal: int,
+    gross_repayment: int,
+    tenor_days: int,
+    guarantors: List[str],
+    guarantor_stakes: List[int],
+    grace_days: int = 3,
+    peer_yield_apr_bps: int = 100,
+    deadline: Optional[int] = None,
+    risk_report_hash: Union[str, bytes, None] = None,
+    zk_proof_hash: Union[str, bytes, None] = None,
+    model_version: Union[str, bytes] = DEFAULT_MODEL_VERSION,
+) -> Dict[str, Any]:
+    """FacilityTerms (interface-v1.json) with camelCase keys, minor-unit ints, checksummed addresses, bytes32 bytes."""
+    if len(guarantors) != 3 or len(guarantor_stakes) != 3:
+        raise ValueError("Exactly 3 guarantors and 3 stakes are required.")
+    if not 1 <= int(tenor_days) <= 180:
+        raise ValueError("tenor_days must be 1..180")
+    if not 0 <= int(grace_days) <= 14:
+        raise ValueError("grace_days must be 0..14")
+    return {
+        "invoiceId": to_bytes32(invoice_id),
+        "borrower": Web3.to_checksum_address(borrower),
+        "supplier": Web3.to_checksum_address(supplier),
+        "funder": Web3.to_checksum_address(funder),
+        "principal": int(principal),
+        "grossRepayment": int(gross_repayment),
+        "tenorDays": int(tenor_days),
+        "graceDays": int(grace_days),
+        "peerYieldAprBps": int(peer_yield_apr_bps),
+        "deadline": int(deadline if deadline is not None else time.time() + DEFAULT_TERMS_TTL_SECONDS),
+        "guarantors": [Web3.to_checksum_address(g) for g in guarantors],
+        "guarantorStakes": [int(x) for x in guarantor_stakes],
+        "riskReportHash": to_bytes32(risk_report_hash) if risk_report_hash is not None else ZERO_BYTES32,
+        "zkProofHash": to_bytes32(zk_proof_hash) if zk_proof_hash is not None else ZERO_BYTES32,
+        "modelVersion": to_bytes32(model_version),
+    }
+
+
+def facility_terms_tuple(terms: Dict[str, Any]) -> tuple:
+    """ABI tuple in FacilityTerms field order, for executeSyndicateEscrow / hashFacilityTerms calls."""
+    return (
+        terms["invoiceId"], terms["borrower"], terms["supplier"], terms["funder"], terms["principal"],
+        terms["grossRepayment"], terms["tenorDays"], terms["graceDays"], terms["peerYieldAprBps"],
+        terms["deadline"], list(terms["guarantors"]), list(terms["guarantorStakes"]),
+        terms["riskReportHash"], terms["zkProofHash"], terms["modelVersion"],
+    )
+
+
+def hash_facility_terms(terms: Dict[str, Any]) -> bytes:
+    """Byte-for-byte KendraEscrow.hashFacilityTerms (EIP-712 struct hash of FacilityTerms)."""
+    return Web3.keccak(
+        encode(
+            ["bytes32", "bytes32", "address", "address", "address", "uint256", "uint256", "uint256", "uint256",
+             "uint256", "uint256", "bytes32", "bytes32", "bytes32", "bytes32", "bytes32"],
+            [
+                FACILITY_TERMS_TYPEHASH, terms["invoiceId"], terms["borrower"], terms["supplier"], terms["funder"],
+                terms["principal"], terms["grossRepayment"], terms["tenorDays"], terms["graceDays"],
+                terms["peerYieldAprBps"], terms["deadline"],
+                Web3.keccak(encode(["address[3]"], [list(terms["guarantors"])])),
+                Web3.keccak(encode(["uint256[3]"], [list(terms["guarantorStakes"])])),
+                terms["riskReportHash"], terms["zkProofHash"], terms["modelVersion"],
+            ],
+        )
+    )
 
 
 def _resolve_agent_keys() -> Dict[str, str]:
@@ -224,157 +319,68 @@ class ZeroTrustSessionKeySigner:
         """Returns the 32-byte EIP-712 DOMAIN_SEPARATOR."""
         return self.domain_separator
 
-    def compute_borrower_struct_hash(
-        self,
-        invoice_id: Union[str, bytes],
-        borrower: str,
-        supplier: str,
-        principal_wei: int,
-        gross_repayment_wei: int,
-    ) -> bytes:
-        inv_bytes = to_bytes32(invoice_id)
-        b_addr = Web3.to_checksum_address(borrower)
-        s_addr = Web3.to_checksum_address(supplier)
-
+    def compute_borrower_struct_hash(self, terms_hash: bytes, borrower: str) -> bytes:
         return Web3.keccak(
-            encode(
-                ["bytes32", "bytes32", "address", "address", "uint256", "uint256"],
-                [
-                    BORROWER_INTENT_TYPEHASH,
-                    inv_bytes,
-                    b_addr,
-                    s_addr,
-                    principal_wei,
-                    gross_repayment_wei,
-                ],
-            )
+            encode(["bytes32", "bytes32", "address"],
+                   [BORROWER_INTENT_TYPEHASH, terms_hash, Web3.to_checksum_address(borrower)])
         )
 
-    def compute_guarantee_struct_hash(
-        self,
-        invoice_id: Union[str, bytes],
-        borrower: str,
-        supplier: str,
-        principal_wei: int,
-        guarantor: str,
-        stake_amount_wei: int,
-    ) -> bytes:
-        inv_bytes = to_bytes32(invoice_id)
-        b_addr = Web3.to_checksum_address(borrower)
-        s_addr = Web3.to_checksum_address(supplier)
-        g_addr = Web3.to_checksum_address(guarantor)
-
+    def compute_guarantee_struct_hash(self, terms_hash: bytes, guarantor: str, stake_amount_wei: int) -> bytes:
         return Web3.keccak(
-            encode(
-                ["bytes32", "bytes32", "address", "address", "uint256", "address", "uint256"],
-                [
-                    GUARANTEE_STAKE_TYPEHASH,
-                    inv_bytes,
-                    b_addr,
-                    s_addr,
-                    principal_wei,
-                    g_addr,
-                    stake_amount_wei,
-                ],
-            )
+            encode(["bytes32", "bytes32", "address", "uint256"],
+                   [GUARANTEE_STAKE_TYPEHASH, terms_hash, Web3.to_checksum_address(guarantor), int(stake_amount_wei)])
         )
 
     def compute_typed_data_hash(self, struct_hash: bytes) -> bytes:
         return Web3.keccak(b"\x19\x01" + self.domain_separator + struct_hash)
 
-    def sign_borrower_intent(
-        self,
-        borrower_key: str,
-        invoice_id: Union[str, bytes],
-        borrower: str,
-        supplier: str,
-        principal_wei: int,
-        gross_repayment_wei: int,
-    ) -> bytes:
-        struct_hash = self.compute_borrower_struct_hash(
-            invoice_id=invoice_id,
-            borrower=borrower,
-            supplier=supplier,
-            principal_wei=principal_wei,
-            gross_repayment_wei=gross_repayment_wei,
-        )
-        typed_digest = self.compute_typed_data_hash(struct_hash)
-        acct = Account.from_key(borrower_key)
-        signed = Account._sign_hash(typed_digest, acct.key)
-        return bytes(signed.signature)
+    def _sign_struct(self, key: str, struct_hash: bytes) -> bytes:
+        return bytes(Account._sign_hash(self.compute_typed_data_hash(struct_hash), Account.from_key(key).key).signature)
 
-    def sign_guarantee_stake(
-        self,
-        guarantor_key: str,
-        invoice_id: Union[str, bytes],
-        borrower: str,
-        supplier: str,
-        principal_wei: int,
-        guarantor: str,
-        stake_amount_wei: int,
-    ) -> bytes:
-        struct_hash = self.compute_guarantee_struct_hash(
-            invoice_id=invoice_id,
-            borrower=borrower,
-            supplier=supplier,
-            principal_wei=principal_wei,
-            guarantor=guarantor,
-            stake_amount_wei=stake_amount_wei,
-        )
-        typed_digest = self.compute_typed_data_hash(struct_hash)
-        acct = Account.from_key(guarantor_key)
-        signed = Account._sign_hash(typed_digest, acct.key)
-        return bytes(signed.signature)
+    def sign_borrower_intent(self, borrower_key: str, terms_hash: bytes, borrower: str) -> bytes:
+        return self._sign_struct(borrower_key, self.compute_borrower_struct_hash(terms_hash, borrower))
+
+    def sign_guarantee_stake(self, guarantor_key: str, terms_hash: bytes, guarantor: str, stake_amount_wei: int) -> bytes:
+        return self._sign_struct(guarantor_key, self.compute_guarantee_struct_hash(terms_hash, guarantor, stake_amount_wei))
 
     def generate_quorum_signatures(
         self,
-        invoice_id: Union[str, bytes],
-        borrower: str,
-        supplier: str,
-        principal_wei: int,
-        gross_repayment_wei: int,
-        guarantors: List[str],
-        guarantor_stakes_wei: List[int],
+        invoice_id: Union[str, bytes, None] = None,
+        borrower: Optional[str] = None,
+        supplier: Optional[str] = None,
+        principal_wei: Optional[int] = None,
+        gross_repayment_wei: Optional[int] = None,
+        guarantors: Optional[List[str]] = None,
+        guarantor_stakes_wei: Optional[List[int]] = None,
         borrower_agent_id: str = "AGT-01",
         guarantor_agent_ids: Optional[List[str]] = None,
+        terms: Optional[Dict[str, Any]] = None,
+        tenor_days: int = 30,
+        funder: str = "0x0000000000000000000000000000000000000000",
     ) -> List[bytes]:
-        if len(guarantors) != 3 or len(guarantor_stakes_wei) != 3:
-            raise ValueError("Exactly 3 guarantors and 3 stakes required for syndicate quorum.")
+        """[borrower, guarantor0, guarantor1, guarantor2] signatures over hash_facility_terms(terms).
 
-        borrower_checksum = Web3.to_checksum_address(borrower)
-        supplier_checksum = Web3.to_checksum_address(supplier)
-
-        b_key = self.agent_keys.get(borrower_agent_id, self.agent_keys["AGT-01"])
-        sig_borrower = self.sign_borrower_intent(
-            borrower_key=b_key,
-            invoice_id=invoice_id,
-            borrower=borrower_checksum,
-            supplier=supplier_checksum,
-            principal_wei=principal_wei,
-            gross_repayment_wei=gross_repayment_wei,
-        )
-
-        guarantor_key_order = guarantor_agent_ids if guarantor_agent_ids and len(guarantor_agent_ids) == 3 else ["AGT-04", "AGT-02", "AGT-03"]
-        guarantor_sigs: List[bytes] = []
-
-        for i in range(3):
-            g_addr = Web3.to_checksum_address(guarantors[i])
-            g_stake = guarantor_stakes_wei[i]
-            g_aid = guarantor_key_order[i]
-            g_key = self.agent_keys[g_aid]
-
-            sig = self.sign_guarantee_stake(
-                guarantor_key=g_key,
-                invoice_id=invoice_id,
-                borrower=borrower_checksum,
-                supplier=supplier_checksum,
-                principal_wei=principal_wei,
-                guarantor=g_addr,
-                stake_amount_wei=g_stake,
+        Pass `terms` (build_facility_terms). The legacy keyword form builds terms with default tenor/grace/yield,
+        a fresh deadline and funder=0x0, which KendraEscrow rejects (UNAUTHORIZED_FUNDER) by design: callers
+        must sign the exact terms the relayer submits.
+        """
+        if terms is None:
+            if guarantors is None or guarantor_stakes_wei is None or len(guarantors) != 3 or len(guarantor_stakes_wei) != 3:
+                raise ValueError("Exactly 3 guarantors and 3 stakes required for syndicate quorum.")
+            terms = build_facility_terms(
+                invoice_id=invoice_id, borrower=borrower, supplier=supplier, funder=funder,
+                principal=principal_wei, gross_repayment=gross_repayment_wei, tenor_days=tenor_days,
+                guarantors=guarantors, guarantor_stakes=guarantor_stakes_wei,
             )
-            guarantor_sigs.append(sig)
-
-        return [sig_borrower, guarantor_sigs[0], guarantor_sigs[1], guarantor_sigs[2]]
+        terms_hash = hash_facility_terms(terms)
+        g_ids = guarantor_agent_ids if guarantor_agent_ids and len(guarantor_agent_ids) == 3 else ["AGT-04", "AGT-02", "AGT-03"]
+        b_key = self.agent_keys.get(borrower_agent_id, self.agent_keys["AGT-01"])
+        sigs = [self.sign_borrower_intent(b_key, terms_hash, terms["borrower"])]
+        for i in range(3):
+            sigs.append(self.sign_guarantee_stake(
+                self.agent_keys[g_ids[i]], terms_hash, terms["guarantors"][i], terms["guarantorStakes"][i]
+            ))
+        return sigs
 
     def verify_signature(
         self,
@@ -492,14 +498,7 @@ class KendraChainRelayer:
                     "type": "function",
                     "stateMutability": "nonpayable",
                     "inputs": [
-                        {"name": "invoiceId", "type": "bytes32"},
-                        {"name": "borrower", "type": "address"},
-                        {"name": "supplier", "type": "address"},
-                        {"name": "principal", "type": "uint256"},
-                        {"name": "grossRepayment", "type": "uint256"},
-                        {"name": "tenorDays", "type": "uint256"},
-                        {"name": "guarantors", "type": "address[3]"},
-                        {"name": "guarantorStakes", "type": "uint256[3]"},
+                        {"name": "t", "type": "tuple", "internalType": "struct FacilityTerms", "components": FACILITY_TERMS_ABI_COMPONENTS},
                         {"name": "quorumSignatures", "type": "bytes[4]"},
                     ],
                     "outputs": [{"name": "netSupplierPayout", "type": "uint256"}],
@@ -733,7 +732,16 @@ class KendraChainRelayer:
         guarantors: Optional[List[str]] = None,
         guarantor_stakes_bdt: Optional[List[float]] = None,
         quorum_signatures: Optional[List[bytes]] = None,
+        grace_days: int = 3,
+        peer_yield_apr_bps: int = 100,
+        deadline: Optional[int] = None,
+        risk_report_hash: Union[str, bytes, None] = None,
+        zk_proof_hash: Union[str, bytes, None] = None,
+        model_version: str = DEFAULT_MODEL_VERSION,
+        terms: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        """Submits executeSyndicateEscrow(terms, sigs). `quorum_signatures` must sign exactly `terms`
+        (or the terms built here from the keyword arguments); otherwise the contract reverts."""
         inv_bytes = to_bytes32(invoice_id)
         inv_hex = "0x" + inv_bytes.hex()
         borrower_checksum = Web3.to_checksum_address(borrower)
@@ -761,16 +769,28 @@ class KendraChainRelayer:
         if diff != 0:
             stakes_wei[2] += diff
 
-        if quorum_signatures is None:
-            quorum_signatures = self.signer.generate_quorum_signatures(
+        if terms is None:
+            terms = build_facility_terms(
                 invoice_id=inv_bytes,
                 borrower=borrower_checksum,
                 supplier=supplier_checksum,
-                principal_wei=principal_wei,
-                gross_repayment_wei=gross_wei,
+                funder=self.relayer_address or "0x0000000000000000000000000000000000000000",
+                principal=principal_wei,
+                gross_repayment=gross_wei,
+                tenor_days=tenor_days,
+                grace_days=grace_days,
+                peer_yield_apr_bps=peer_yield_apr_bps,
+                deadline=deadline,
                 guarantors=guarantors_checksum,
-                guarantor_stakes_wei=stakes_wei,
+                guarantor_stakes=stakes_wei,
+                risk_report_hash=risk_report_hash,
+                zk_proof_hash=zk_proof_hash,
+                model_version=model_version,
             )
+        terms_hash_hex = "0x" + hash_facility_terms(terms).hex()
+
+        if quorum_signatures is None:
+            quorum_signatures = self.signer.generate_quorum_signatures(terms=terms)
 
         formatted_sigs = [HexBytes(s) for s in quorum_signatures]
         base_payload = {
@@ -784,6 +804,9 @@ class KendraChainRelayer:
             "net_supplier_payout_bdt": round(principal_bdt * 0.985, 2),
             "mdr_fee_bdt": round(principal_bdt * 0.015, 2),
             "quorum_count": 4,
+            "terms_hash": terms_hash_hex,
+            "grace_days": terms["graceDays"],
+            "deadline": terms["deadline"],
             "signer_proofs": [
                 {
                     "agent_id": "AGT-01",
@@ -823,14 +846,7 @@ class KendraChainRelayer:
         if self.can_broadcast_live():
             try:
                 fn_call = self.escrow_contract.functions.executeSyndicateEscrow(
-                    inv_bytes,
-                    borrower_checksum,
-                    supplier_checksum,
-                    principal_wei,
-                    gross_wei,
-                    tenor_days,
-                    guarantors_checksum,
-                    stakes_wei,
+                    facility_terms_tuple(terms),
                     formatted_sigs,
                 )
                 tx_hex, tx_receipt = self._send_contract_tx(fn_call, min_gas=400_000)

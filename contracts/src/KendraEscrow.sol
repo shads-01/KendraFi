@@ -2,6 +2,7 @@
 pragma solidity 0.8.20;
 
 import "./MockBDTc.sol";
+import "./KendraTypes.sol";
 
 /**
  * @dev Cryptographic signature recovery utility strictly conforming to OpenZeppelin ECDSA standard.
@@ -65,11 +66,13 @@ abstract contract ReentrancyGuard {
  *
  * Core Guarantees:
  * 1. solc 0.8.20 + paris EVM: Bytecode compatibility across FISCO BCOS v3 and Base Sepolia.
- * 2. On-Chain EIP-712 Multisig Verification (ECDSA.recover): Verifies 4-of-5 quorum (1 Borrower + 3 Guarantors).
+ * 2. Full-terms EIP-712 consent: borrower + 3 guarantors sign hashFacilityTerms(terms), so any change to
+ *    tenor, grace, yield, funder, deadline, stakes, or risk/proof/model hashes invalidates every signature.
  * 3. Enforces on-chain max 40.0% single-agent staking cap: guarantorStakes[i] <= (grossRepayment * 4000) / 10000.
- * 4. Direct 98.5% B2B settlement to whitelisted supplier (isKYBSupplier), deducting 1.50% Wholesale MDR.
- * 5. Automated daily repayment sweeps with 1.00% APR micro-guarantee yield (ySCT) distribution.
- * 6. Autonomous Monsoon Flash Bailouts (triggerBesleyCoateBailout) for covariant exogenous weather shocks.
+ * 4. Explicit capital-pool funding: principal is pulled from terms.funder (must be the relayer pool), never
+ *    from whoever submits, so a borrower UserOperation cannot make the borrower the lender.
+ * 5. Direct 98.5% B2B settlement to whitelisted supplier (isKYBSupplier), deducting 1.50% Wholesale MDR.
+ * 6. Borrower-funded repayment with the signed peer-yield APR paid to guarantors on full settlement.
  */
 contract KendraEscrow is ReentrancyGuard {
     using ECDSA for bytes32;
@@ -90,9 +93,13 @@ contract KendraEscrow is ReentrancyGuard {
         uint256 principal;
         uint256 grossRepayment;
         uint256 amountRepaid;
-        uint256 tenorDays;
-        uint256 startTime;
+        // One packed slot: lifecycle fields are bounded by origination checks.
+        uint32 tenorDays;
+        uint32 graceDays;
+        uint32 peerYieldAprBps;
+        uint64 startTime;
         FacilityStatus status;
+        bytes32 termsHash;
         address[3] guarantors;
         uint256[3] guarantorStakes;
     }
@@ -107,17 +114,18 @@ contract KendraEscrow is ReentrancyGuard {
 
     bytes32 public DOMAIN_SEPARATOR;
 
-    bytes32 public constant BORROWER_INTENT_TYPEHASH = keccak256(
-        "BorrowerIntent(bytes32 invoiceId,address borrower,address supplier,uint256 principal,uint256 grossRepayment)"
+    bytes32 public constant FACILITY_TERMS_TYPEHASH = keccak256(
+        "FacilityTerms(bytes32 invoiceId,address borrower,address supplier,address funder,uint256 principal,uint256 grossRepayment,uint256 tenorDays,uint256 graceDays,uint256 peerYieldAprBps,uint256 deadline,address[3] guarantors,uint256[3] guarantorStakes,bytes32 riskReportHash,bytes32 zkProofHash,bytes32 modelVersion)"
     );
 
-    bytes32 public constant GUARANTEE_STAKE_TYPEHASH = keccak256(
-        "GuaranteeStake(bytes32 invoiceId,address borrower,address supplier,uint256 principal,address guarantor,uint256 stakeAmount)"
-    );
+    bytes32 public constant BORROWER_INTENT_TYPEHASH = keccak256("BorrowerIntent(bytes32 termsHash,address borrower)");
+
+    bytes32 public constant GUARANTEE_STAKE_TYPEHASH =
+        keccak256("GuaranteeStake(bytes32 termsHash,address guarantor,uint256 stakeAmount)");
 
     uint256 public constant MAX_STAKE_CAP_BPS = 4000; // 40.0% single-agent liability cap
     uint256 public constant WHOLESALER_MDR_BPS = 150; // 1.50% supplier early-settlement discount
-    uint256 public constant PEER_YIELD_APR_BPS = 100; // 1.00% APR micro-guarantee yield (ySCT)
+    uint256 public constant MAX_GRACE_DAYS = 14;
 
     uint256 public bailoutReserveBalance;
     mapping(address => bool) public isKYBSupplier;
@@ -155,6 +163,7 @@ contract KendraEscrow is ReentrancyGuard {
     event AdversarialInterceptRecorded(bytes32 indexed invoiceId, address indexed invalidSupplier, string reason);
     event KYBSupplierUpdated(address indexed supplier, bool whitelisted);
     event AgentSessionSignerRegistered(address indexed agentWallet, address indexed sessionKey);
+    event FacilityTermsBound(bytes32 indexed invoiceId, bytes32 termsHash, address indexed funder);
 
     // ==============================================================================
     // MODIFIERS
@@ -258,150 +267,131 @@ contract KendraEscrow is ReentrancyGuard {
     // CORE ESCROW SETTLEMENT WITH ON-CHAIN EIP-712 SIGNATURE VERIFICATION
     // ==============================================================================
 
-    /**
-     * @notice Executes a multi-agent syndicated escrow with on-chain EIP-712 quorum verification.
-     * @param invoiceId Unique invoice hash identifier.
-     * @param borrower Borrower wallet address.
-     * @param supplier Wholesaler wallet address (must be KYB whitelisted).
-     * @param principal Principal loan amount in BDTc.
-     * @param grossRepayment Gross repayment amount including ACT/365 interest.
-     * @param tenorDays Loan tenor duration in days.
-     * @param guarantors Array of 3 distinct guarantor wallet addresses.
-     * @param guarantorStakes Array of 3 stake obligations (each must be <= 40% cap).
-     * @param quorumSignatures Array of 4 EIP-712 signatures: [0] Borrower, [1..3] Guarantors.
-     */
-    function executeSyndicateEscrow(
-        bytes32 invoiceId,
-        address borrower,
-        address supplier,
-        uint256 principal,
-        uint256 grossRepayment,
-        uint256 tenorDays,
-        address[3] calldata guarantors,
-        uint256[3] calldata guarantorStakes,
-        bytes[4] calldata quorumSignatures
-    ) external nonReentrant returns (uint256 netSupplierPayout) {
-        require(facilities[invoiceId].status == FacilityStatus.NONE, "KendraEscrow: FACILITY_ALREADY_EXISTS");
-        require(principal > 0, "KendraEscrow: INVALID_PRINCIPAL");
-        require(grossRepayment >= principal, "KendraEscrow: INVALID_GROSS_REPAYMENT");
-        require(tenorDays > 0 && tenorDays <= 180, "KendraEscrow: INVALID_TENOR");
-
-        // 1. Enforce x402 Counterparty Registry Screen
-        require(isKYBSupplier[supplier], "X402_UNVERIFIED_SUPPLIER_ADDRESS");
-
-        // 2. On-Chain EIP-712 Signature Verification for Borrower
-        _verifyBorrowerSignature(invoiceId, borrower, supplier, principal, grossRepayment, quorumSignatures[0]);
-
-        // 3. On-Chain EIP-712 Signature Verification, Uniqueness, 40% Cap & Real Token Lock for All 3 Guarantors
-        _verifyGuarantorsQuorum(
-            invoiceId,
-            borrower,
-            supplier,
-            principal,
-            grossRepayment,
-            guarantors,
-            guarantorStakes,
-            quorumSignatures
+    /// @notice EIP-712 struct hash of the complete terms; both quorum structs sign this value.
+    function hashFacilityTerms(FacilityTerms calldata t) public pure returns (bytes32) {
+        // Two static-word halves concatenate to exactly abi.encode(all 16); split only to avoid stack-too-deep.
+        return keccak256(
+            bytes.concat(
+                abi.encode(
+                    FACILITY_TERMS_TYPEHASH,
+                    t.invoiceId,
+                    t.borrower,
+                    t.supplier,
+                    t.funder,
+                    t.principal,
+                    t.grossRepayment,
+                    t.tenorDays
+                ),
+                abi.encode(
+                    t.graceDays,
+                    t.peerYieldAprBps,
+                    t.deadline,
+                    keccak256(abi.encode(t.guarantors)),
+                    keccak256(abi.encode(t.guarantorStakes)),
+                    t.riskReportHash,
+                    t.zkProofHash,
+                    t.modelVersion
+                )
+            )
         );
+    }
 
-        // 4. Deduct 1.50% Wholesale Supplier MDR & Settle 98.5% Directly to Supplier
-        uint256 mdrFee = (principal * WHOLESALER_MDR_BPS) / 10000;
-        netSupplierPayout = principal - mdrFee; // 98.5%
+    /**
+     * @notice Executes a syndicated escrow after verifying full-terms consent from borrower + 3 guarantors.
+     * @param t Complete facility terms (see KendraTypes.sol).
+     * @param quorumSignatures [0] BorrowerIntent, [1..3] GuaranteeStake in guarantor order.
+     */
+    function executeSyndicateEscrow(FacilityTerms calldata t, bytes[4] calldata quorumSignatures)
+        external
+        nonReentrant
+        returns (uint256 netSupplierPayout)
+    {
+        require(msg.sender == t.borrower || msg.sender == relayer, "UNAUTHORIZED_CALLER");
+        require(t.funder == relayer, "UNAUTHORIZED_FUNDER");
+        require(block.timestamp <= t.deadline, "TERMS_EXPIRED");
+        require(facilities[t.invoiceId].status == FacilityStatus.NONE, "KendraEscrow: FACILITY_ALREADY_EXISTS");
+        require(t.principal > 0, "KendraEscrow: INVALID_PRINCIPAL");
+        require(t.grossRepayment >= t.principal, "KendraEscrow: INVALID_GROSS_REPAYMENT");
+        require(t.tenorDays > 0 && t.tenorDays <= 180, "KendraEscrow: INVALID_TENOR");
+        require(t.graceDays <= MAX_GRACE_DAYS, "KendraEscrow: INVALID_GRACE");
+        // Peer yield is paid out of repayment; it may never exceed the facility's own interest.
+        require(
+            (t.grossRepayment * t.peerYieldAprBps * t.tenorDays) / (10000 * 365) <= t.grossRepayment - t.principal,
+            "YIELD_EXCEEDS_INTEREST"
+        );
+        require(isKYBSupplier[t.supplier], "X402_UNVERIFIED_SUPPLIER_ADDRESS");
 
-        // Pull principal funding from Funder (Relayer / Capital Pool)
-        require(bdtcToken.transferFrom(msg.sender, address(this), principal), "KendraEscrow: PRINCIPAL_FUNDING_FAILED");
+        bytes32 termsHash = hashFacilityTerms(t);
+        _verifyBorrowerSignature(termsHash, t.borrower, quorumSignatures[0]);
+        _verifyGuarantorsQuorum(t, termsHash, quorumSignatures);
 
-        // Credit wholesaler MDR fee to explicit on-chain bailout reserve pool
+        uint256 mdrFee = (t.principal * WHOLESALER_MDR_BPS) / 10000;
+        netSupplierPayout = t.principal - mdrFee; // 98.5%
+
+        // Principal always comes from the named capital pool, never from msg.sender.
+        require(bdtcToken.transferFrom(t.funder, address(this), t.principal), "KendraEscrow: PRINCIPAL_FUNDING_FAILED");
         bailoutReserveBalance += mdrFee;
+        require(bdtcToken.transfer(t.supplier, netSupplierPayout), "KendraEscrow: SUPPLIER_PAYOUT_FAILED");
 
-        // Pay supplier directly (0% borrower diversion risk)
-        require(bdtcToken.transfer(supplier, netSupplierPayout), "KendraEscrow: SUPPLIER_PAYOUT_FAILED");
-
-        // Store facility record
-        facilities[invoiceId] = Facility({
-            invoiceId: invoiceId,
-            borrower: borrower,
-            supplier: supplier,
-            funder: msg.sender,
-            principal: principal,
-            grossRepayment: grossRepayment,
-            amountRepaid: 0,
-            tenorDays: tenorDays,
-            startTime: block.timestamp,
-            status: FacilityStatus.ACTIVE,
-            guarantors: guarantors,
-            guarantorStakes: guarantorStakes
-        });
+        Facility storage fac = facilities[t.invoiceId];
+        fac.invoiceId = t.invoiceId;
+        fac.borrower = t.borrower;
+        fac.supplier = t.supplier;
+        fac.funder = t.funder;
+        fac.principal = t.principal;
+        fac.grossRepayment = t.grossRepayment;
+        fac.tenorDays = uint32(t.tenorDays); // <= 180
+        fac.graceDays = uint32(t.graceDays); // <= MAX_GRACE_DAYS
+        fac.peerYieldAprBps = uint32(t.peerYieldAprBps); // YIELD_EXCEEDS_INTEREST bounds it below 10000 * 365
+        fac.startTime = uint64(block.timestamp);
+        fac.status = FacilityStatus.ACTIVE;
+        fac.termsHash = termsHash;
+        fac.guarantors = t.guarantors;
+        fac.guarantorStakes = t.guarantorStakes;
 
         emit SyndicateEscrowExecuted(
-            invoiceId,
-            borrower,
-            supplier,
-            principal,
-            grossRepayment,
-            netSupplierPayout,
-            mdrFee
+            t.invoiceId, t.borrower, t.supplier, t.principal, t.grossRepayment, netSupplierPayout, mdrFee
         );
-
+        emit FacilityTermsBound(t.invoiceId, termsHash, t.funder);
         return netSupplierPayout;
     }
 
-    function _verifyBorrowerSignature(
-        bytes32 invoiceId,
-        address borrower,
-        address supplier,
-        uint256 principal,
-        uint256 grossRepayment,
-        bytes calldata signature
-    ) internal view {
-        bytes32 structHash = keccak256(
-            abi.encode(BORROWER_INTENT_TYPEHASH, invoiceId, borrower, supplier, principal, grossRepayment)
-        );
-        bytes32 typedHash = ECDSA.toTypedDataHash(DOMAIN_SEPARATOR, structHash);
-        address recovered = typedHash.recover(signature);
-
-        address expected = agentSessionSigner[borrower] != address(0) ? agentSessionSigner[borrower] : borrower;
-        require(recovered == expected, "INVALID_BORROWER_EIP712_SIGNATURE");
+    function _signerFor(address party) internal view returns (address) {
+        address session = agentSessionSigner[party];
+        return session != address(0) ? session : party;
     }
 
-    function _verifyGuarantorsQuorum(
-        bytes32 invoiceId,
-        address borrower,
-        address supplier,
-        uint256 principal,
-        uint256 grossRepayment,
-        address[3] calldata guarantors,
-        uint256[3] calldata guarantorStakes,
-        bytes[4] calldata quorumSignatures
-    ) internal {
+    function _verifyBorrowerSignature(bytes32 termsHash, address borrower, bytes calldata signature) internal view {
+        bytes32 structHash = keccak256(abi.encode(BORROWER_INTENT_TYPEHASH, termsHash, borrower));
+        address recovered = ECDSA.toTypedDataHash(DOMAIN_SEPARATOR, structHash).recover(signature);
+        require(recovered == _signerFor(borrower), "INVALID_BORROWER_EIP712_SIGNATURE");
+    }
+
+    function _verifyGuarantorsQuorum(FacilityTerms calldata t, bytes32 termsHash, bytes[4] calldata quorumSignatures)
+        internal
+    {
         // Reject duplicate guarantors so a single wallet cannot split stakes across 3 slots to bypass 40% cap
         require(
-            guarantors[0] != guarantors[1] &&
-            guarantors[1] != guarantors[2] &&
-            guarantors[0] != guarantors[2],
+            t.guarantors[0] != t.guarantors[1] && t.guarantors[1] != t.guarantors[2]
+                && t.guarantors[0] != t.guarantors[2],
             "KendraEscrow: DUPLICATE_GUARANTOR"
         );
 
         uint256 totalStaked = 0;
-        uint256 maxAllowedStake = (grossRepayment * MAX_STAKE_CAP_BPS) / 10000;
+        uint256 maxAllowedStake = (t.grossRepayment * MAX_STAKE_CAP_BPS) / 10000;
 
         for (uint256 i = 0; i < 3; i++) {
-            address guarantor = guarantors[i];
-            uint256 stake = guarantorStakes[i];
+            address guarantor = t.guarantors[i];
+            uint256 stake = t.guarantorStakes[i];
 
             require(guarantor != address(0), "KendraEscrow: ZERO_GUARANTOR");
-            require(guarantor != borrower, "KendraEscrow: BORROWER_CANNOT_GUARANTEE_OWN_LOAN");
+            require(guarantor != t.borrower, "KendraEscrow: BORROWER_CANNOT_GUARANTEE_OWN_LOAN");
             require(stake > 0, "KendraEscrow: ZERO_STAKE");
             require(stake <= maxAllowedStake, "STAKE_EXCEEDS_40_PERCENT_CAP");
 
-            bytes32 stakeStructHash = keccak256(
-                abi.encode(GUARANTEE_STAKE_TYPEHASH, invoiceId, borrower, supplier, principal, guarantor, stake)
-            );
-            bytes32 stakeTypedHash = ECDSA.toTypedDataHash(DOMAIN_SEPARATOR, stakeStructHash);
-            address recovered = stakeTypedHash.recover(quorumSignatures[i + 1]);
-
-            address expected = agentSessionSigner[guarantor] != address(0) ? agentSessionSigner[guarantor] : guarantor;
-            require(recovered == expected, "INVALID_GUARANTOR_EIP712_SIGNATURE");
+            bytes32 structHash = keccak256(abi.encode(GUARANTEE_STAKE_TYPEHASH, termsHash, guarantor, stake));
+            address recovered = ECDSA.toTypedDataHash(DOMAIN_SEPARATOR, structHash).recover(quorumSignatures[i + 1]);
+            require(recovered == _signerFor(guarantor), "INVALID_GUARANTOR_EIP712_SIGNATURE");
 
             // Lock real BDTc collateral from pre-deposited vault or direct guarantor transferFrom
             if (guarantorAvailableCollateral[guarantor] >= stake) {
@@ -414,13 +404,13 @@ contract KendraEscrow is ReentrancyGuard {
                     "KendraEscrow: INSUFFICIENT_GUARANTOR_COLLATERAL"
                 );
             }
-            collateralLockedAmounts[invoiceId][i] = stake;
+            collateralLockedAmounts[t.invoiceId][i] = stake;
 
             totalStaked += stake;
-            emit CollateralLocked(invoiceId, guarantor, stake);
+            emit CollateralLocked(t.invoiceId, guarantor, stake);
         }
 
-        require(totalStaked == grossRepayment, "KendraEscrow: TOTAL_STAKE_MUST_EQUAL_GROSS_REPAYMENT");
+        require(totalStaked == t.grossRepayment, "KendraEscrow: TOTAL_STAKE_MUST_EQUAL_GROSS_REPAYMENT");
     }
 
     // ==============================================================================
@@ -429,7 +419,7 @@ contract KendraEscrow is ReentrancyGuard {
 
     /**
      * @notice Sweeps daily MFS repayments into escrow, unlocks real peer collateral,
-     * pays 1.0% APR peer yield, and returns principal + net interest to the capital funder.
+     * pays the signed peer-yield APR, and returns principal + net interest to the capital funder.
      */
     function repayFacility(bytes32 invoiceId, uint256 amount) external nonReentrant {
         Facility storage fac = facilities[invoiceId];
@@ -464,8 +454,8 @@ contract KendraEscrow is ReentrancyGuard {
                     guarantorAvailableCollateral[guarantor] += locked;
                 }
 
-                // Yield = stake * 1.0% * (tenorDays / 365)
-                uint256 yieldAmount = (stake * PEER_YIELD_APR_BPS * fac.tenorDays) / (10000 * 365);
+                // Yield = stake * signed APR * (tenorDays / 365)
+                uint256 yieldAmount = (stake * fac.peerYieldAprBps * fac.tenorDays) / (10000 * 365);
                 if (yieldAmount > 0) {
                     require(bdtcToken.transfer(guarantor, yieldAmount), "KendraEscrow: YIELD_TRANSFER_FAILED");
                     totalYieldEarned[guarantor] += yieldAmount;
@@ -555,6 +545,14 @@ contract KendraEscrow is ReentrancyGuard {
     function setRelayer(address _relayer) external onlyGovernance {
         require(_relayer != address(0), "KendraEscrow: ZERO_ADDRESS");
         relayer = _relayer;
+    }
+
+    function facilityFunder(bytes32 invoiceId) external view returns (address) {
+        return facilities[invoiceId].funder;
+    }
+
+    function facilityTermsHash(bytes32 invoiceId) external view returns (bytes32) {
+        return facilities[invoiceId].termsHash;
     }
 
     function getFacility(bytes32 invoiceId) external view returns (

@@ -25,6 +25,8 @@ from web3.providers.eth_tester import EthereumTesterProvider  # noqa: E402
 from api.core.chain_executor import (  # noqa: E402
     ANVIL_AGENT_KEYS,
     ZeroTrustSessionKeySigner,
+    build_facility_terms,
+    facility_terms_tuple,
     to_bdtc_wei,
     to_bytes32,
 )
@@ -100,13 +102,30 @@ def chain_env():
     }
 
 
+def _sign_and_submit(env, inv, principal_wei, gross_wei, guarantors, stakes_wei):
+    """Builds full v1.1 FacilityTerms (relayer-funded), signs the terms hash, submits from the relayer."""
+    terms = build_facility_terms(
+        invoice_id=inv,
+        borrower=env["agents"]["AGT-01"].address,
+        supplier=SUPPLIER,
+        funder=env["deployer"],
+        principal=principal_wei,
+        gross_repayment=gross_wei,
+        tenor_days=30,
+        guarantors=guarantors,
+        guarantor_stakes=stakes_wei,
+        deadline=env["w3"].eth.get_block("latest")["timestamp"] + 3600,
+    )
+    sigs = env["signer"].generate_quorum_signatures(terms=terms)
+    return env["escrow"].functions.executeSyndicateEscrow(facility_terms_tuple(terms), sigs).transact(
+        {"from": env["deployer"]}
+    )
+
+
 def _execute_escrow(env, invoice_id_str: str, principal: float = 45000.0, gross: float = 45462.33):
     """Helper to execute a standard escrow settlement."""
     w3 = env["w3"]
-    escrow = env["escrow"]
     agents = env["agents"]
-    signer = env["signer"]
-    deployer = env["deployer"]
 
     inv = to_bytes32(invoice_id_str)
     principal_wei = to_bdtc_wei(principal)
@@ -121,30 +140,7 @@ def _execute_escrow(env, invoice_id_str: str, principal: float = 45000.0, gross:
     if diff != 0:
         stakes_wei[2] += diff
 
-    sigs = signer.generate_quorum_signatures(
-        invoice_id=inv,
-        borrower=agents["AGT-01"].address,
-        supplier=SUPPLIER,
-        principal_wei=principal_wei,
-        gross_repayment_wei=gross_wei,
-        guarantors=guarantors,
-        guarantor_stakes_wei=stakes_wei,
-    )
-
-    from hexbytes import HexBytes
-    formatted = [HexBytes(s) for s in sigs]
-
-    tx_hash = escrow.functions.executeSyndicateEscrow(
-        inv,
-        agents["AGT-01"].address,
-        SUPPLIER,
-        principal_wei,
-        gross_wei,
-        30,
-        guarantors,
-        stakes_wei,
-        formatted,
-    ).transact({"from": deployer})
+    tx_hash = _sign_and_submit(env, inv, principal_wei, gross_wei, guarantors, stakes_wei)
 
     receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
     return inv, receipt
@@ -171,7 +167,6 @@ class TestCoverageInvariant:
         """If totalStaked < grossRepayment, the transaction must revert."""
         inv = to_bytes32("INV-UNDERCOVER-001")
         agents = chain_env["agents"]
-        signer = chain_env["signer"]
         gross = 45462.33
         gross_wei = to_bdtc_wei(gross)
         principal_wei = to_bdtc_wei(45000)
@@ -183,31 +178,8 @@ class TestCoverageInvariant:
         s3_short = round(gross * 0.30, 2)
         stakes_wei = [to_bdtc_wei(s4_short), to_bdtc_wei(s2_short), to_bdtc_wei(s3_short)]
 
-        sigs = signer.generate_quorum_signatures(
-            invoice_id=inv,
-            borrower=agents["AGT-01"].address,
-            supplier=SUPPLIER,
-            principal_wei=principal_wei,
-            gross_repayment_wei=gross_wei,
-            guarantors=guarantors,
-            guarantor_stakes_wei=stakes_wei,
-        )
-
-        from hexbytes import HexBytes
-        formatted = [HexBytes(s) for s in sigs]
-
         with pytest.raises(Exception, match="TOTAL_STAKE_MUST_EQUAL_GROSS_REPAYMENT"):
-            chain_env["escrow"].functions.executeSyndicateEscrow(
-                inv,
-                agents["AGT-01"].address,
-                SUPPLIER,
-                principal_wei,
-                gross_wei,
-                30,
-                guarantors,
-                stakes_wei,
-                formatted,
-            ).transact({"from": chain_env["deployer"]})
+            _sign_and_submit(chain_env, inv, principal_wei, gross_wei, guarantors, stakes_wei)
 
 
 class TestStakeCapInvariant:
@@ -216,7 +188,6 @@ class TestStakeCapInvariant:
     def test_41_percent_stake_reverts(self, chain_env):
         inv = to_bytes32("INV-OVERCAP-001")
         agents = chain_env["agents"]
-        signer = chain_env["signer"]
         gross = 45462.33
         gross_wei = to_bdtc_wei(gross)
         principal_wei = to_bdtc_wei(45000)
@@ -231,31 +202,8 @@ class TestStakeCapInvariant:
         if diff != 0:
             stakes_wei[2] += diff
 
-        sigs = signer.generate_quorum_signatures(
-            invoice_id=inv,
-            borrower=agents["AGT-01"].address,
-            supplier=SUPPLIER,
-            principal_wei=principal_wei,
-            gross_repayment_wei=gross_wei,
-            guarantors=guarantors,
-            guarantor_stakes_wei=stakes_wei,
-        )
-
-        from hexbytes import HexBytes
-        formatted = [HexBytes(s) for s in sigs]
-
         with pytest.raises(Exception, match="STAKE_EXCEEDS_40_PERCENT_CAP"):
-            chain_env["escrow"].functions.executeSyndicateEscrow(
-                inv,
-                agents["AGT-01"].address,
-                SUPPLIER,
-                principal_wei,
-                gross_wei,
-                30,
-                guarantors,
-                stakes_wei,
-                formatted,
-            ).transact({"from": chain_env["deployer"]})
+            _sign_and_submit(chain_env, inv, principal_wei, gross_wei, guarantors, stakes_wei)
 
 
 class TestZeroTrappedCapitalInvariant:

@@ -4,6 +4,7 @@
 > **Constraints honored (2026-10-26):** remote-only · zero warm connections · near-zero weekly time. The plan is sized for that, not for an ideal world.
 > **Window:** Nov 1 → Dec 19 freeze. Congress Day Dec 26 — Opportunity Connect 1:1s run 9:00–11:00 and 14:00–15:00, Daffodil International University.
 > **Do NOT start before Nov 1.** This week belongs to the preliminary video (the CABC pivot Phase 0, now complete).
+> **Corrected 2026-12-09 (Lead 5 D4, ADR-0006):** templates no longer cite backtest/AUC results (synthetic mechanism simulation, not empirical evidence); the BDT 50,000 merchant loan is attributed to BRAC Bank via bKash; regulatory facts and sources live in `docs/research/`; sends are logged in `docs/outreach-log.md`, which `scripts/validate_partner_evidence.py` checks.
 
 ---
 
@@ -12,8 +13,8 @@
 - **Evidence power ranking** for judges: signed LOI > association letter of support > pilot-interest list with real names > documented outreach pipeline > nothing. Cold outreach converts ~5–10%, so we send 8, follow up once, and bank fallback evidence regardless.
 - **Deduction 3 does not require fieldwork.** Every headline claim already has an official published anchor — done, see `docs/REALITY_ANCHORS.md`. Impact credibility is now "anchored + pilot-designed", not "simulated".
 - **MFIs have a reason to answer:** 724 MRA-licensed MFIs face board-mandated digitization; MFI–fintech pilots are precedented (BRAC; MicroSave report); Bangladesh Bank publishes pilot/partnership guidance. The ask must cost them nothing: one 20-min call about a **shadow pilot on anonymized historical data**.
-- **A named human exists for the merchant side:** the **Karwan Bazar Wholesale Kitchen Market Traders Association** (acting president **Firoz Alam**, named in 2026 press by The Financial Express and bdnews24). Associations respond to recognition + a problem statement. The ask is a **letter of support**, not a commitment.
-- **The bKash comp strengthens the pitch for free:** bKash already runs a digital merchant loan up to BDT 50,000 — exactly the solo-MFS baseline KendraFi's backtest beats. Cite it, don't fight it.
+- **The merchant side has an association:** the **Karwan Bazar Wholesale Kitchen Market Traders Association**. *(Unverified 2026-12-09: the office-bearer's name and the press citation had no link; confirm from a dated source before addressing anyone by name.)* Associations respond to recognition + a problem statement. The ask is a **letter of support**, not a commitment.
+- **The incumbent comp strengthens the pitch for free:** BRAC Bank offers bKash merchants digital loans up to BDT 50,000 ([FE](https://thefinancialexpress.com.bd/trade/brac-bank-launches-nano-loans-of-up-to-tk-50000-for-bkash-merchants)) — the same facility size. Cite it, don't fight it; make no performance comparison.
 
 ## Expected score impact (honest)
 
@@ -34,7 +35,7 @@
 - [ ] Send the association WhatsApp (§T2) to the Karwan Bazar Traders Association office line / Facebook page; if no reply by Nov 5, post it as a Facebook message to the association page
 - [ ] Send 1 email (§T1, personalized) to BRAC Microfinance
 - [ ] Post §T8 (LinkedIn) with the demo video link
-- [ ] Start `docs/outreach-log.md` with the log table (§T10); fill one row per send
+- [ ] Log every send in `docs/outreach-log.md` (Send log table); fill one row per send
 
 ### A2 **[H]** Session 2 — 30 minutes, Nov 25–30
 - [ ] Forward §T4 to every non-responder ("just floating this back up")
@@ -83,7 +84,7 @@
 
 > Dear [Name / Microfinance Innovation Team],
 >
-> I'm [name], leading KendraFi — a Bangladesh-built AI credit-approval engine for wholesale-market merchants, competing at the International AI Builders Congress (Dec 26, DIU). Our model prices a 45,000 BDT restock facility at ~12.5% APR versus the MRA-capped 24% service charge, using peer-guarantee economics instead of field-officer cost. On a 5,000-merchant backtest it lifts default-detection AUC from 0.72 to 0.88 with no raw merchant data ever leaving the institution.
+> I'm [name], leading KendraFi — a Bangladesh-built AI credit-approval engine for wholesale-market merchants, competing at the International AI Builders Congress (Dec 26, DIU). Our modeled pricing for a 45,000 BDT restock facility is 12.50% APR, against the 24% microcredit service-charge ceiling MRA set in 2019, using peer-guarantee economics instead of field-officer cost. It runs today as a synthetic mechanism simulation on test tokens; we have no real-world performance data yet, which is exactly what a shadow pilot would provide.
 >
 > We are designing a 90-day shadow pilot with one MRA-licensed MFI — your historical anonymized data, our engine scores in parallel, zero cost and zero data risk to you. Could we take 20 minutes on a call?
 >
@@ -95,13 +96,13 @@
 ### T3 — Expert/partner email (BIDS, LightCastle)
 **Subject:** Methodology review — 20 minutes (AI credit engine, congress submission)
 
-> Dear [Name], I lead KendraFi, a Bangladeshi AI credit-approval protocol for market merchants (deterministic NumPy risk core, peer-guarantee syndicate, zero-LLM math; full architecture here). We're submitting to the International AI Builders Congress (Dec 26). Given your work on digital microfinance, would you take 20 minutes to review our risk-model and backtest design? If it holds, a short technical review note from you would carry real weight with the judges — and we'd welcome a deeper collaboration afterward. Everything is documented and reproducible. Thank you.
+> Dear [Name], I lead KendraFi, a Bangladeshi AI credit-approval protocol for market merchants (deterministic NumPy risk core, peer-guarantee syndicate, zero-LLM math; full architecture here). We're submitting to the International AI Builders Congress (Dec 26). Given your work on digital microfinance, would you take 20 minutes to review our risk model and our synthetic-simulation methodology (no empirical claims yet)? If it holds, a short technical review note from you would carry real weight with the judges — and we'd welcome a deeper collaboration afterward. Everything is documented and reproducible. Thank you.
 
 ### T4 — Follow-up (forward original)
 > Just floating this back up — happy to send the one-pager if useful. If a call is easier: [Tue 8pm / Wed 9pm / Sat 11am] work? Either way, thanks for the work you do.
 
 ### T5 — 20-min call script (5 bullets)
-1. Problem: merchants pay 24%+ for restock capital; bKash's 50k merchant loan proves demand for exactly this facility size.
+1. Problem: merchants pay up to the 24% microcredit ceiling for restock capital; BRAC Bank's bKash merchant loan (up to BDT 50,000) shows banks already serve this facility size.
 2. What we built: 60-second demo walkthrough (voice note → NumPy audit → agent negotiation → on-chain escrow).
 3. The ask: a **shadow pilot** — anonymized historical data, our engine scores in parallel, zero data leaves you.
 4. What they get: free methodology review, pilot protocol, named design-partner credit in our congress validation report.
@@ -125,10 +126,10 @@ Title: **KendraFi পাইলটে যোগ দিন / Join the KendraFi pil
 1. Name (নাম)  2. Business / market (ব্যবসা ও বাজার)  3. Phone (মোবাইল)  4. Biggest monthly financing challenge (dropdown: restock capital / interest cost / speed / collateral)  5. Would you join a 90-day pilot? (yes / maybe)
 
 ### T8 — LinkedIn post (~70 words)
-> We built KendraFi — an AI-agent credit network for Dhaka's market merchants. Peer guarantees replace field officers: 45,000 BDT restock at ~12.5% modeled APR vs 24%+ microfinance, with zero-LLM math, on-chain escrow, and a 5,000-merchant backtest (AUC 0.72→0.88). Representing Bangladesh at the International AI Builders Congress, Dec 26. If you run an MFI or wholesale business — I'd love 20 minutes. [demo link]
+> We built KendraFi — an AI-agent credit network for Dhaka's market merchants. Peer guarantees replace field officers: 45,000 BDT restock at 12.50% modeled APR vs the 24% microcredit ceiling, with zero-LLM math and on-chain escrow on a testnet with valueless test tokens. It's a synthetic simulation today; we're looking for a shadow-pilot partner to test it on real data. Representing Bangladesh at the International AI Builders Congress, Dec 26. If you run an MFI or wholesale business — I'd love 20 minutes. [demo link]
 
 ### T9 — Opportunity Connect 60-second ask (verbatim)
-> "KendraFi is a zero-LLM-math credit engine plus a peer-guarantee agent protocol for market merchants — 12.5% modeled APR against the 24% MFI cap. Backtest: default-detection AUC 0.88, portfolio losses down 61%, everything anchored to Bangladesh Bank, MRA, and IFC published data. We're scheduling a 90-day shadow pilot with one MRA-licensed MFI — zero cost, anonymized historical data, nothing leaves your systems. Can I send you our one-pager and pilot protocol?"
+> "KendraFi is a zero-LLM-math credit engine plus a peer-guarantee agent protocol for market merchants — 12.50% modeled APR against the 24% microcredit ceiling. Today it's a synthetic mechanism simulation on testnet with valueless test tokens; no real-world performance claims yet, and the regulatory path follows Bangladesh Bank's e-loan circular (bank pilot of at least six months). We're scheduling a 90-day shadow pilot with one MRA-licensed MFI — zero cost, anonymized historical data, nothing leaves your systems. Can I send you our one-pager and pilot protocol?"
 
 ### T10 — Outreach log (`docs/outreach-log.md`)
 | # | Date sent | Target | Channel | Template | Reply? | Next action |

@@ -113,3 +113,48 @@ integration phase pass. Do not cite them as verified.
 ### 8. Claims that must not be made yet
 - Do not cite database isolation as verified until the proof file shows a real `PASS` run.
 - Do not claim worker health or a running relayer.
+
+## Task D4 — Partner and integration research (2026-12-09)
+
+### 2. Exported artifacts
+- `docs/research/regulated-pilot-feasibility.md`: 12 findings (R1–R12). R1–R10 were read from the
+  Bangladesh Bank circular PDFs themselves (BRPD-1 Circ. 11/2026, BRPD-1 Circ. 17/2026, FE Circ. 24/2022);
+  R11–R12 are dated press reports, marked *secondary*. Open legal questions listed.
+- `docs/research/mfs-integration-boundary.md`: bKash (M1–M8) from developer.bka.sh; bundlers/paymasters
+  (P1–P5) from Pimlico, Coinbase CDP, Alchemy docs and EIP-4337.
+- `docs/outreach-log.md`: 5 RESEARCHED claims with sources, 4 outreach slots (bank/MFI, wholesaler,
+  legal reviewer, bKash sandbox), all **PENDING with no owner**, and an empty send log.
+- `scripts/validate_partner_evidence.py` + `tests/test_partner_evidence.py`.
+- Outreach templates corrected: no backtest/AUC/"losses down 61%" claims; BDT 50,000 merchant loan
+  attributed to BRAC Bank via bKash; the unlinked office-bearer name for the Karwan Bazar association is
+  flagged unverified.
+
+### 3. Tests run
+`python scripts/validate_partner_evidence.py` → exit 0 ("5 claims checked; 4 outreach slots still
+PENDING"). `python -m pytest tests/test_partner_evidence.py -q` → 5 passed.
+
+### 4. Findings other leads should know
+- Spec §7.2 holds: the e-loan circular requires *biometric* identity verification and forbids agents
+  or third parties from storing biometric data (¶2(e)).
+- Data residency (R5) means a real pilot cannot keep borrower data in the current Supabase region.
+- Lead 1: Pimlico documents Base Sepolia + EntryPoint v0.7 bundler and paymaster (P1–P2); CDP's
+  EntryPoint version is unconfirmed (P3); Alchemy's Base Sepolia support is unconfirmed (P4).
+- Lead 2/4: any bKash wording must say "simulated". Real IPN needs bKash onboarding (M5).
+
+### 8. Claims that must not be made yet
+- No bank, MFI, wholesaler, legal reviewer or bKash relationship exists. No LOI exists.
+- "24% MFI cap" only with its 2019 date (R11), until a current MRA source is found.
+- BRPD-1 Circ. 17 (e-Payment Credit, ≤ BDT 10,000 bills) is not approval for wholesale finance.
+
+## Lead 5 completion (D1–D4)
+
+| Item | State |
+|---|---|
+| D1 spec migration | Merged to `main` (PR #22) |
+| D2 root tooling | Done; CI workflow not yet executed on GitHub |
+| D3 worker + DB isolation | Units/docs done; **live DB proof and `npm run test:auth` PENDING** (no Docker); worker health PENDING_INTEGRATION |
+| D4 research | Done; **all human outreach PENDING, no owners assigned** |
+
+Needed from the team: start Docker and run the commands in `docs/POSTGRES_SECURITY_PROOF.md`; name owners
+for outreach slots S1–S4 in `docs/outreach-log.md`. Integrated adversarial testing, public protocol
+verification and the release freeze belong to the integration/release plan.

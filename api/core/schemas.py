@@ -6,14 +6,34 @@ Tier-2 deterministic risk audits, multi-agent CNP negotiation,
 secp256k1 ZK range proofs, and on-chain escrow cosigning.
 """
 
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
 import re
-from typing import List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 from web3 import Web3
 
 EIP55_WALLET_REGEX = r"^0x[a-fA-F0-9]{40}$"
 AGENT_ID_REGEX = r"^AGT-0[1-5]$"
+BYTES32_HEX_REGEX = r"^0x[0-9a-fA-F]{64}$"
+ZERO_BYTES32 = "0x" + "00" * 32
+TOKEN_DECIMALS = 18  # interface-v1.json#FacilityTerms: BDTc minor units
+
+
+def bdt_to_minor(bdt: Any) -> int:
+    """interface-v1.json unit rule: ROUND_HALF_UP(bdt, 2) * 10**18 (a unit conversion, not risk math)."""
+    return int(Decimal(str(bdt)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) * 10**TOKEN_DECIMALS)
+
+
+def minor_to_bdt(minor: int) -> float:
+    return float(Decimal(int(minor)) / Decimal(10**TOKEN_DECIMALS))
+
+
+def _checksum(addr: str) -> str:
+    if not isinstance(addr, str) or not re.match(EIP55_WALLET_REGEX, addr.strip()):
+        raise ValueError(f"Invalid Ethereum address: {addr!r}")
+    return Web3.to_checksum_address(addr.strip())
 
 # High-precision injection patterns covering directive overrides, system manipulation, and adversarial jailbreaks
 PROMPT_INJECTION_PATTERNS = [
@@ -310,3 +330,94 @@ class ZeroTrustInterceptLog(BaseModel):
     reason: str = Field(..., description="Standardized error code (e.g. TIER0_PROMPT_INJECTION_DETECTED, X402_UNVERIFIED_SUPPLIER_ADDRESS)")
     payload_digest: str = Field(..., description="SHA-256 hash of intercepted raw payload")
     action_taken: str = Field(default="BLOCKED_AND_RECORDED", description="Enforcement action applied")
+
+
+# ==============================================================================
+# BOUNDED-AUTONOMY PROTOCOL TYPES (contract pack v1.1, interface-v1.json)
+# Pydantic dataclasses so callers can derive variants with dataclasses.replace and still be validated.
+# ==============================================================================
+
+
+@pydantic_dataclass(frozen=True)
+class FacilityTerms:
+    """interface-v1.json#FacilityTerms in snake_case. Amounts are BDTc minor units (18 decimals).
+
+    Before negotiation clears, guarantors/guarantor_stakes are empty (draft terms); complete terms carry
+    exactly three of each and are the only thing an agent signs.
+    """
+
+    invoice_id: Annotated[str, Field(min_length=4, max_length=64)]
+    borrower: str
+    supplier: str
+    funder: str
+    principal: Annotated[int, Field(gt=0)]
+    gross_repayment: Annotated[int, Field(gt=0)]
+    tenor_days: Annotated[int, Field(ge=1, le=180)]
+    grace_days: Annotated[int, Field(ge=0, le=14)]
+    peer_yield_apr_bps: Annotated[int, Field(ge=0)]
+    deadline: Annotated[int, Field(gt=0)]
+    guarantors: Tuple[str, ...] = ()
+    guarantor_stakes: Tuple[int, ...] = ()
+    risk_report_hash: str = Field(default=ZERO_BYTES32, pattern=BYTES32_HEX_REGEX)
+    zk_proof_hash: str = Field(default=ZERO_BYTES32, pattern=BYTES32_HEX_REGEX)
+    model_version: str = Field(default=ZERO_BYTES32, pattern=BYTES32_HEX_REGEX)
+
+    @field_validator("borrower", "supplier", "funder")
+    @classmethod
+    def _checksum_party(cls, v: str) -> str:
+        return _checksum(v)
+
+    @field_validator("guarantors")
+    @classmethod
+    def _checksum_guarantors(cls, v: Tuple[str, ...]) -> Tuple[str, ...]:
+        return tuple(_checksum(a) for a in v)
+
+    @model_validator(mode="after")
+    def _complete_or_draft(self) -> "FacilityTerms":
+        if len(self.guarantors) != len(self.guarantor_stakes) or len(self.guarantors) not in (0, 3):
+            raise ValueError("FacilityTerms needs exactly 3 guarantors with 3 stakes, or none (draft)")
+        if self.guarantors and sum(self.guarantor_stakes) != self.gross_repayment:
+            raise ValueError("guarantor_stakes must sum exactly to gross_repayment")
+        return self
+
+    @property
+    def is_complete(self) -> bool:
+        return len(self.guarantors) == 3
+
+
+@pydantic_dataclass(frozen=True)
+class RiskReport:
+    """interface-v1.json#RiskReport. Lead 3's risk_models.RiskReport replaces this binding at integration."""
+
+    borrower_id: Annotated[str, Field(pattern=AGENT_ID_REGEX)]
+    status: Literal["VERIFIED", "INSUFFICIENT_EVIDENCE", "SYBIL_WASH_COLLUSION_HOLD"]
+    dscr: Optional[float]
+    gross_repayment_bdt: Optional[float]
+    projected_net_cashflow_bdt: Optional[float]
+    entropy_metrics: Dict[str, Any]
+    data_root_hex: Annotated[str, Field(pattern=BYTES32_HEX_REGEX)]
+    model_version: Annotated[str, Field(min_length=1)]
+    evidence_timestamp: int
+
+
+@pydantic_dataclass(frozen=True)
+class AgentBid:
+    """interface-v1.json#AgentBid. Unsigned until the agent's own signer accepts the complete final terms.
+
+    `reason` and `utility` are backward-compatible additions (handoff): the decision code and the full
+    UtilityBreakdown so cash yield and expected loss stay visible.
+    """
+
+    facility_id: str
+    agent_id: Annotated[str, Field(pattern=AGENT_ID_REGEX)]
+    round_num: Annotated[int, Field(ge=1, le=3)]
+    action: Literal["BID", "ABSTAIN", "ACCEPT", "REJECT"]
+    alpha: Annotated[float, Field(ge=0.0, le=0.40)]
+    min_yield_apr_bps: Annotated[int, Field(ge=0)]
+    expected_cash_utility_bdt: float
+    authorized_subsidy_bdt: Annotated[float, Field(ge=0.0)]
+    expires_at: int
+    terms_hash: Optional[str] = Field(default=None, pattern=BYTES32_HEX_REGEX)
+    signature: Optional[str] = None
+    reason: Optional[str] = None
+    utility: Optional[Dict[str, float]] = None

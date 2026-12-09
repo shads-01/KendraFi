@@ -1,0 +1,11 @@
+{
+  "version": "1.1",
+  "note": "Public owner mandates (interface-v1.json#AgentPolicy). Canonical: 100 bps reservation, 400.00 BDT explicit subsidy, pd 0.015, recovery 0, volatility cost 5.00. Caps are owner mandates that reproduce the v1.1 40/35/25 allocation. Addresses are the public Anvil dev session keys (chain 31337 / offline only): replace account and session addresses from deployment before any public-chain use. account_address equals session_address until AA accounts are deployed.",
+  "agents": [
+    {"agent_id": "AGT-01", "account_address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955", "session_address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955", "max_alpha_bps": 4000, "min_yield_apr_bps": 100, "max_cv": 0.55, "max_subsidy_bdt": 400.0, "expiry": 1798761600, "volatility_cost_bdt": 5.0, "pd": 0.015, "recovery_rate": 0.0},
+    {"agent_id": "AGT-02", "account_address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f", "session_address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f", "max_alpha_bps": 3500, "min_yield_apr_bps": 100, "max_cv": 0.55, "max_subsidy_bdt": 400.0, "expiry": 1798761600, "volatility_cost_bdt": 5.0, "pd": 0.015, "recovery_rate": 0.0},
+    {"agent_id": "AGT-03", "account_address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720", "session_address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720", "max_alpha_bps": 2500, "min_yield_apr_bps": 100, "max_cv": 0.55, "max_subsidy_bdt": 400.0, "expiry": 1798761600, "volatility_cost_bdt": 5.0, "pd": 0.015, "recovery_rate": 0.0},
+    {"agent_id": "AGT-04", "account_address": "0x2F1772a53f02b1a808631647254C45afd9A934BE", "session_address": "0x2F1772a53f02b1a808631647254C45afd9A934BE", "max_alpha_bps": 4000, "min_yield_apr_bps": 100, "max_cv": 0.55, "max_subsidy_bdt": 400.0, "expiry": 1798761600, "volatility_cost_bdt": 5.0, "pd": 0.015, "recovery_rate": 0.0},
+    {"agent_id": "AGT-05", "account_address": "0x24b34C052B06EDf4E9aa303D331DE14Ad0f2271D", "session_address": "0x24b34C052B06EDf4E9aa303D331DE14Ad0f2271D", "max_alpha_bps": 4000, "min_yield_apr_bps": 100, "max_cv": 0.55, "max_subsidy_bdt": 400.0, "expiry": 1798761600, "volatility_cost_bdt": 5.0, "pd": 0.015, "recovery_rate": 0.0}
+  ]
+}

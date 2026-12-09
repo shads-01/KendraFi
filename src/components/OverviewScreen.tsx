@@ -169,7 +169,7 @@ export function OverviewScreen({
                 color: "var(--kf-gold)",
                 pattern: "solid",
                 description:
-                  "Peer Guarantor: 25% absorbed to achieve exact 100% Nash equilibrium. Expected utility: +৳51.40.",
+                  "Peer Guarantor: 25% absorbed to reach exact 100% quorum coverage in the labelled fixture. Expected utility: +৳51.40.",
               },
             ],
           },

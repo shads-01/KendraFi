@@ -14,6 +14,9 @@ import {
 import { Icon } from "./Icons";
 import { SigningMark } from "./SigningMark";
 import { NOT_PRODUCED } from "../lib/execution-result";
+import { buildMandateViewModel } from "../lib/mandate-view";
+import { CapitalStackCard } from "./CapitalStackCard";
+import { MandateReceipt } from "./MandateReceipt";
 import { ExecutionEvidencePanel } from "./ExecutionEvidencePanel";
 import { ScenarioStatus, chainModeLabel } from "./ScenarioStatus";
 
@@ -102,6 +105,18 @@ export function CommandCenterScreen({
         ? currentReceipt.peerVotes.reduce((sum, vote) => sum + vote.alphaStar, 0)
         : null;
     const signedCount = currentReceipt?.signers.length ?? 0;
+    const mandateModel = currentReceipt
+        ? buildMandateViewModel({
+            principal_bdt: currentReceipt.principalBdt,
+            gross_repayment_bdt: currentReceipt.grossRepaymentBdt,
+            capital_stack_bdt: currentReceipt.capitalStackBdt,
+            net_supplier_payout_bdt: currentReceipt.netSupplierPayoutBdt,
+            peer_votes: currentReceipt.peerVotes.map((vote) => ({
+                stake_bdt: vote.stakeBdt,
+                authorized_subsidy_bdt: vote.authorizedSubsidyBdt,
+            })),
+        })
+        : null;
 
     // Progressive disclosure & interactive tester states
     const [arenaTab, setArenaTab] = useState<"pentagon" | "cnp" | "zk">("pentagon");
@@ -1343,6 +1358,13 @@ export function CommandCenterScreen({
                                     </strong>
                                 </div>
                             </div>
+
+                                {mandateModel && (
+                                    <>
+                                        <CapitalStackCard model={mandateModel} lang={lang} />
+                                        <MandateReceipt model={mandateModel} lang={lang} />
+                                    </>
+                                )}
 
                             {/* Compact 2x2 Safety Gate Summary (Crisp non-truncating chips + status seal) */}
                             {(!isLiveBlocked && scenario === "valid" && !showFirewallDetails) ? (

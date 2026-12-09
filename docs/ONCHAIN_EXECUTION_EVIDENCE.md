@@ -1,129 +1,86 @@
-# KendraFi — On-Chain Execution Evidence & Verification Audit
-**Competition:** International AI Builders Congress 2026 (CloudCamp Bangladesh) — FinSphere AI / SME Capital Engine  
-**Co-Organizer:** Daffodil International University · Congress Day: Dec 26, 2026, Dhaka  
-**Theme:** *"Build Products. Create Jobs. Grow Economies. Solve Global Problems."* — FinSphere AI: SME Capital Engine  
-**Role:** `[Lead 1: Smart Contract Architect & Lead 5: Security Auditor]`  
-**Date:** November 28, 2026  
+# KendraFi — On-Chain Execution Evidence
 
----
+**Owner:** Lead 1 (contracts/AA) · **Updated:** 2026-12-09 · **Protocol:** ADR-0006 bounded autonomy, contract pack v1.1
 
-## 1. Smart Contract Infrastructure & Verification Status
+## Status: PENDING — no public testnet evidence exists
 
-All smart contracts are authored in **Solidity 0.8.20** and compiled under **Paris EVM** (`foundry.toml`) ensuring 100% bytecode compatibility across **Base Sepolia (Chain ID 84532)** and **FISCO BCOS v3.x Enterprise Consortium Chain**.
+The bounded-autonomy contracts have not been deployed to Base Sepolia, and no UserOperation has
+been sent. This environment has no ERC-4337 bundler URL and no funded keys (see
+`docs/research/aa-provider.md`). So `contracts/deployment_receipt.json` does not exist, and
+`python scripts/verify_testnet_protocol.py` exits 1 with `NO_EVIDENCE`. Until this section says
+otherwise, any screen, deck or message that claims live Base Sepolia execution is false.
 
-| Contract Name | Bytecode Verification | Test Evidence | Live Deployment Status |
-| :--- | :--- | :--- | :--- |
-| **`KendraEscrow`** | `solc 0.8.20` (Paris) — compiled bytecode in `contracts/out/` | **14 PyEVM assertions pass** (`tests/test_contracts_evm.py`) | Awaiting Base Sepolia ETH in relayer `0x496D2B645c60B4a91acfD55357A20Da086f446E5` |
-| **`MockBDTc`** | `solc 0.8.20` (Paris) — ERC-20 + EIP-2612 Permit | **Permit + transferFrom tested in PyEVM** | Same relayer dependency |
-| **`AgentSessionAccount`** | `solc 0.8.20` (Paris) — ERC-4337 `validateUserOp` | **Target allowlist + low-s tested in PyEVM** | Same relayer dependency |
+Earlier versions of this page described the pre-ADR-0006 contracts (flat-argument escrow,
+Besley-Coate bailout). Those contracts and claims are retired.
 
-> **Honest Disclosure:** No contracts have been deployed to Base Sepolia yet. All verification below is from real compiled bytecode executed in PyEVM (`eth-tester`). The deployment script (`scripts/deploy_and_verify_contracts.py`) is ready and will deploy + verify on Blockscout once the relayer wallet holds ~0.005 Base Sepolia ETH.
+## What is verified today (local and reproducible)
 
-> **Local Anvil Proof:** Run `python scripts/local_anvil_e2e.py` to execute all 3 scenarios against a local Anvil fork (chain ID 31337) and produce verifiable tx receipts in `api/data/anvil_execution_receipts.json`.
+| Evidence | Command | What it proves |
+|---|---|---|
+| Foundry suite | `cd contracts && forge test` | Full-terms EIP-712 binding: changing any term makes the signatures fail. Also funder and caller checks, registered-agent plus session-policy authority, default recovery after grace, one 14-day monsoon extension, bailout removal, and gas budgets. |
+| PyEVM suite | `python -m pytest tests/test_contracts_evm.py tests/test_contract_invariants.py` | The same contracts driven from Python: terms-hash parity with `chain_executor`, settlement and repayment with zero trapped capital, and liquidation that never takes more than is owed. |
+| Live Anvil relayer | `python -m pytest tests/test_prompt07_chain_executor.py` (needs `anvil`) | The Python relayer against a local node: origination, monsoon grace (+14 days), and repayment. |
+| AA worker | `npm run test:aa` | The custom account signs the v0.7 userOpHash with the session key. Only ORIGINATE and REPAY reach the escrow, one UserOperation is in flight at a time, and a timeout returns the hash as pending. |
+| Evidence validator | `python -m pytest tests/test_onchain_evidence.py` | The gate rejects wrong chains, placeholder hashes, simulated tx modes, and unbound or duplicate facilities. The real-evidence test is reported **PENDING (skipped)**; with `REQUIRE_TESTNET_EVIDENCE=1` it fails. |
 
----
+Everything above runs on local chains or in-process EVMs. None of it is testnet evidence.
 
-## 2. EIP-712 Domain Separator & Typehash Constants
+## Signed types (contract pack v1.1)
 
-The on-chain contract (`contracts/src/KendraEscrow.sol`) and off-chain signer (`api/core/chain_executor.py`) share identical keccak256 typehashes:
-
-### 2.1 EIP-712 Domain Separator
 ```text
-EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)
-- Name: "KendraFi"
-- Version: "1"
-- Chain ID: Dynamically set (84532 for Base Sepolia, 31337 for local Anvil)
-- Verifying Contract: Set at deployment time
+EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)  name "KendraFi", version "1"
+FacilityTerms(bytes32 invoiceId,address borrower,address supplier,address funder,uint256 principal,
+              uint256 grossRepayment,uint256 tenorDays,uint256 graceDays,uint256 peerYieldAprBps,
+              uint256 deadline,address[3] guarantors,uint256[3] guarantorStakes,bytes32 riskReportHash,
+              bytes32 zkProofHash,bytes32 modelVersion)
+BorrowerIntent(bytes32 termsHash,address borrower)
+GuaranteeStake(bytes32 termsHash,address guarantor,uint256 stakeAmount)
 ```
 
-**Mathematical Verification:** The `DOMAIN_SEPARATOR` is deterministically computed both in `KendraEscrow.sol:constructor()` (line 185) and `ZeroTrustSessionKeySigner.__init__()` (line 200 of `chain_executor.py`). The PyEVM test `test_domain_separator_match` confirms byte-identical output.
+`termsHash` is `KendraEscrow.hashFacilityTerms(terms)`, the EIP-712 struct hash, with arrays encoded
+as `keccak256(abi.encode(arr))`. Cross-runtime fixture: `0xbaab8c3fb01b5b7b7f305a4935a65180463cd8d286e7e885e4b5313b7f3c7c48`.
 
-### 2.2 Struct Typehashes
-1. **`BORROWER_INTENT_TYPEHASH`:**
-   ```text
-   keccak256("BorrowerIntent(bytes32 invoiceId,address borrower,address supplier,uint256 principal,uint256 grossRepayment)")
-   = 0x3d30b2e88a0e285a26a575a7b05423f5b0ea4e28bbdcf982e5d956f4e1f74a01
-   ```
-2. **`GUARANTEE_STAKE_TYPEHASH`:**
-   ```text
-   keccak256("GuaranteeStake(bytes32 invoiceId,address borrower,address supplier,uint256 principal,address guarantor,uint256 stakeAmount)")
-   = 0xb092da0d7b2609c12b7f9408ce7a810940dc61234907106bcde82739401abcf8
-   ```
+## Runbook to produce real evidence (when credentials exist)
 
-**Verification:** Both typehashes are computed identically on-chain (Solidity `keccak256(...)`) and off-chain (`Web3.keccak(text=...)`) — confirmed by `test_contracts_evm.py::test_quorum_settlement_and_financial_invariants`.
+1. Configure `.env` (never committed):
+   - `BASE_SEPOLIA_RPC_URL`
+   - `RELAYER_PRIVATE_KEY`, holding at least 0.02 Base Sepolia ETH
+   - `AGT_01..04_SESSION_PRIVATE_KEY`
+   - a bundler URL that lists EntryPoint v0.7 (`npm run spike:aa` must pass first)
+2. Run `python scripts/deploy_and_verify_contracts.py`. It:
+   - deploys BDTc, the escrow, and four agent accounts
+   - binds the session keys
+   - deposits guarantor collateral under the account addresses
+   - caps the borrower's repayment allowance
+   - prefunds the EntryPoint deposits
+   - submits Blockscout source verification
+   - writes the deployment section of `contracts/deployment_receipt.json`
+3. Start the worker (`npm run worker:build && npm run worker:start`, env per
+   `integration/lead-1-provider-env.md`). Then, through `api.core.aa_worker.submit_userop`:
+   - **origination**: the canonical facility, submitted from AGT-01's account (`tx_mode` LIVE_AA_USEROP);
+   - **repayment**: AGT-01's account repays the gross amount from its own BDTc;
+   - **default**: a separate one-day facility, left unpaid past `dueAt + graceDays`, then
+     `liquidateDefault` (anyone may call it);
+   - **monsoon**: `extendMonsoonGrace` on an active facility, with a real weather-attestation hash
+     (`dueAt` moves by exactly 14 days);
+   - **replay**: resubmit the origination terms and record the rejection.
+4. Append each result (userOpHash, containing tx hash, invoiceId, termsHash, sender or payer) to
+   `contracts/deployment_receipt.json`. Copy every value from a receipt; never type one in.
+5. Run `python scripts/verify_testnet_protocol.py && REQUIRE_TESTNET_EVIDENCE=1 python -m pytest tests/test_onchain_evidence.py`.
+   The script re-reads every transaction from the chain and checks the EntryPoint
+   `UserOperationEvent` for each recorded userOpHash and sender. It also compares escrow
+   post-state: the originated facility is REPAID, the one-day facility is DEFAULTED, and the
+   termsHash and weather attestation match.
+6. Only then update the Status section above, with explorer links.
 
----
+## Transaction mode policy (TransactionResult v1.1)
 
-## 3. Quorum Signatures — Cryptographic Evidence
+| `tx_mode` | Meaning |
+|---|---|
+| `LIVE_AA_USEROP` | Submitted by the AA worker. Status stays `CHAIN_SETTLEMENT_PENDING` until a receipt exists. |
+| `LIVE_RPC_BROADCAST` | A transaction from the relayer EOA, for relayer-only calls such as monsoon grace. |
+| `REPLAY_OF_VERIFIED_TESTNET_TX` | A replay of a receipt that passed the validator above. |
+| `OFFLINE_SIMULATION` | Nothing was broadcast. `tx_hash` is null and a `simulation_id` is shown. |
+| `ONCHAIN_ERROR` | A broadcast was attempted and failed. The error is shown as is. |
 
-During the standard scenario (`INV-2026-DHAKA-001`), all 4 agents generate genuine `secp256k1` signatures over the EIP-712 typed digests using real private keys:
-
-| Signer | Agent | Role | Address | Verification |
-|---|---|---|---|---|
-| `AGT-01` | Rahim Store | BorrowerIntent (L₁ = 45,000 BDT) | `0x14dC79964da2C08b23698B3D3cc7Ca32193d9955` | `ECDSA.recover(borrowerDigest, sig) == address` ✅ |
-| `AGT-04` | Nasrin Pharmacy | GuaranteeStake (40.0%, 18,184.93 BDT) | Derived from session key | `ECDSA.recover(stakeDigest, sig) == address` ✅ |
-| `AGT-02` | Fatema Textiles | GuaranteeStake (35.0%, 15,911.82 BDT) | Derived from session key | `ECDSA.recover(stakeDigest, sig) == address` ✅ |
-| `AGT-03` | Kamal Agro | GuaranteeStake (25.0%, 11,365.58 BDT) | Derived from session key | `ECDSA.recover(stakeDigest, sig) == address` ✅ |
-
-**How to verify yourself:** Run `pytest tests/test_contracts_evm.py -k test_quorum_settlement -v`. The test deploys real bytecode, funds agents with BDTc, generates live EIP-712 signatures, calls `executeSyndicateEscrow` on-chain, and verifies all 4 `ECDSA.recover` calls match their expected signers.
-
----
-
-## 4. On-Chain Financial Invariants (PyEVM Verified)
-
-Every financial rule enforced in Solidity is verified against real compiled bytecode:
-
-| Invariant | Solidity Enforcement | PyEVM Test Proof |
-|---|---|---|
-| **100% stake coverage** | `require(totalStaked == grossRepayment)` | `test_quorum_settlement_and_financial_invariants` |
-| **40% single-agent cap** | `require(stake <= maxAllowedStake)` | `test_stake_cap_enforcement` |
-| **No duplicate guarantors** | `require(guarantors[0] != guarantors[1] && ...)` | `test_duplicate_guarantor_rejection` |
-| **Borrower ≠ guarantor** | `require(guarantor != borrower)` | Verified in quorum test |
-| **98.5% supplier payout** | `netPayout = principal - (principal * 150) / 10000` | `assert supplier_balance_after - supplier_balance_before == expected_net` |
-| **1.5% MDR to bailout reserve** | `bailoutReserveBalance += mdrFee` | `assert reserve_after - reserve_before == mdr_fee` |
-| **Real ERC-20 collateral lock** | `bdtcToken.transferFrom(guarantor, escrow, deficit)` | `test_uninsured_guarantor_reverts` |
-| **EIP-2612 gasless permit deposit** | `bdtcToken.permit(...)` + `depositCollateralWithPermit(...)` | `test_permit_collateral_deposit` |
-| **Full repayment unlocks collateral** | `collateralLockedAmounts[invoiceId][i] = 0` | `test_repayment_full_lifecycle` |
-| **1.0% APR yield payout** | `yieldAmount = (stake * 100 * tenorDays) / (10000 * 365)` | `assert yield_total == expected_yield` |
-| **Zero trapped capital** | `bdtcToken.transfer(fac.funder, funderReturn)` | `assert escrow_balance_after == reserve_only` |
-| **Monsoon bailout — no slashing** | `guarantorAvailableCollateral[g] += locked` | `test_monsoon_bailout_unslashed_collateral` |
-
----
-
-## 5. Honest Transaction Mode Policy
-
-In strict compliance with **Engineering Self-Critic Rule 4** and the codebase's honest provenance system:
-
-| Mode | When It Appears | What It Means |
-|---|---|---|
-| `[LIVE RPC BROADCAST]` | Smart contracts deployed and relayer has gas | Real Base Sepolia transaction with Blockscout explorer link |
-| `[OFFLINE SIMULATION]` | No deployed contract or no gas available | All cryptography (EIP-712 signing, ECDSA recovery, ZK proofs) executes locally but no on-chain tx is broadcast. `tx_hash = null`, `simulation_id = "SIM-..."` |
-| `[REPLAY OF VERIFIED TESTNET TX]` | Previously verified live tx replayed offline | Only shown if `VERIFIED_TESTNET_RECEIPTS` contains a real receipt with non-zero `block_number` |
-| `[ON-CHAIN ERROR]` | Live broadcast attempted but failed | Error message displayed transparently |
-
-**Zero fabricated transactions.** The system never generates synthetic transaction hashes or fake Blockscout URLs. When offline, `tx_hash` is explicitly `null` and the UI displays a yellow `[OFFLINE SIMULATION]` badge.
-
----
-
-## 6. How Judges Can Verify Everything
-
-### Option A: Run PyEVM Tests (No external dependencies)
-```bash
-cd F:\Hackaton\KendraFi
-.venv\Scripts\python -m pytest tests/test_contracts_evm.py -v
-```
-This deploys real Solidity bytecode in-process and verifies every invariant listed in Section 4.
-
-### Option B: Run Local Anvil Full E2E (Requires Anvil/Foundry)
-```bash
-anvil --chain-id 31337 --port 8546 &
-python scripts/local_anvil_e2e.py
-```
-Deploys all 3 contracts, executes all scenarios, and saves real tx receipts to `api/data/anvil_execution_receipts.json`.
-
-### Option C: Live Base Sepolia Deployment
-```bash
-# Once relayer 0x496D2B645c60B4a91acfD55357A20Da086f446E5 has ~0.005 ETH:
-python scripts/deploy_and_verify_contracts.py
-```
-Deploys, funds, executes, and publishes verified source code on Blockscout.
+No component generates synthetic transaction hashes or explorer URLs.

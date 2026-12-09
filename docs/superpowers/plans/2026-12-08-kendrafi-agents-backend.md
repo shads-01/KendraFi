@@ -1,6 +1,6 @@
 # KendraFi Autonomous Agents and Backend Lifecycle Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Recommended sub-skill: superpowers:subagent-driven-development or superpowers:executing-plans (the superpowers plugin is not installed here as of 2026-12-09; install it, or execute the tasks in order by hand with one commit per task). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace scripted negotiation and success-oriented backend state transitions with independent agent decisions, real no-deal paths, independent signatures, and receipt-confirmed lifecycle state.
 
@@ -20,7 +20,8 @@ Work only in the `feat/agents-backend` worktree. You do not need any other lead'
 
 ## Review Focus
 
-- Highest accepted reservation yield, not a scripted 1.00%, determines clearing feasibility.
+- Highest accepted reservation yield, not a scripted 1.00%, determines clearing feasibility. With the canonical mandates every reservation is 100 bps, so canonical clears at exactly 100 bps (37.37); the high-reservation test policy must re-price in round 2.
+- No production financial math in Lead 2 files: utility comes from an injected `UtilityFn` (`interface-v1.json#UtilityFunction`).
 - Any under-covered syndicate returns `NO_DEAL` without ZK/signature/escrow artifacts.
 - Missing one agent key prevents only that agent's signature; it never causes another service to sign on its behalf.
 - A post-submit timeout is pending and reconciles by hash without duplicate payment or escrow calls.
@@ -42,24 +43,33 @@ Work only in the `feat/agents-backend` worktree. You do not need any other lead'
 
 **Interfaces:**
 - Consumes: `AgentPolicy`, `FacilityTerms`, and `RiskReport` from the master/Risk plan.
-- Produces: `AgentPolicy.evaluate(terms: FacilityTerms, risk: RiskReport, candidate_alpha: float, offered_yield_bps: int) -> AgentBid`.
+- Consumes: `UtilityFn` with the `interface-v1.json#UtilityFunction` signature. Tests inject `docs/superpowers/contracts/utility_reference_v1.compute_utility_breakdown`; integration injects Lead 3's `risk_engine.compute_utility_breakdown`.
+- Produces: `AgentPolicy.evaluate(terms: FacilityTerms, risk: RiskReport, candidate_alpha: float, offered_yield_bps: int, utility_fn: UtilityFn) -> AgentBid` implementing `interface-v1.json#PolicyDecisionRule` exactly.
 
 - [ ] **Step 1: Write failing policy tests**
 
 ```python
 def test_stressed_agent_abstains_on_candidate_not_zero_stake_utility():
-    bid = agt05_policy.evaluate(canonical_terms, canonical_risk, 0.25, 100)
+    bid = agt05_policy.evaluate(canonical_terms, canonical_risk, 0.25, 100, ref_utility)
     assert bid.action == "ABSTAIN"
     assert bid.expected_cash_utility_bdt < 0
     assert abstention_utility(alpha=0) == 0
 
-def test_agt03_rejects_below_105bps_and_canonical_subsidy_is_explicit():
-    rejected = agt03_policy.evaluate(canonical_terms, canonical_risk, 0.25, 100)
-    assert rejected.action == "REJECT"
-    accepted = agt03_policy.evaluate(canonical_terms, canonical_risk, 0.25, 105)
-    assert accepted.action == "BID"
-    assert accepted.authorized_subsidy_bdt == agt03_policy.max_subsidy_bdt
+def test_canonical_agt03_bids_at_100bps_only_through_explicit_subsidy():
+    bid = agt03_policy.evaluate(canonical_terms, canonical_risk, 0.25, 100, ref_utility)
+    assert bid.action == "BID"
+    assert bid.expected_cash_utility_bdt == -166.14  # v1.1 fixture, never hidden
+    assert bid.authorized_subsidy_bdt == agt03_policy.max_subsidy_bdt == 400.0
+    no_mandate = replace(agt03_policy, max_subsidy_bdt=0)
+    assert no_mandate.evaluate(canonical_terms, canonical_risk, 0.25, 100, ref_utility).action == "REJECT"
+
+def test_reservation_yield_is_enforced():
+    high = replace(agt03_policy, min_yield_apr_bps=105, max_subsidy_bdt=1000)
+    assert high.evaluate(canonical_terms, canonical_risk, 0.25, 100, ref_utility).action == "REJECT"
+    assert high.evaluate(canonical_terms, canonical_risk, 0.25, 105, ref_utility).action == "BID"
 ```
+
+`ref_utility` is a fixture in `tests/agents/conftest.py` that loads `docs/superpowers/contracts/utility_reference_v1.py` the same way `tests/test_contract_pack_v1.py` does.
 
 - [ ] **Step 2: Run tests and confirm missing implementation**
 
@@ -68,7 +78,7 @@ Expected: FAIL because independent policy evaluation does not exist.
 
 - [ ] **Step 3: Implement policy-only decisions**
 
-Store each agent's account, session, cap, reservation yield, CV ceiling, concentration limit, expiry, and explicit maximum subsidy in `agent_policies.json`. Evaluate actual candidate allocations, compare against zero-stake utility, and return a signed-free `AgentBid`. Do not use canonical early-return utilities and do not attach a signature until final-terms validation.
+Store each agent's account, session, cap, reservation yield (canonical 100 bps for every agent), CV ceiling, concentration limit, expiry, PD/recovery/volatility parameters (canonical 0.015/0/5.00), and explicit maximum subsidy (canonical 400.00) in `agent_policies.json`. Take utility only from the injected `utility_fn`; do not import or copy `risk_engine` math. Evaluate actual candidate allocations, compare against zero-stake utility, and return a signed-free `AgentBid`. Do not use canonical early-return utilities and do not attach a signature until final-terms validation.
 
 - [ ] **Step 4: Verify all policy branches**
 
@@ -79,7 +89,7 @@ Expected: abstention, reservation, cap, expiry, concentration, and explicit-subs
 
 ```bash
 git add api/agents api/data/agent_policies.json api/core/schemas.py tests/agents/test_policy.py
- git commit -m "feat: evaluate independent bounded agent policies"
+git commit -m "feat: evaluate independent bounded agent policies"
 ```
 
 ---
@@ -96,7 +106,7 @@ git add api/agents api/data/agent_policies.json api/core/schemas.py tests/agents
 
 **Interfaces:**
 - Consumes: B1 policies and C1 terms.
-- Produces: `run_cnp(request: GuaranteeRequest, agents: Mapping[str, AgentPolicy]) -> CNPOutcome` with real `CLEARED` and `NO_DEAL` outcomes.
+- Produces: `run_cnp(request: GuaranteeRequest, agents: Mapping[str, AgentPolicy], utility_fn: UtilityFn) -> CNPOutcome` with real `CLEARED` and `NO_DEAL` outcomes.
 
 - [ ] **Step 1: Write failing negotiation tests**
 
@@ -109,14 +119,19 @@ def test_under_subscription_returns_no_deal_without_quorum_artifacts():
     assert all(m.message_type != "QUORUM_LOCKED" for m in outcome.messages)
 
 def test_round_two_re_evaluates_at_highest_accepted_reservation():
-    outcome = run_cnp(canonical_request, canonical_agents)
+    outcome = run_cnp(canonical_request, high_reservation_agents, ref_utility)
     assert outcome.status == "CLEARED"
-    assert outcome.clearing_yield_apr_bps >= 105
-    assert outcome.allocations["AGT-03"] == 0.25
-    assert sum(outcome.allocations.values()) == 1.0
-```
+    assert outcome.clearing_yield_apr_bps == 105
+    assert any(m.message_type == "REPRICE_OFFER" and m.round_num == 2 for m in outcome.messages)
 
-Add a test proving canonical subsidized mandates may accept at 100 bps without calling the outcome cash-profitable or Nash.
+def test_canonical_clears_at_100bps_with_visible_subsidy():
+    outcome = run_cnp(canonical_request, canonical_agents, ref_utility)
+    assert outcome.status == "CLEARED"
+    assert outcome.clearing_yield_apr_bps == 100
+    assert outcome.allocations == {"AGT-04": 0.40, "AGT-02": 0.35, "AGT-03": 0.25}
+    assert math.isclose(sum(outcome.allocations.values()), 1.0)
+    assert all("NASH" not in m.message_type for m in outcome.messages)
+```
 
 - [ ] **Step 2: Confirm the scripted implementation fails**
 
@@ -125,7 +140,7 @@ Expected: FAIL because the existing function always emits a fixed successful tra
 
 - [ ] **Step 3: Implement genuine bid, allocation, re-evaluation, and no-deal flow**
 
-Round 1 collects independent responses. The allocator caps each share at 40%, checks accepted coverage and reservations, and never invents bids. Round 2 offers the minimum feasible revised yield and asks agents to re-evaluate. Round 3 returns `QUORUM_LOCKED` only after complete final-terms acceptance. Stop immediately with `NO_DEAL` if coverage/consent cannot be reached.
+Round 1 collects independent responses. The allocator caps each share at 40%, checks accepted coverage and reservations, and never invents bids. Round 2 offers the minimum feasible revised yield and asks agents to re-evaluate. Round 3 returns `QUORUM_LOCKED` only after complete final-terms acceptance. Replace `NASH_EQUILIBRIUM_CLEARED` with `QUORUM_LOCKED` in Lead 2–owned files (`syndicate_fsm.py`, `schemas.py`, `tests/test_prompt08_syndicate_fsm.py`) and compute stakes with the v1.1 rounding rule (last guarantor absorbs the remainder). Stop immediately with `NO_DEAL` if coverage/consent cannot be reached.
 
 - [ ] **Step 4: Verify negotiation and FSM branches**
 
@@ -136,7 +151,7 @@ Expected: canonical, under-subscription, high-reservation, abstention, expiry, a
 
 ```bash
 git add api/core/cnp_negotiation.py api/core/syndicate_fsm.py api/core/schemas.py tests/agents/test_cnp_negotiation.py tests/test_prompt08_syndicate_fsm.py
- git commit -m "feat: negotiate real agent bids with no-deal handling"
+git commit -m "feat: negotiate real agent bids with no-deal handling"
 ```
 
 ---
@@ -186,7 +201,7 @@ Expected: independent signatures recover correctly against the v1 hash fixture, 
 
 ```bash
 git add api/agents tests/agents/test_signer_isolation.py integration/lead-2-handoff.md
- git commit -m "fix: isolate agent signing authority and final consent"
+git commit -m "fix: isolate agent signing authority and final consent"
 ```
 
 ---
@@ -234,7 +249,7 @@ Expected: FAIL because wash routes to bailout and repayment/bailout finalize reg
 
 - [ ] **Step 3: Implement explicit transition and reconciliation rules**
 
-Create a terminal wash node with no relayer call. Remove facility auto-creation from bailout and require existing `ACTIVE`. Separate off-chain payment, pending submission, confirmed chain state, failure, repayment, default, and grace. On timeout, store the hash and query by hash on retry; never resubmit blindly. Simulation is marked `OFFLINE_SIMULATION` in the ledger. Invoke all chain behavior through `ChainGateway` with v1 pending/failed/confirmed test doubles; do not edit Lead 1's chain implementation.
+Create a terminal wash node with no relayer call. Retire the bailout path: Lead 1 removes the on-chain bailout, so the monsoon branch becomes `ChainGateway.extend_monsoon_grace(facility_id, attestation_hash)` on an existing `ACTIVE` facility, ending in `GRACE_EXTENDED`; `BAILED_OUT` is never written. Keep `run_flash_bailout` only as a deprecated alias of that grace path so existing callers and the `/api/kendra/bailout` BFF route keep working, and list it in the handoff for removal at integration. Separate off-chain payment, pending submission, confirmed chain state, failure, repayment, default, and grace. On timeout, store the hash and query by hash on retry; never resubmit blindly. Simulation is marked `OFFLINE_SIMULATION` in the ledger. Invoke all chain behavior through `ChainGateway` with v1 pending/failed/confirmed test doubles; do not edit Lead 1's chain implementation.
 
 - [ ] **Step 4: Verify fault paths and existing persistence**
 
@@ -245,7 +260,7 @@ Expected: wash, unknown monsoon, pending, failure, confirmation, replay, and exi
 
 ```bash
 git add api/core/syndicate_fsm.py api/agents/chain_gateway.py api/core/persistence.py api/index.py api/core/schemas.py tests/agents/test_chain_reconciliation.py tests/test_prompt08_syndicate_fsm.py tests/test_redteam_storage_and_facilities.py integration/lead-2-handoff.md
- git commit -m "fix: reconcile protocol state from confirmed execution evidence"
+git commit -m "fix: reconcile protocol state from confirmed execution evidence"
 ```
 
 ---
@@ -257,6 +272,7 @@ git add api/core/syndicate_fsm.py api/agents/chain_gateway.py api/core/persisten
 - Modify: `api/index.py`
 - Modify: `api/core/persistence.py`
 - Modify: `api/core/mfs_security.py`
+- Modify: `scripts/simulate_mfs_lifecycle.py`
 - Create: `api/core/mfs_provider.py`
 - Create: `tests/agents/test_mfs_reconciliation.py`
 - Modify: `tests/test_value_upgrades.py`
@@ -293,12 +309,14 @@ Keep `SimulatedMFSProvider` explicitly simulated. Credit valid provider receipts
 
 - [ ] **Step 4: Verify MFS suite and replay behavior**
 
+Update `scripts/simulate_mfs_lifecycle.py` (Lead 2–owned) to the two-ledger states.
+
 Run: `python -m pytest tests/agents/test_mfs_reconciliation.py tests/test_value_upgrades.py tests/test_api_hardening.py -q && python scripts/simulate_mfs_lifecycle.py`
 Expected: duplicate, expired, wrong-signature, tampered amount, pending, and confirmed reconciliation tests pass; the 30-day fixture totals 29 × 1,515.41 + 1,515.44 = 45,462.33.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add api/index.py api/core/persistence.py api/core/mfs_security.py api/core/mfs_provider.py tests/agents/test_mfs_reconciliation.py tests/test_value_upgrades.py
- git commit -m "fix: separate MFS receipt from confirmed chain repayment"
+git add api/index.py api/core/persistence.py api/core/mfs_security.py api/core/mfs_provider.py scripts/simulate_mfs_lifecycle.py tests/agents/test_mfs_reconciliation.py tests/test_value_upgrades.py
+git commit -m "fix: separate MFS receipt from confirmed chain repayment"
 ```

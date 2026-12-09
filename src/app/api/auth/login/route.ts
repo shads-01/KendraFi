@@ -16,6 +16,10 @@ export async function POST(request: NextRequest) {
 
   const supabase = createAuthServerClient();
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  // Supabase only reports email_not_confirmed after the password matched, so this leaks nothing new.
+  if (error?.code === "email_not_confirmed") {
+    return NextResponse.json({ error: "email_not_confirmed" }, { status: 403 });
+  }
   if (error) return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
 
   return NextResponse.json({ ok: true, user: { email: data.user.email } });

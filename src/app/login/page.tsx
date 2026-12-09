@@ -6,6 +6,12 @@ import { getAuthBrowserClient } from "@/lib/supabase-auth-browser";
 import { sanitizeRedirect } from "@/lib/next-redirect";
 import { SigningMark } from "@/components/SigningMark";
 
+const LOGIN_ERRORS: Record<string, string> = {
+  invalid_credentials: "Wrong email or password. · ইমেইল বা পাসওয়ার্ড ভুল।",
+  email_not_confirmed:
+    "Please confirm your email first — check your inbox. · আগে ইমেইল নিশ্চিত করুন — ইনবক্স দেখুন।",
+};
+
 export default function LoginPage() {
   const router = useRouter();
   const [next, setNext] = useState("/");
@@ -110,7 +116,7 @@ export default function LoginPage() {
           </div>
           {error && (
             <p role="alert" className="text-xs font-semibold text-[var(--kf-accent-ink)]">
-              {error}
+              {LOGIN_ERRORS[error] ?? error}
             </p>
           )}
           {notice && (

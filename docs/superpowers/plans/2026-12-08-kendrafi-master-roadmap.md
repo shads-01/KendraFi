@@ -1,6 +1,6 @@
 # KendraFi Parallel Five-Lead Implementation Roadmap
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Each lead uses superpowers:subagent-driven-development inside their own isolated worktree/branch. Steps use checkbox (`- [ ]`) syntax for tracking. Different leads may execute in parallel because they use separate worktrees and frozen fixtures.
+> **For agentic workers:** Recommended sub-skill: superpowers:subagent-driven-development inside each lead's isolated worktree/branch (the superpowers plugin is not installed here as of 2026-12-09; install it, or execute the tasks in order by hand with one commit per task). Steps use checkbox (`- [ ]`) syntax for tracking. Different leads may execute in parallel because they use separate worktrees and frozen fixtures.
 
 **Goal:** Allow five leads to complete independent contract, agent/backend, risk/ZK, product/UI, and security/infrastructure PRs without waiting for each other, then integrate and verify them in one controlled release wave.
 
@@ -9,6 +9,17 @@
 **Tech Stack:** Next.js 15, React 19, TypeScript, FastAPI, Pydantic v2, NumPy, LangGraph, Solidity 0.8.20/Paris, Foundry, Base Sepolia 84532, EntryPoint v0.7, `viem`, `permissionless`, Supabase/PostgreSQL, SQLite, one Linux worker host.
 
 **Spec:** `docs/superpowers/specs/2026-12-08-kendrafi-bounded-autonomy-protocol-design.md`
+
+**Competition deadline:** 2026-12-26 (spec). The Nov 20 date in `CLAUDE.md` is the past preliminary round.
+
+## Phase 0 Gate (Dec 9–10) — before any protocol code
+
+Spec §24.1 requires the specification migration to land before protocol code changes. Therefore:
+
+1. Lead 5 completes Task D1 (ADR-0006, `CONTEXT.md`, `CLAUDE.md`, threat model, doc-consistency tests) and merges it to `main` together with contract pack v1.1 (`docs/superpowers/contracts/`, `tests/test_contract_pack_v1.py`).
+2. Every lead branches (or rebases) from that `main` commit.
+3. Until the gate merges, leads may only do non-protocol work: Lead 1 Task C0 (provider spike), Lead 4 Task F5 recruitment, Lead 5 D4 research, and writing failing tests without committing implementation.
+4. If the gate slips past Dec 10, the coordinator records the slip and leads proceed on the D1 branch head rather than waiting.
 
 ## Global Constraints
 
@@ -27,6 +38,8 @@
 - Every task follows red-green TDD and commits only after its focused and owned existing suites pass.
 - Do not claim completion without fresh verification output. External checks that cannot run remain explicitly pending; never skip them silently.
 - Each lead uses a separate worktree and never edits another lead's owned files.
+- Each lead removes retired terms (`NASH_EQUILIBRIUM_CLEARED`, empirical wording, fixed utilities) **only from files it owns**; the doc-consistency test (Lead 5) checks only Lead 5–owned files until integration, so no lead is blocked by another lead's unconverted file.
+- Financial math lives only in `api/core/risk_engine.py` (Lead 3). Other leads consume it through an injected function and test against `docs/superpowers/contracts/utility_reference_v1.py`; they never reimplement it.
 
 ## Review Focus
 
@@ -64,6 +77,7 @@ Owns:
 - `scripts/verify_testnet_protocol.py`
 - `tests/aa/**`, `tests/test_aa_worker.py`, `tests/test_contracts_evm.py`, `tests/test_prompt07_chain_executor.py`, `tests/test_onchain_evidence.py`
 - `docs/research/aa-provider.md`, `docs/research/contract-accounting.md`, `docs/ONCHAIN_EXECUTION_EVIDENCE.md`, `contracts/deployment_receipt.json`
+- `worker/package.json` and `worker/package-lock.json` (worker-local `viem`/`permissionless`, so Lead 1 needs no root-manifest edit)
 - `integration/lead-1-handoff.md`, `integration/lead-1-provider-env.md`
 
 Lead 1 does **not** edit agent/FSM files, root package manifests, `.env.example`, or `api/index.py`. Worker scripts run through `npx`, `tsc -p`, or `node` during independent development; root script aliases are added by Lead 5/integration.
@@ -80,6 +94,7 @@ Owns:
 - `api/core/schemas.py`
 - `api/index.py`
 - `api/data/agent_policies.json`
+- `scripts/simulate_mfs_lifecycle.py`
 - `tests/agents/**`, `tests/test_prompt08_syndicate_fsm.py`, `tests/test_redteam_storage_and_facilities.py`, `tests/test_value_upgrades.py`, `tests/test_api_hardening.py`
 - `integration/lead-2-handoff.md`
 
@@ -124,9 +139,14 @@ Owns:
 - `src/app/fonts.ts`, `public/fonts/**`, `playwright.config.ts`
 - `deploy/**`, `.env.example`, `docs/runbooks/**`, `docs/POSTGRES_SECURITY_PROOF.md`, `tests/deployment/**`
 - `docs/research/regulated-pilot-feasibility.md`, `docs/research/mfs-integration-boundary.md`, `docs/plans/2026-10-26-demand-evidence-validation-plan.md`, `docs/outreach-log.md`, `scripts/validate_partner_evidence.py`
+- `KendraFi_BUILD-PROMPTS.md`, `AI_USE_LOG.md` (historical logs: add a retired-terminology notice; do not rewrite history)
 - `integration/lead-5-handoff.md`
 
-Lead 5 adds the root aliases `spike:aa`, `test:aa`, and `test:ui` based on the contract pack without requiring other branches to exist. Full integrated CI is intentionally an integration-phase gate, not a false standalone green claim.
+Lead 5 adds the root aliases `spike:aa`, `test:aa`, `test:ui`, `worker:build`, and `worker:start` based on the contract pack without requiring other branches to exist. CI steps for suites whose configs do not exist yet are guarded with `hashFiles(...)` so `main` never goes red before integration. Full integrated CI is intentionally an integration-phase gate, not a false standalone green claim.
+
+### Joint, frozen after the Phase 0 gate
+
+- `docs/superpowers/contracts/**` and `tests/test_contract_pack_v1.py` — changed only by the integration coordinator with all five leads notified.
 
 ### Joint integration only
 
@@ -146,6 +166,9 @@ Read first: `docs/superpowers/contracts/README.md`.
 - `canonical-result-v1.json`: complete canonical offline fixture including a locally generated 16-bit proof.
 - `custom-result-v1.json`: 25,000 BDT / 15-day custom fixture.
 - `blocked-result-v1.json`: wash hold with no downstream evidence.
+- `utility_reference_v1.py`: frozen utility, stake-rounding, unit, and hashing reference (v1.1).
+
+Fixture content is v1.1 (see the README's amendment list): durable-state top-level `status`, `OFFLINE_SIMULATED` transaction status, `expected_cash_utility_bdt` everywhere, signed `graceDays`, and the canonical clearing yield of exactly 100 bps.
 
 The pack is a development contract, not live evidence. Do not change it in a lead branch. Backward-compatible additions may be implemented and documented in the handoff; breaking changes are resolved by the joint integration wave.
 
@@ -160,6 +183,7 @@ struct FacilityTerms {
     uint256 principal;
     uint256 grossRepayment;
     uint256 tenorDays;
+    uint256 graceDays;
     uint256 peerYieldAprBps;
     uint256 deadline;
     address[3] guarantors;
@@ -173,8 +197,10 @@ function hashFacilityTerms(FacilityTerms calldata terms) public pure returns (by
 function executeSyndicateEscrow(FacilityTerms calldata terms, bytes[4] calldata quorumSignatures) external returns (uint256);
 function repayFacility(bytes32 invoiceId, uint256 amount) external;
 function liquidateDefault(bytes32 invoiceId) external;
-function extendMonsoonGrace(bytes32 invoiceId, bytes32 weatherAttestationHash) external;
+function extendMonsoonGrace(bytes32 invoiceId, bytes32 weatherAttestationHash) external; // onlyRelayer, one-shot
 ```
+
+The legacy `triggerBesleyCoateBailout` (uncapped reserve payout plus full collateral unlock) is removed in Task C3. Weather relief in contest scope is the 14-day extension only (spec §22 decision). Units, hashes, and grace follow `interface-v1.json` v1.1: 18-decimal BDTc, `invoiceId = keccak256(utf8(facility_id))`, `modelVersion = keccak256(utf8(model_version))`, canonical `graceDays = 3`, public one-day default test `graceDays = 0`.
 
 EIP-712 structs:
 
@@ -190,6 +216,10 @@ Signature order: borrower, guarantor[0], guarantor[1], guarantor[2]. Domain rema
 `DRAFT | NEGOTIATING | READY_FOR_CHAIN | CHAIN_SETTLEMENT_PENDING | CHAIN_SETTLEMENT_FAILED | ACTIVE | OFFCHAIN_PAID | REPAID | DEFAULTED | GRACE_EXTENDED | BAILED_OUT | BLOCKED_ADVERSARIAL | SYBIL_WASH_COLLUSION_HOLD | INSUFFICIENT_EVIDENCE | NO_DEAL`
 
 `tx_mode`: `LIVE_AA_USEROP | LIVE_RPC_BROADCAST | REPLAY_OF_VERIFIED_TESTNET_TX | OFFLINE_SIMULATION | ONCHAIN_ERROR`.
+
+`BAILED_OUT` is kept only so legacy rows still load; no v1.1 code path writes it. The top-level `EscrowExecutionResult.status` is always one of these durable states (never `SUCCESS`).
+
+Transaction `status`: `CHAIN_SETTLEMENT_PENDING | CHAIN_SETTLEMENT_FAILED | CHAIN_SETTLED | OFFLINE_SIMULATED`.
 
 ## Lead Handoff Contract
 
@@ -223,7 +253,11 @@ The integration phase is not optional cleanup. It owns:
 
 ## Parallel Schedule
 
-### Dec 8–15 — five independent branches
+### Dec 9–10 — Phase 0 gate
+
+Lead 5 merges D1 and contract pack v1.1 to `main`; other leads do only gate-safe work (see Phase 0 Gate).
+
+### Dec 10–15 — five independent branches
 
 All leads execute their complete plan files in parallel. Each opens a PR only after its owned tests and handoff are complete. Public testnet credentials are coordinated through Lead 5's protected channel without blocking local work.
 

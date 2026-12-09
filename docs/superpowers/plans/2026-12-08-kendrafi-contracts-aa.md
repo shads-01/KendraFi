@@ -1,6 +1,6 @@
 # KendraFi Contracts and Account Abstraction Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Recommended sub-skill: superpowers:subagent-driven-development or superpowers:executing-plans (the superpowers plugin is not installed here as of 2026-12-09; install it, or execute the tasks in order by hand with one commit per task). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Enforce complete facility terms and bounded account policies, implement meaningful default/monsoon lifecycle, and produce real Base Sepolia EntryPoint evidence.
 
@@ -51,6 +51,8 @@ test("Base Sepolia bundler supports canonical EntryPoint v0.7", async () => {
 });
 ```
 
+The spike uses only Node 22 built-in `fetch` for raw JSON-RPC (`eth_chainId`, `eth_supportedEntryPoints`, `eth_getBalance`), so it runs before any dependency is installed.
+
 - [ ] **Step 2: Run the probe before configuration and record the expected failure**
 
 Run: `node scripts/spike_aa_provider.mjs`
@@ -69,7 +71,7 @@ Expected: chain ID 84532, canonical EntryPoint supported, non-zero deployer bala
 
 ```bash
 git add scripts/spike_aa_provider.mjs tests/aa/provider-config.test.ts docs/research/aa-provider.md integration/lead-1-provider-env.md
- git commit -m "test: prove Base Sepolia AA provider capabilities"
+git commit -m "test: prove Base Sepolia AA provider capabilities"
 ```
 
 ---
@@ -111,7 +113,7 @@ Expected: compilation or assertion failure because the complete terms structure 
 
 - [ ] **Step 3: Implement terms hashing and explicit capital-pool funding**
 
-Use the exact `FacilityTerms` and signature order in the master roadmap. Recompute the hash in Solidity, include `deadline`, require `block.timestamp <= deadline`, require `terms.funder == relayer` for the demo capital pool, and require the caller to be `terms.borrower` or `relayer`. Transfer principal from `terms.funder` and store that funder so a borrower UserOperation cannot make the borrower the lender. Update Python hashing byte-for-byte and add a cross-runtime hash fixture plus unauthorized-funder/caller revert tests.
+Use the exact `FacilityTerms` (including signed `graceDays`) and signature order in the master roadmap, and the v1.1 unit/hash rules in `interface-v1.json`: 18-decimal minor units via `utility_reference_v1.bdt_to_minor`, `invoiceId`/`modelVersion` through the existing `to_bytes32`. Extend the mutation test to cover `graceDays`. Recompute the hash in Solidity, include `deadline`, require `block.timestamp <= deadline`, require `terms.funder == relayer` for the demo capital pool, and require the caller to be `terms.borrower` or `relayer`. Transfer principal from `terms.funder` and store that funder so a borrower UserOperation cannot make the borrower the lender. Update Python hashing byte-for-byte and add a cross-runtime hash fixture plus unauthorized-funder/caller revert tests.
 
 - [ ] **Step 4: Run Solidity, Python, and hash-parity tests**
 
@@ -122,7 +124,7 @@ Expected: PASS for all mutated fields, expiry, funding, and Python/Solidity hash
 
 ```bash
 git add contracts/src/KendraEscrow.sol contracts/test/KendraEscrow.t.sol tests/test_contracts_evm.py api/core/chain_executor.py tests/test_prompt07_chain_executor.py
- git commit -m "feat: bind escrow authorization to complete facility terms"
+git commit -m "feat: bind escrow authorization to complete facility terms"
 ```
 
 ---
@@ -168,7 +170,7 @@ function test_revertOnUnregisteredAgent() public {
 
 - [ ] **Step 2: Confirm these fail against the current account**
 
-Run: `cd contracts && forge test --match-test 'test_revertOnArbitrary|test_revertOnExpiredOrRevoked' -vvv`
+Run: `cd contracts && forge test --match-test 'test_revertOnArbitrary|test_revertOnExpiredOrRevoked|test_revertOnUnregisteredAgent' -vvv`
 Expected: FAIL because validation only checks outer target/length and escrow does not query policy.
 
 - [ ] **Step 3: Implement exact selector and stake-policy enforcement**
@@ -184,7 +186,7 @@ Expected: all selector, role, cap, expiry, revocation, and existing escrow tests
 
 ```bash
 git add contracts/src/AgentSessionAccount.sol contracts/src/KendraEscrow.sol contracts/test/KendraEscrow.t.sol tests/test_contracts_evm.py
- git commit -m "fix: enforce bounded agent authority in every execution path"
+git commit -m "fix: enforce bounded agent authority in every execution path"
 ```
 
 ---
@@ -225,7 +227,28 @@ function test_monsoonExtendsFourteenDaysAndKeepsCollateralLocked() public {
 }
 ```
 
-Also add `test_revertOnEarlyDefault` and reserve-shortfall assertions if a reserve payout is implemented.
+Also add:
+
+```solidity
+function test_monsoonIsRelayerOnlyOneShotAndAttested() public {
+    executeCanonicalEscrow();
+    vm.prank(makeAddr("ANYONE"));
+    vm.expectRevert("KendraEscrow: ONLY_RELAYER");
+    escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+    vm.expectRevert("ZERO_ATTESTATION_HASH");
+    escrow.extendMonsoonGrace(canonicalInvoice(), bytes32(0));
+    escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+    vm.expectRevert("GRACE_ALREADY_EXTENDED");
+    escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+}
+
+function test_legacyBailoutIsRemoved() public {
+    (bool ok,) = address(escrow).call(abi.encodeWithSignature("triggerBesleyCoateBailout(bytes32)", canonicalInvoice()));
+    assertFalse(ok);
+}
+```
+
+plus `test_revertOnEarlyDefault` (before `dueAt + graceDays`) and `test_revertOnMonsoonAfterDefaultOrRepay`.
 
 - [ ] **Step 2: Confirm failure**
 
@@ -234,18 +257,18 @@ Expected: FAIL because default and grace states/functions are absent.
 
 - [ ] **Step 3: Implement the minimum correct lifecycle**
 
-Set `dueAt` at origination, use zero ordinary grace for the public one-day default fixture, and require due time before default. Liquidate pro rata up to `grossRepayment - amountRepaid`; return residual collateral, pay no peer yield on default, and prevent a second liquidation. Monsoon only extends an existing active facility by 14 days and records the attestation hash. It never creates a facility or releases collateral.
+Set `dueAt` at origination from `tenorDays`, read the signed `graceDays` (canonical 3, public one-day test 0), and allow default only after `dueAt + graceDays`. Liquidate pro rata up to `grossRepayment - amountRepaid`; return residual collateral, pay no peer yield on default, and prevent a second liquidation. Monsoon follows `interface-v1.json#MonsoonPolicy`: `onlyRelayer`, facility `ACTIVE` and not yet past `dueAt + graceDays`, nonzero attestation hash, at most once per facility, +14 days, hash recorded and emitted. The relayer submits only after Lead 3's off-chain `verify_attestation` passes (integration wiring). It never creates a facility or releases collateral. Delete `triggerBesleyCoateBailout` and its reserve payout; keep the `BAILED_OUT` enum value only for storage/ABI compatibility, never written. Record the removal in `docs/research/contract-accounting.md` and in the handoff (Lead 2 retires the FSM/BFF bailout path).
 
 - [ ] **Step 4: Verify lifecycle and accounting**
 
 Run: `cd contracts && forge test -vvv && cd .. && python -m pytest tests/test_contracts_evm.py -q`
-Expected: all early/partial/double-default, reserve, repayment, and monsoon tests pass with the v1 waterfall documented in `docs/research/contract-accounting.md`.
+Expected: all early/partial/double-default, repayment, bailout-removed, and monsoon access/one-shot tests pass with the v1 waterfall documented in `docs/research/contract-accounting.md`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add contracts/src/KendraEscrow.sol contracts/test/KendraEscrow.t.sol tests/test_contracts_evm.py docs/research/contract-accounting.md
- git commit -m "feat: add default recovery and safe monsoon grace"
+git commit -m "feat: add default recovery and safe monsoon grace"
 ```
 
 ---
@@ -258,6 +281,7 @@ git add contracts/src/KendraEscrow.sol contracts/test/KendraEscrow.t.sol tests/t
 - Create: `worker/src/bundler.ts`
 - Create: `worker/src/server.ts`
 - Create: `worker/tsconfig.json`
+- Create: `worker/package.json`, `worker/package-lock.json` (only `viem` and `permissionless` as dependencies)
 - Create: `api/core/aa_worker.py`
 - Create: `tests/test_aa_worker.py`
 - Create: `tests/aa/agent-account.test.ts`
@@ -293,7 +317,7 @@ Expected: FAIL because the custom adapter and worker API are missing.
 
 - [ ] **Step 3: Implement the smallest worker**
 
-Implement the custom `SmartAccount` methods documented by `permissionless`: address, encode/decode calls, EntryPoint nonce, stub signature, UserOperation signature, and no factory args after account deployment. Use Node's built-in `http`, HMAC authentication, an in-process promise queue, no web framework, and no private keys in request bodies. Use paymaster only when C0 proved it; otherwise prefund EntryPoint. During this branch use `npx vitest run --config tests/aa/vitest.config.ts`, `npx tsc -p worker/tsconfig.json`, and `node worker/dist/server.js`; record requested root aliases `test:aa`, `worker:build`, and `worker:start` in the handoff instead of editing root manifests.
+Install the worker's own dependencies with `npm --prefix worker install viem permissionless` (pinned versions recorded in the handoff); tests in `tests/aa/` import from `worker/src/`, so Node resolves `worker/node_modules` without touching root manifests. Implement the custom `SmartAccount` methods documented by `permissionless`: address, encode/decode calls, EntryPoint nonce, stub signature, UserOperation signature, and no factory args after account deployment. Use Node's built-in `http`, HMAC authentication, an in-process promise queue, no web framework, and no private keys in request bodies. Use paymaster only when C0 proved it; otherwise prefund EntryPoint. During this branch use `npx vitest run --config tests/aa/vitest.config.ts`, `npx tsc -p worker/tsconfig.json`, and `node worker/dist/server.js`; confirm the root aliases `test:aa`, `worker:build` (`npm --prefix worker ci && tsc -p worker/tsconfig.json`), and `worker:start` that Lead 5 adds instead of editing root manifests.
 
 - [ ] **Step 4: Run worker and Python-client tests**
 
@@ -304,7 +328,7 @@ Expected: signatures, action validation, serialization, timeout status, and auth
 
 ```bash
 git add worker api/core/aa_worker.py tests/aa tests/test_aa_worker.py integration/lead-1-handoff.md
- git commit -m "feat: add serialized ERC-4337 worker and custom account adapter"
+git commit -m "feat: add serialized ERC-4337 worker and custom account adapter"
 ```
 
 ---
@@ -354,5 +378,5 @@ Expected: all UserOperations and containing transactions exist on Base Sepolia, 
 
 ```bash
 git add scripts/deploy_and_verify_contracts.py scripts/verify_testnet_protocol.py contracts/deployment_receipt.json docs/ONCHAIN_EXECUTION_EVIDENCE.md tests/test_onchain_evidence.py
- git commit -m "docs: publish verified Base Sepolia protocol evidence"
+git commit -m "docs: publish verified Base Sepolia protocol evidence"
 ```

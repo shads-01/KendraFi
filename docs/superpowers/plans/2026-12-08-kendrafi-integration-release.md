@@ -1,6 +1,6 @@
 # KendraFi Integration and Release Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development after all five independent lead PRs are open. Steps use checkbox (`- [ ]`) syntax for tracking. This is the mandatory final integration and verification wave.
+> **For agentic workers:** Recommended sub-skill: superpowers:subagent-driven-development (the superpowers plugin is not installed here as of 2026-12-09; install it, or execute the tasks in order by hand with one commit per task). Start only after all five independent lead PRs are open. Steps use checkbox (`- [ ]`) syntax for tracking. This is the mandatory final integration and verification wave.
 
 **Goal:** Merge five independently tested workstreams into one verified autonomous-agent/blockchain product, replace all development fixtures with real wiring, and publish only claims supported by integrated evidence.
 
@@ -71,7 +71,7 @@ Expected: every previously passing owned suite passes or receives a documented i
 
 ```bash
 git add integration/merge-manifest.json scripts/validate_lead_handoffs.py tests/integration/test_handoffs.py integration/lead-*-handoff.md
- git commit -m "chore: merge independent lead workstreams with handoff manifest"
+git commit -m "chore: merge independent lead workstreams with handoff manifest"
 ```
 
 ---
@@ -97,17 +97,26 @@ git add integration/merge-manifest.json scripts/validate_lead_handoffs.py tests/
 - [ ] **Step 1: Write failing real-wiring tests**
 
 ```python
-def test_canonical_backend_result_uses_real_risk_agent_and_chain_objects():
+def test_live_path_never_reads_fixtures_and_calls_real_components(monkeypatch, spies):
+    monkeypatch.setattr(contract_pack, "load_fixture", fail_if_called)  # any fixture read on a live path fails
     result = execute_canonical_with_fixture_chain_transport()
-    assert result.risk_report.data_root_hex != FIXTURE_DATA_ROOT
-    assert [m.detail for m in result.cnp_negotiation_log] != fixture_transcript()
-    assert result.tx_result.signer_proofs == real_agent_signatures()
-    assert result.capital_stack_bdt == 90462.33
+    assert spies.build_risk_report.called and spies.run_cnp.called and spies.sign_final_terms.call_count == 4
+    assert result.risk_report.data_root_hex == spies.build_risk_report.return_value.data_root_hex
+    assert recover_signers(result.tx_result.signer_proofs, result.terms) == deployed_account_owners()
+    assert math.isclose(result.capital_stack_bdt, 90462.33)
+
+def test_non_canonical_input_changes_every_derived_artifact():
+    result = execute_custom_with_fixture_chain_transport(principal=31000, tenor=20)
+    assert result.risk_report.gross_repayment_bdt != 45462.33
+    assert all(v.stake_bdt not in CANONICAL_STAKES for v in result.peer_votes)
 
 def test_hash_and_state_contracts_match_across_boundaries():
     assert python_terms_hash() == solidity_terms_hash()
     assert ledger_after_timeout().status == "CHAIN_SETTLEMENT_PENDING"
+    assert risk_report_hash(result.risk_report) == utility_reference_v1.risk_report_hash(result.risk_report.model_dump())
 ```
+
+Assert provenance (which functions produced the artifact), not inequality with the fixture: a correct deterministic pipeline may legitimately reproduce fixture values for canonical inputs.
 
 - [ ] **Step 2: Confirm fixture-bound behavior fails**
 
@@ -116,18 +125,18 @@ Expected: FAIL where models are duplicated, gateway is fixture-only, signatures 
 
 - [ ] **Step 3: Implement minimal adapters and schema re-exports**
 
-Bind Lead 3 risk/attestation outputs into Lead 2 agent/FSM calls, Lead 2 signatures into Lead 1 chain executor, and Lead 1 receipts into Lead 2 `ChainGateway`. Preserve single-source models and exact v1 response fields. Remove fixture fallbacks from live paths.
+Bind Lead 3 risk/attestation outputs into Lead 2 agent/FSM calls, Lead 2 signatures into Lead 1 chain executor, and Lead 1 receipts into Lead 2 `ChainGateway`. Preserve single-source models and exact v1 response fields. Remove fixture fallbacks from live paths. Inject Lead 3's `compute_utility_breakdown` as Lead 2's `UtilityFn`, wire Lead 3's `verify_attestation` in front of `ChainGateway.extend_monsoon_grace`, and delete the deprecated `run_flash_bailout` alias once the BFF `/api/kendra/bailout` route calls the grace path.
 
 - [ ] **Step 4: Run backend and all owned unit suites**
 
-Run: `python -m pytest tests/integration/test_protocol_backend.py tests/agents tests/risk tests/test_prompt07_chain_executor.py tests/test_prompt08_syndicate_fsm.py -q`
+Run: `python -m pytest tests/test_contract_pack_v1.py tests/integration/test_protocol_backend.py tests/agents tests/risk tests/test_prompt07_chain_executor.py tests/test_prompt08_syndicate_fsm.py -q`
 Expected: real risk decisions, signatures, full-terms hashes, pending/failed/confirmed state, no-deal, and wash holds all work together with no fixture leakage.
 
 - [ ] **Step 5: Commit the integrated backend**
 
 ```bash
 git add api/core api/agents api/index.py tests/integration/test_protocol_backend.py
- git commit -m "feat: wire risk agents chain and durable protocol state"
+git commit -m "feat: wire risk agents chain and durable protocol state"
 ```
 
 ---
@@ -154,7 +163,7 @@ test("real custom execution renders only its actual evidence", async ({ page }) 
   expect(response.ok()).toBeTruthy();
   await expect(page.getByText("25,000")).toBeVisible();
   await expect(page.getByText(/15 daily installments/)).toBeVisible();
-  await expect(page.getByText("45,462.33")).toHaveCount(0);
+  await expect(page.getByTestId("execution-evidence-panel").getByText("45,462.33")).toHaveCount(0);
 });
 
 test("real chain failure cannot fall back to fixture proof", async ({ page }) => {
@@ -184,7 +193,7 @@ Expected: canonical, custom, blocked, no-deal, pending, failure, repayment, and 
 
 ```bash
 git add src tests/integration/test_frontend_backend.spec.ts tests/e2e tests/frontend
- git commit -m "feat: bind product evidence to real protocol execution"
+git commit -m "feat: bind product evidence to real protocol execution"
 ```
 
 ---
@@ -232,7 +241,7 @@ Expected: EntryPoint UserOperations, containing transactions, verified source, e
 
 ```bash
 git add scripts/verify_testnet_protocol.py contracts/deployment_receipt.json docs/ONCHAIN_EXECUTION_EVIDENCE.md tests/integration/test_public_protocol_evidence.py
- git commit -m "docs: verify integrated protocol on Base Sepolia"
+git commit -m "docs: verify integrated protocol on Base Sepolia"
 ```
 
 ---
@@ -245,6 +254,7 @@ git add scripts/verify_testnet_protocol.py contracts/deployment_receipt.json doc
 - Create: `tests/agents/test_fault_matrix.py`
 - Create: `docs/RED_TEAM_PROTOCOL_RESULTS.md`
 - Modify: `scripts/run_full_verification.py`
+- Modify: `.github/workflows/ci.yml` (remove the `hashFiles` guards on `test:aa`/`test:ui`)
 - Modify: `docs/VERIFICATION_PROOF.md`
 - Modify: `api/data/verification_summary.json`
 
@@ -291,8 +301,8 @@ A fresh independent reviewer inspects the complete integration diff, all five ha
 - [ ] **Step 5: Commit the verified integration branch**
 
 ```bash
-git add tests/e2e/protocol-lifecycle.spec.ts tests/agents/test_fault_matrix.py docs/RED_TEAM_PROTOCOL_RESULTS.md scripts/run_full_verification.py docs/VERIFICATION_PROOF.md api/data/verification_summary.json
- git commit -m "test: complete independent whole-branch protocol verification"
+git add .github/workflows/ci.yml tests/e2e/protocol-lifecycle.spec.ts tests/agents/test_fault_matrix.py docs/RED_TEAM_PROTOCOL_RESULTS.md scripts/run_full_verification.py docs/VERIFICATION_PROOF.md api/data/verification_summary.json
+git commit -m "test: complete independent whole-branch protocol verification"
 ```
 
 ---
@@ -322,11 +332,13 @@ REQUIRED = [
     "borrower_repayment_userop", "one_day_default_liquidation",
     "monsoon_grace_extension", "database_security_proof",
     "independent_red_team", "five_fixture_backed_ui_sessions",
-    "five_integrated_usability_sessions",
+]
+NARROWABLE = [  # missing evidence narrows the named claim instead of blocking release
+    "five_integrated_usability_sessions", "paymaster_sponsorship", "partner_loi",
 ]
 ```
 
-Reject `Nash`/empirical overclaims, real-money/partner/paymaster claims without evidence, or replay whose facility/terms hash differs. Clearly separate fixture-backed UI sessions from any later integrated usability validation.
+Also extend the doc-consistency scan from Lead 5–owned files to every active claim surface (UI strings, pitch, one-pager, scorecard, submission kit); historical logs carrying the retired-terminology notice are exempt. Reject `Nash`/empirical overclaims, real-money/partner/paymaster claims without evidence, or replay whose facility/terms hash differs. Clearly separate fixture-backed UI sessions from any later integrated usability validation.
 
 - [ ] **Step 2: Narrow any claim whose evidence is missing**
 
@@ -336,7 +348,7 @@ Update scorecard, pitch, one-pager, UI, and submission documents. Do not hide un
 
 Run the three-minute demo from a clean start and with RPC blocked. Live mode must show actual integrated state. Replay mode must use exact verified facility/terms receipts and say `REPLAY_OF_VERIFIED_TESTNET_TX`; otherwise show `OFFLINE_SIMULATION` with no hash.
 
-Repeat the five consented merchant usability sessions against the integrated backend (or recruit five equivalent participants). Record these separately as `INTEGRATED_PROTOCOL_REVIEW`, not by rewriting the earlier `FIXTURE_BACKED_UI_REVIEW` records. If they cannot be completed, mark integrated usability evidence pending and narrow the associated claim rather than treating fixture sessions as live protocol validation.
+If time allows before Dec 26, repeat the five consented merchant usability sessions against the integrated backend (the same participants are fine). Record these separately as `INTEGRATED_PROTOCOL_REVIEW`, not by rewriting the earlier `FIXTURE_BACKED_UI_REVIEW` records. If they cannot be completed, mark integrated usability evidence pending and narrow the associated claim rather than treating fixture sessions as live protocol validation.
 
 - [ ] **Step 4: Validate the final matrix and repository state**
 
@@ -347,7 +359,7 @@ Expected: every visible/spoken claim maps to current evidence, generated evidenc
 
 ```bash
 git add SCORECARD.md docs/FINAL_SUBMISSION_KIT.md docs/PITCH_SCRIPT_CLOUDDAMP.md docs/INVESTOR_ONE_PAGER.md docs/FINAL_EVIDENCE_MATRIX.md docs/evidence/integrated-usability-sessions.json scripts/verify_release_claims.py scripts/validate_integrated_usability.py docs/VERIFICATION_PROOF.md api/data/verification_summary.json
- git commit -m "docs: freeze release with integrated evidence matrix"
+git commit -m "docs: freeze release with integrated evidence matrix"
 ```
 
 Then invoke `superpowers:finishing-a-development-branch` to review integration/PR options. Do not merge to main, push shared branches, publish deployment, or tag a release without explicit owner approval.

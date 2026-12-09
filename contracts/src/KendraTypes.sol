@@ -29,3 +29,13 @@ interface IKendraEscrow {
 
     function repayFacility(bytes32 invoiceId, uint256 amount) external;
 }
+
+/// @notice Session policy the escrow queries on every registered smart account, even for direct EIP-712 consent.
+interface IAgentSessionPolicy {
+    function isSessionActive(address sessionKey) external view returns (bool);
+
+    function isStakeWithinSessionPolicy(address sessionKey, uint256 stakeAmount, uint256 grossRepayment)
+        external
+        view
+        returns (bool);
+}

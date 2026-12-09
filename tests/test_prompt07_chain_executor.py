@@ -542,6 +542,18 @@ def test_live_anvil_escrow_execution_and_repayment():
             signed_dep = w3.eth.account.sign_transaction(tx_dep, deployer_key)
             w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_dep.raw_transaction))
 
+        # Governance registers the Kendra members (EOA agents sign for themselves).
+        for member in [borrower_addr, *guarantor_addrs]:
+            tx_reg = escrow_contract.functions.registerAgentSessionSigner(member, member).build_transaction({
+                "from": deployer_acct.address,
+                "nonce": w3.eth.get_transaction_count(deployer_acct.address, "pending"),
+                "gas": 200000,
+                "gasPrice": max(w3.eth.gas_price, 10**9),
+                "chainId": chain_id,
+            })
+            signed_reg = w3.eth.account.sign_transaction(tx_reg, deployer_key)
+            w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_reg.raw_transaction))
+
         # 4. Initialize Relayer on HTTP JSON-RPC
         live_relayer = KendraChainRelayer(
             rpc_url=rpc_url,

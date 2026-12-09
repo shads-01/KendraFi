@@ -86,6 +86,8 @@ def chain_env():
 
     # Whitelist supplier
     escrow.functions.setKYBSupplier(SUPPLIER, True).transact({"from": deployer})
+    for acct in agents.values():
+        escrow.functions.registerAgentSessionSigner(acct.address, acct.address).transact({"from": deployer})
 
     signer = ZeroTrustSessionKeySigner(
         chain_id=w3.eth.chain_id,

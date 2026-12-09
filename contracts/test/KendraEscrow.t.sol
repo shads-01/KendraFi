@@ -320,6 +320,153 @@ contract KendraEscrowTest is Test {
         assertEq(escrow.guarantorAvailableCollateral(g4), amount);
     }
 
+    // ------------------------------------------------------------------ C2: bounded authority everywhere
+
+    function _exec(address dest, uint256 value, bytes memory inner) internal pure returns (bytes memory) {
+        return abi.encodeCall(AgentSessionAccount.execute, (dest, value, inner));
+    }
+
+    function _validate(AgentSessionAccount a, uint256 sessionPk, bytes memory callData) internal returns (uint256) {
+        bytes32 opHash = keccak256(abi.encode("USEROP", callData));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(sessionPk, opHash);
+        PackedUserOperation memory op = PackedUserOperation({
+            sender: address(a),
+            nonce: 0,
+            initCode: "",
+            callData: callData,
+            accountGasLimits: bytes32(0),
+            preVerificationGas: 0,
+            gasFees: bytes32(0),
+            paymasterAndData: "",
+            signature: abi.encodePacked(r, s, v)
+        });
+        vm.prank(ENTRY_POINT);
+        return a.validateUserOp(op, opHash, 0);
+    }
+
+    /// true when the EntryPoint would accept the op (no signature failure in the low 160 bits).
+    function callAsSession(bytes memory inner) internal returns (bool) {
+        return uint160(_validate(accts[0], sessionPks[0], _exec(address(escrow), 0, inner))) == 0;
+    }
+
+    function validateAsSession(FacilityTerms memory t) internal returns (bool) {
+        bytes memory inner = abi.encodeCall(escrow.executeSyndicateEscrow, (t, signTerms(t)));
+        return uint160(_validate(accts[1], sessionPks[1], _exec(address(escrow), 0, inner))) == 0;
+    }
+
+    function test_sessionAllowsOnlyOriginationAndRepayment() public {
+        FacilityTerms memory t = canonicalTerms();
+        assertTrue(callAsSession(abi.encodeCall(escrow.executeSyndicateEscrow, (t, signTerms(t)))));
+        assertTrue(callAsSession(abi.encodeCall(escrow.repayFacility, (canonicalInvoice(), 1 ether))));
+        assertTrue(validateAsSession(t)); // guarantor at exactly its 40% policy
+    }
+
+    function test_revertOnArbitrarySelectorAndOverCapCalldata() public {
+        assertFalse(callAsSession(abi.encodeWithSelector(escrow.withdrawCollateral.selector, 1 ether)));
+        assertFalse(callAsSession(abi.encodeWithSelector(escrow.registerAgentSessionSigner.selector, address(1), address(2))));
+        FacilityTerms memory changed = canonicalTerms();
+        changed.guarantorStakes[0] = changed.grossRepayment * 5000 / 10000;
+        assertFalse(validateAsSession(changed));
+    }
+
+    function test_sessionCannotApproveTokensSendValueOrLeaveTarget() public {
+        bytes memory repay = abi.encodeCall(escrow.repayFacility, (canonicalInvoice(), 1 ether));
+        assertEq(_validate(accts[0], sessionPks[0], _exec(address(bdtc), 0, abi.encodeCall(bdtc.approve, (address(1), 1)))), 1);
+        assertEq(_validate(accts[0], sessionPks[0], _exec(address(escrow), 1, repay)), 1);
+        assertEq(_validate(accts[0], sessionPks[0], _exec(address(escrow), 0, bytes.concat(repay, hex"00"))), 1);
+        // No target configured: a fresh account rejects every session op.
+        AgentSessionAccount fresh = new AgentSessionAccount(address(this), ENTRY_POINT);
+        fresh.registerSessionKey(vm.addr(0x5E55), 4000, block.timestamp + 1 days);
+        assertEq(_validate(fresh, 0x5E55, _exec(address(escrow), 0, repay)), 1);
+    }
+
+    function test_sessionRejectsOriginationWhereAccountIsNotAParty() public {
+        AgentSessionAccount outsider = new AgentSessionAccount(address(this), ENTRY_POINT);
+        outsider.setAllowedTarget(address(escrow));
+        outsider.registerSessionKey(vm.addr(0x5E55), 4000, block.timestamp + 1 days);
+        FacilityTerms memory t = canonicalTerms();
+        bytes memory inner = abi.encodeCall(escrow.executeSyndicateEscrow, (t, signTerms(t)));
+        assertEq(_validate(outsider, 0x5E55, _exec(address(escrow), 0, inner)), 1);
+    }
+
+    function test_revokedOrExpiredSessionFailsUserOperationPath() public {
+        bytes memory repay = abi.encodeCall(escrow.repayFacility, (canonicalInvoice(), 1 ether));
+        vm.prank(vm.addr(ownerPks[0]));
+        accts[0].revokeSessionKey(vm.addr(sessionPks[0]));
+        assertEq(_validate(accts[0], sessionPks[0], _exec(address(escrow), 0, repay)), 1);
+
+        vm.warp(block.timestamp + 31 days);
+        assertEq(_validate(accts[1], sessionPks[1], _exec(address(escrow), 0, repay)), 1);
+    }
+
+    function test_revertOnExpiredOrRevokedSessionInEscrow() public {
+        vm.prank(vm.addr(ownerPks[2]));
+        accts[2].revokeSessionKey(vm.addr(sessionPks[2]));
+        bytes[4] memory sigs = signCanonicalTerms();
+        _expectRelayerRevert(canonicalTerms(), sigs, "AGENT_SESSION_INACTIVE");
+    }
+
+    function test_revertOnExpiredSessionInEscrow() public {
+        vm.warp(block.timestamp + 31 days); // sessions were registered for 30 days
+        FacilityTerms memory t = canonicalTerms();
+        _expectRelayerRevert(t, signTerms(t), "AGENT_SESSION_INACTIVE");
+    }
+
+    function test_revertOnRevokedBorrowerSessionInEscrow() public {
+        vm.prank(vm.addr(ownerPks[0]));
+        accts[0].revokeSessionKey(vm.addr(sessionPks[0]));
+        FacilityTerms memory t = canonicalTerms();
+        _expectRelayerRevert(t, signTerms(t), "AGENT_SESSION_INACTIVE");
+    }
+
+    function test_revertWhenStakeExceedsGuarantorSessionPolicy() public {
+        vm.prank(vm.addr(ownerPks[1]));
+        accts[1].registerSessionKey(vm.addr(sessionPks[1]), 3000, block.timestamp + 30 days); // 30% < 40% stake
+        FacilityTerms memory t = canonicalTerms();
+        _expectRelayerRevert(t, signTerms(t), "STAKE_EXCEEDS_SESSION_POLICY");
+    }
+
+    function test_revertOnUnregisteredAgent() public {
+        uint256 pk = 0xBEEF01;
+        FacilityTerms memory changed = canonicalTerms();
+        changed.guarantors[0] = vm.addr(pk);
+        bytes[4] memory sigs = signTerms(changed);
+        bytes32 th = escrow.hashFacilityTerms(changed);
+        sigs[1] = _sign(pk, keccak256(abi.encode(escrow.GUARANTEE_STAKE_TYPEHASH(), th, changed.guarantors[0], changed.guarantorStakes[0])));
+        _expectRelayerRevert(changed, sigs, "UNREGISTERED_KENDRA_AGENT");
+    }
+
+    function test_revertOnDeregisteredBorrower() public {
+        escrow.registerAgentSessionSigner(address(accts[0]), address(0));
+        assertFalse(escrow.isKendraAgent(address(accts[0])));
+        FacilityTerms memory t = canonicalTerms();
+        _expectRelayerRevert(t, signTerms(t), "UNREGISTERED_KENDRA_AGENT");
+    }
+
+    function test_eoaAgentMayOnlySignForItself() public {
+        uint256 pk = 0xE0A1;
+        address eoa = vm.addr(pk);
+        escrow.registerAgentSessionSigner(eoa, vm.addr(0xE0A2)); // delegation without an on-chain policy
+        escrow.depositCollateral(eoa, COLLATERAL_EACH);
+        FacilityTerms memory t = canonicalTerms();
+        t.guarantors[0] = eoa;
+        bytes[4] memory sigs = signTerms(t);
+        sigs[1] = _sign(0xE0A2, keccak256(abi.encode(escrow.GUARANTEE_STAKE_TYPEHASH(), escrow.hashFacilityTerms(t), eoa, t.guarantorStakes[0])));
+        _expectRelayerRevert(t, sigs, "EOA_AGENT_MUST_SIGN_ITSELF");
+
+        escrow.registerAgentSessionSigner(eoa, eoa);
+        sigs[1] = _sign(pk, keccak256(abi.encode(escrow.GUARANTEE_STAKE_TYPEHASH(), escrow.hashFacilityTerms(t), eoa, t.guarantorStakes[0])));
+        vm.prank(relayer);
+        escrow.executeSyndicateEscrow(t, sigs);
+        assertTrue(_status(canonicalInvoice()) == KendraEscrow.FacilityStatus.ACTIVE);
+    }
+
+    function test_onlyGovernanceRegistersAgents() public {
+        vm.prank(relayer);
+        vm.expectRevert("KendraEscrow: ONLY_GOVERNANCE");
+        escrow.registerAgentSessionSigner(address(1), address(1));
+    }
+
     function test_triggerBesleyCoateBailout() public {
         executeCanonicalEscrow();
         vm.prank(relayer);

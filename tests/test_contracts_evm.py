@@ -43,6 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS_OUT = ROOT / "contracts" / "out"
 SUPPLIER_MEGHNA = Web3.to_checksum_address("0x71c0000000000000000000000000000000000a91")
 UNTRUSTED_SUPPLIER = Web3.to_checksum_address("0xDead00000000000000000000000000000000Beef")
+ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 CANONICAL_STAKES_BDT = [18184.93, 15911.82, 11365.58]
 
 # Cross-runtime fixture: the same constant is asserted in contracts/test/KendraEscrow.t.sol.
@@ -116,6 +117,10 @@ def evm_env():
     )
     for aid in ("AGT-04", "AGT-02", "AGT-03"):
         escrow.functions.depositCollateral(signer.agent_wallets[aid], to_bdtc_wei(50_000)).transact({"from": deployer})
+    # Governance-registered Kendra membership; EOA agents sign for themselves.
+    for aid in ("AGT-01", "AGT-02", "AGT-03", "AGT-04", "AGT-05"):
+        wallet = signer.agent_wallets[aid]
+        escrow.functions.registerAgentSessionSigner(wallet, wallet).transact({"from": deployer})
 
     return {
         "w3": w3,
@@ -319,3 +324,40 @@ def test_gasless_eip2612_permit_deposit_and_agent_session_account(evm_env):
     op = lambda cd: (sa_addr, 0, b"", cd, b"\x00" * 32, 0, b"\x00" * 32, b"", op_sig)  # noqa: E731
     assert sa.functions.validateUserOp(op(good_cd), op_hash, 0).call({"from": entrypoint}) != 1
     assert sa.functions.validateUserOp(op(bad_cd), op_hash, 0).call({"from": entrypoint}) == 1
+
+
+# ------------------------------------------------------------------ bounded authority (C2)
+
+
+def test_unregistered_agent_is_rejected(evm_env):
+    escrow, deployer, signer = evm_env["escrow"], evm_env["deployer"], evm_env["signer"]
+    terms = _canonical_terms(evm_env, "INV-UNREG-001")
+    sigs = _sign(evm_env, terms)
+    escrow.functions.registerAgentSessionSigner(signer.agent_wallets["AGT-03"], ZERO_ADDRESS).transact({"from": deployer})
+    assert escrow.functions.isKendraAgent(signer.agent_wallets["AGT-03"]).call() is False
+    with pytest.raises(Exception, match="UNREGISTERED_KENDRA_AGENT"):
+        _execute(evm_env, terms, sigs)
+
+
+def test_session_key_cannot_approve_tokens_or_call_other_selectors(evm_env):
+    w3, deployer, entrypoint = evm_env["w3"], evm_env["deployer"], evm_env["entrypoint"]
+    bdtc, escrow, acct_art = evm_env["bdtc"], evm_env["escrow"], evm_env["acct_art"]
+    SessionAcct = w3.eth.contract(abi=acct_art["abi"], bytecode=acct_art["bytecode"]["object"])
+    sa_addr = w3.eth.wait_for_transaction_receipt(
+        SessionAcct.constructor(deployer, entrypoint).transact({"from": deployer})
+    ).contractAddress
+    sa = w3.eth.contract(address=sa_addr, abi=acct_art["abi"])
+    key = Account.create()
+    sa.functions.setAllowedTarget(escrow.address).transact({"from": deployer})
+    sa.functions.registerSessionKey(key.address, 4000, int(time.time()) + 86400).transact({"from": deployer})
+
+    def validation(dest, inner_hex: str) -> int:
+        cd = bytes.fromhex(sa.encode_abi("execute", args=[dest, 0, bytes.fromhex(inner_hex[2:])])[2:])
+        op_hash = Web3.keccak(cd)
+        sig = bytes(Account._sign_hash(op_hash, key.key).signature)
+        op = (sa_addr, 0, b"", cd, b"\x00" * 32, 0, b"\x00" * 32, b"", sig)
+        return sa.functions.validateUserOp(op, op_hash, 0).call({"from": entrypoint})
+
+    assert validation(escrow.address, escrow.encode_abi("repayFacility", args=[b"\x01" * 32, 1])) & (2**160 - 1) == 0
+    assert validation(bdtc.address, bdtc.encode_abi("approve", args=[escrow.address, 1])) == 1
+    assert validation(escrow.address, escrow.encode_abi("withdrawCollateral", args=[1])) == 1

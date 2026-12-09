@@ -130,6 +130,7 @@ contract KendraEscrow is ReentrancyGuard {
     uint256 public bailoutReserveBalance;
     mapping(address => bool) public isKYBSupplier;
     mapping(address => address) public agentSessionSigner;
+    mapping(address => bool) public isKendraAgent;
     mapping(bytes32 => Facility) public facilities;
     mapping(address => uint256) public guarantorAvailableCollateral;
     mapping(bytes32 => uint256[3]) public collateralLockedAmounts;
@@ -356,15 +357,32 @@ contract KendraEscrow is ReentrancyGuard {
         return netSupplierPayout;
     }
 
-    function _signerFor(address party) internal view returns (address) {
-        address session = agentSessionSigner[party];
-        return session != address(0) ? session : party;
+    /// @dev Membership + live account policy for one party; returns the session key that must have signed.
+    /// Smart accounts are queried for an active session (and the guarantor's stake cap); an EOA agent has no
+    /// on-chain policy, so it may only sign for itself.
+    function _authorizedSigner(address party, bool isGuarantor, uint256 stake, uint256 gross)
+        internal
+        view
+        returns (address session)
+    {
+        require(isKendraAgent[party], "UNREGISTERED_KENDRA_AGENT");
+        session = agentSessionSigner[party];
+        if (party.code.length == 0) {
+            require(session == party, "EOA_AGENT_MUST_SIGN_ITSELF");
+            return session;
+        }
+        IAgentSessionPolicy account = IAgentSessionPolicy(party);
+        require(account.isSessionActive(session), "AGENT_SESSION_INACTIVE");
+        if (isGuarantor) {
+            require(account.isStakeWithinSessionPolicy(session, stake, gross), "STAKE_EXCEEDS_SESSION_POLICY");
+        }
     }
 
     function _verifyBorrowerSignature(bytes32 termsHash, address borrower, bytes calldata signature) internal view {
+        address expected = _authorizedSigner(borrower, false, 0, 0);
         bytes32 structHash = keccak256(abi.encode(BORROWER_INTENT_TYPEHASH, termsHash, borrower));
         address recovered = ECDSA.toTypedDataHash(DOMAIN_SEPARATOR, structHash).recover(signature);
-        require(recovered == _signerFor(borrower), "INVALID_BORROWER_EIP712_SIGNATURE");
+        require(recovered == expected, "INVALID_BORROWER_EIP712_SIGNATURE");
     }
 
     function _verifyGuarantorsQuorum(FacilityTerms calldata t, bytes32 termsHash, bytes[4] calldata quorumSignatures)
@@ -378,39 +396,43 @@ contract KendraEscrow is ReentrancyGuard {
         );
 
         uint256 totalStaked = 0;
-        uint256 maxAllowedStake = (t.grossRepayment * MAX_STAKE_CAP_BPS) / 10000;
-
         for (uint256 i = 0; i < 3; i++) {
-            address guarantor = t.guarantors[i];
-            uint256 stake = t.guarantorStakes[i];
-
-            require(guarantor != address(0), "KendraEscrow: ZERO_GUARANTOR");
-            require(guarantor != t.borrower, "KendraEscrow: BORROWER_CANNOT_GUARANTEE_OWN_LOAN");
-            require(stake > 0, "KendraEscrow: ZERO_STAKE");
-            require(stake <= maxAllowedStake, "STAKE_EXCEEDS_40_PERCENT_CAP");
-
-            bytes32 structHash = keccak256(abi.encode(GUARANTEE_STAKE_TYPEHASH, termsHash, guarantor, stake));
-            address recovered = ECDSA.toTypedDataHash(DOMAIN_SEPARATOR, structHash).recover(quorumSignatures[i + 1]);
-            require(recovered == _signerFor(guarantor), "INVALID_GUARANTOR_EIP712_SIGNATURE");
-
-            // Lock real BDTc collateral from pre-deposited vault or direct guarantor transferFrom
-            if (guarantorAvailableCollateral[guarantor] >= stake) {
-                guarantorAvailableCollateral[guarantor] -= stake;
-            } else {
-                uint256 deficit = stake - guarantorAvailableCollateral[guarantor];
-                guarantorAvailableCollateral[guarantor] = 0;
-                require(
-                    bdtcToken.transferFrom(guarantor, address(this), deficit),
-                    "KendraEscrow: INSUFFICIENT_GUARANTOR_COLLATERAL"
-                );
-            }
-            collateralLockedAmounts[t.invoiceId][i] = stake;
-
-            totalStaked += stake;
-            emit CollateralLocked(t.invoiceId, guarantor, stake);
+            totalStaked += _verifyAndLockGuarantor(t, termsHash, i, quorumSignatures[i + 1]);
         }
 
         require(totalStaked == t.grossRepayment, "KendraEscrow: TOTAL_STAKE_MUST_EQUAL_GROSS_REPAYMENT");
+    }
+
+    function _verifyAndLockGuarantor(FacilityTerms calldata t, bytes32 termsHash, uint256 i, bytes calldata signature)
+        internal
+        returns (uint256 stake)
+    {
+        address guarantor = t.guarantors[i];
+        stake = t.guarantorStakes[i];
+
+        require(guarantor != address(0), "KendraEscrow: ZERO_GUARANTOR");
+        require(guarantor != t.borrower, "KendraEscrow: BORROWER_CANNOT_GUARANTEE_OWN_LOAN");
+        require(stake > 0, "KendraEscrow: ZERO_STAKE");
+        require(stake <= (t.grossRepayment * MAX_STAKE_CAP_BPS) / 10000, "STAKE_EXCEEDS_40_PERCENT_CAP");
+        address expected = _authorizedSigner(guarantor, true, stake, t.grossRepayment);
+
+        bytes32 structHash = keccak256(abi.encode(GUARANTEE_STAKE_TYPEHASH, termsHash, guarantor, stake));
+        address recovered = ECDSA.toTypedDataHash(DOMAIN_SEPARATOR, structHash).recover(signature);
+        require(recovered == expected, "INVALID_GUARANTOR_EIP712_SIGNATURE");
+
+        // Lock real BDTc collateral from pre-deposited vault or direct guarantor transferFrom
+        uint256 available = guarantorAvailableCollateral[guarantor];
+        if (available >= stake) {
+            guarantorAvailableCollateral[guarantor] = available - stake;
+        } else {
+            guarantorAvailableCollateral[guarantor] = 0;
+            require(
+                bdtcToken.transferFrom(guarantor, address(this), stake - available),
+                "KendraEscrow: INSUFFICIENT_GUARANTOR_COLLATERAL"
+            );
+        }
+        collateralLockedAmounts[t.invoiceId][i] = stake;
+        emit CollateralLocked(t.invoiceId, guarantor, stake);
     }
 
     // ==============================================================================
@@ -537,8 +559,10 @@ contract KendraEscrow is ReentrancyGuard {
         emit KYBSupplierUpdated(supplier, whitelisted);
     }
 
+    /// @notice Registers a Kendra member account and its session signer; sessionKey == 0 removes membership.
     function registerAgentSessionSigner(address agentWallet, address sessionKey) external onlyGovernance {
         agentSessionSigner[agentWallet] = sessionKey;
+        isKendraAgent[agentWallet] = sessionKey != address(0);
         emit AgentSessionSignerRegistered(agentWallet, sessionKey);
     }
 

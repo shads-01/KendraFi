@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.20;
 
+import "./KendraTypes.sol";
+
 /**
  * @dev PackedUserOperation struct defined in ERC-4337 v0.7
  */
@@ -32,11 +34,13 @@ interface IAccount {
  * @notice ERC-4337 compliant smart contract wallet with bounded session key policies.
  * Enforces:
  * - Strict 40.0% (4,000 bps) maxAlphaBps joint-liability staking cap per session key.
- * - Target allowlist inside validateUserOp so session keys cannot call arbitrary contracts.
+ * - Session keys may only call execute(escrow, 0, ...) with executeSyndicateEscrow (this account must be a party,
+ *   and as guarantor its decoded stake must fit the session cap) or repayFacility. Token approvals, collateral
+ *   withdrawal, and every other call are owner-only setup operations.
  * - EIP-2 low-s malleability protection in signature recovery.
  * International AI Builders Congress 2026 — FinSphere AI / SME Capital Engine.
  */
-contract AgentSessionAccount is IAccount {
+contract AgentSessionAccount is IAccount, IAgentSessionPolicy {
     struct SessionPolicy {
         uint256 maxAlphaBps; // Max 4000 (40.0%)
         uint256 expiry;      // Expiration timestamp
@@ -118,6 +122,11 @@ contract AgentSessionAccount is IAccount {
         emit SessionKeyRevoked(sessionKey);
     }
 
+    function isSessionActive(address sessionKey) public view returns (bool) {
+        SessionPolicy memory policy = sessionPolicies[sessionKey];
+        return policy.active && block.timestamp <= policy.expiry;
+    }
+
     /**
      * @notice Verifies whether a candidate stake ratio fits within a session key's on-chain policy.
      */
@@ -156,7 +165,7 @@ contract AgentSessionAccount is IAccount {
             if (!policy.active || block.timestamp > policy.expiry || policy.maxAlphaBps > MAX_STAKE_CAP_BPS) {
                 return 1;
             }
-            if (!_validateSessionCallData(userOp.callData)) {
+            if (!_validateSessionCallData(userOp.callData, policy.maxAlphaBps)) {
                 return 1;
             }
             validationData = uint256(uint48(policy.expiry)) << 160;
@@ -170,28 +179,37 @@ contract AgentSessionAccount is IAccount {
         return validationData;
     }
 
-    function _validateSessionCallData(bytes calldata callData) internal view returns (bool) {
-        if (callData.length < 4) {
-            return false;
-        }
-        bytes4 outerSelector;
-        assembly {
-            outerSelector := calldataload(callData.offset)
-        }
-        if (outerSelector != _EXECUTE_SELECTOR) {
+    function _validateSessionCallData(bytes calldata callData, uint256 maxAlphaBps) internal view returns (bool) {
+        if (callData.length < 4 || bytes4(callData[:4]) != _EXECUTE_SELECTOR) {
             return false;
         }
         (address dest, uint256 value, bytes memory inner) = abi.decode(callData[4:], (address, uint256, bytes));
-        if (value != 0) {
+        if (allowedTarget == address(0) || dest != allowedTarget || value != 0 || inner.length < 4) {
             return false;
         }
-        if (allowedTarget != address(0) && dest != allowedTarget) {
+        bytes4 selector = bytes4(inner);
+        if (selector == IKendraEscrow.repayFacility.selector) {
+            return inner.length == 4 + 64; // (bytes32 invoiceId, uint256 amount), no trailing data
+        }
+        if (selector != IKendraEscrow.executeSyndicateEscrow.selector) {
             return false;
         }
-        if (inner.length < 4) {
-            return false;
+        bytes memory args;
+        assembly {
+            // View the arguments in place: the new length word overwrites only inner's length and selector.
+            args := add(inner, 4)
+            mstore(args, sub(mload(inner), 4))
         }
-        return true;
+        (FacilityTerms memory t,) = abi.decode(args, (FacilityTerms, bytes[4]));
+        if (t.borrower == address(this)) {
+            return true;
+        }
+        for (uint256 i = 0; i < 3; i++) {
+            if (t.guarantors[i] == address(this)) {
+                return t.guarantorStakes[i] * 10000 <= t.grossRepayment * maxAlphaBps;
+            }
+        }
+        return false;
     }
 
     /**

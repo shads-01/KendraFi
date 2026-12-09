@@ -1,0 +1,50 @@
+# KendraFi AA/relayer worker: the ONE serialized relayer (ADR-0006, CONTEXT.md RULE 4).
+# Never run a second copy (no template unit, no second host); nonces are allocated in-process.
+# Install: see deploy/README.md. The app (worker/dist/server.js) is Lead 1's; health is PENDING_INTEGRATION.
+[Unit]
+Description=KendraFi AA/relayer worker (single serialized relayer)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=kendrafi
+Group=kendrafi
+WorkingDirectory=/opt/kendrafi
+# Relayer key, bundler/paymaster URLs, worker HMAC secret. root:kendrafi 0640, never in the unit or git.
+EnvironmentFile=/etc/kendrafi/worker.env
+ExecStart=/usr/bin/node /opt/kendrafi/worker/dist/server.js
+Restart=always
+RestartSec=5
+StateDirectory=kendrafi-worker
+StateDirectoryMode=0700
+
+# Least privilege
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+UMask=0077
+# Logs go to journald; the worker must never print keys, signatures-in-progress or env values.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

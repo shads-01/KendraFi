@@ -24,6 +24,13 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:auth
+      # Guards keep main green until Lead 1 (tests/aa) and Lead 4 (tests/frontend) land their configs;
+      # integration task I5 removes them so a missing config fails loudly.
+      - run: npm run test:aa
+        if: hashFiles('tests/aa/vitest.config.ts') != ''
+      - run: npm run test:ui
+        if: hashFiles('tests/frontend/vitest.config.ts') != ''
+      # Fonts are self-hosted (next/font/local), so the build makes no Google Fonts request.
       - run: npm run build
 
   api:
@@ -36,7 +43,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -r api/requirements.txt pytest
+          cache: pip
+          cache-dependency-path: |
+            api/requirements.txt
+            requirements-dev.txt
+      # Some pytest suites shell out to Node (tests/test_prompt02_*), so Node deps come first.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: pip install -r api/requirements.txt -r requirements-dev.txt
+      # contracts/out is gitignored; without it the EVM tests skip instead of running.
+      - run: python scripts/compile_contracts.py
       - run: python -m pytest -q
 
   contracts:
@@ -52,3 +71,28 @@ jobs:
           # GitHub API, which intermittently 403s (rate limit) on shared runner IPs.
           version: v1.10.1
       - run: cd contracts && forge test -vvv
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: api/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: pip install -r api/requirements.txt
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: test-results/

@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from api.core.chain_executor import KNOWN_KYB_SUPPLIERS, KendraChainRelayer, to_bdtc_wei  # noqa: E402
+from scripts.compile_contracts import compile_contracts  # noqa: E402
 
 OUT_DIR = ROOT / "contracts" / "out"
 ENTRYPOINT_V07 = Web3.to_checksum_address("0x0000000071727De22E5E9d8BAf0edAc6f37da032")
@@ -123,31 +124,7 @@ def main() -> None:
         raise SystemExit(2)
 
     # Ensure fresh compilation artifacts exist
-    import solcx
-
-    solcx.set_solc_version("0.8.20")
-    src_dir = ROOT / "contracts" / "src"
-    sources = {f"src/{f.name}": {"content": f.read_text(encoding="utf-8")} for f in sorted(src_dir.glob("*.sol"))}
-    std_in = {
-        "language": "Solidity",
-        "sources": sources,
-        "settings": {
-            "evmVersion": "paris",
-            "viaIR": True,
-            "optimizer": {"enabled": True, "runs": 200},
-            "outputSelection": {"*": {"*": ["abi", "evm.bytecode.object", "metadata"]}},
-        },
-    }
-    compiled = solcx.compile_standard(std_in, allow_paths=str((ROOT / "contracts").resolve()))
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for src_name, cdict in compiled["contracts"].items():
-        sol_base = Path(src_name).name
-        for cname, art in cdict.items():
-            (OUT_DIR / sol_base).mkdir(parents=True, exist_ok=True)
-            (OUT_DIR / sol_base / f"{cname}.json").write_text(
-                json.dumps({"abi": art["abi"], "bytecode": {"object": "0x" + art["evm"]["bytecode"]["object"]}}, indent=2),
-                encoding="utf-8",
-            )
+    compile_contracts()
 
     bdtc_art = json.loads((OUT_DIR / "MockBDTc.sol" / "MockBDTc.json").read_text(encoding="utf-8"))
     escrow_art = json.loads((OUT_DIR / "KendraEscrow.sol" / "KendraEscrow.json").read_text(encoding="utf-8"))

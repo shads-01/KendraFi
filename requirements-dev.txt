@@ -1,0 +1,11 @@
+# Test/CI-only Python dependencies. Never bundled into the Vercel serverless runtime (api/requirements.txt).
+# Install: pip install -r api/requirements.txt -r requirements-dev.txt
+pytest==9.1.1
+# In-process EVM for tests/test_contracts_evm.py and tests/test_contract_invariants.py.
+# Exact pre-release pins: the stable lines do not resolve alongside web3 8.x.
+eth-tester[py-evm]==0.14.0b1
+py-evm==0.12.1b1
+# Solidity 0.8.20 / paris compiler driver for scripts/compile_contracts.py.
+py-solc-x==2.1.0
+# Local CLI backtester only (api/scripts/monte_carlo_backtest.py); excluded from the serverless bundle.
+scikit-learn==1.9.1

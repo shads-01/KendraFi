@@ -1,0 +1,47 @@
+# KendraFi Next.js BFF on the Linux host (self-hosted alternative to Vercel; listens on localhost only,
+# behind the TLS reverse proxy). Holds NO relayer or agent keys: those exist only in worker.env.
+[Unit]
+Description=KendraFi Next.js BFF
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=kendrafi
+Group=kendrafi
+WorkingDirectory=/opt/kendrafi
+EnvironmentFile=/etc/kendrafi/next.env
+ExecStart=/usr/bin/node /opt/kendrafi/node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=5
+# Next writes its image/fetch cache here; everything else under /opt stays read-only.
+ReadWritePaths=/opt/kendrafi/.next/cache
+
+# Least privilege
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

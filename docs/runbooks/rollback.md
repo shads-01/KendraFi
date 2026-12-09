@@ -18,6 +18,17 @@ If a deployment introduces a breaking bug, runtime panic, or memory leak:
    - Locate the previous successful deployment marked with green checkmark.
    - Click `...` (options menu) -> **Promote to Production** (instant zero-downtime traffic swap).
 
+### Linux worker rollback (PENDING_INTEGRATION)
+
+```bash
+systemctl stop kendrafi-worker
+cd /opt/kendrafi && git fetch && git checkout <last-good-tag> && npm ci && npm run worker:build
+systemctl start kendrafi-worker
+```
+
+Stop before starting: exactly one relayer may run. Confirm the relayer nonce matches the chain before it sends.
+Full host procedure: `deploy/README.md`.
+
 ---
 
 ## 2. Database Rollback Protocol (Supabase Postgres)
@@ -31,7 +42,7 @@ If a deployment introduces a breaking bug, runtime panic, or memory leak:
      ```
    - Apply additive adjustments (e.g., restore dropped column or relax constraint) rather than table drops.
 2. **If Data Corruption Occurred:**
-   - Follow [`docs/runbooks/backups.md`](file:///d:/Projects/KendraFi/docs/runbooks/backups.md) to inspect PITR snapshot or daily dump.
+   - Follow [`docs/runbooks/backups.md`](backups.md) to inspect PITR snapshot or daily dump.
    - Restore affected rows in an isolated staging environment first before patching production.
 
 ---

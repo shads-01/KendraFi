@@ -22,7 +22,7 @@ from api.core.persistence import (
 )
 from api.core.rate_limit import _RATE_LIMIT_STORE, clear_rate_limits
 from api.core.syndicate_fsm import SyndicateFSMRunner
-from tests.agents.support import ref_utility
+from tests.agents.support import install_dev_agent_keys, ref_utility
 
 
 @pytest.fixture(autouse=True)
@@ -35,6 +35,11 @@ def isolated_db(tmp_path, monkeypatch):
     yield
     clear_state_for_tests()
     clear_rate_limits()
+
+
+@pytest.fixture(autouse=True)
+def _agent_session_keys(monkeypatch):
+    install_dev_agent_keys(monkeypatch)
 
 
 def _signed_mfs_headers(provider: str, tx_id: str, fac_id: str, amt: float) -> dict[str, str]:

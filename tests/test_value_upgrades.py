@@ -8,6 +8,7 @@ Verification tests for the Value Upgrade Plan:
 """
 
 import os
+import pytest
 import time
 from fastapi.testclient import TestClient
 
@@ -16,7 +17,12 @@ from api.core.mfs_security import compute_mfs_provider_signature
 from api.core.persistence import clear_state_for_tests
 from api.core.perception_sandbox import parse_custom_request_with_ai
 from api.core.syndicate_fsm import SyndicateFSMRunner
-from tests.agents.support import CANONICAL, ref_utility
+from tests.agents.support import install_dev_agent_keys, CANONICAL, ref_utility
+
+
+@pytest.fixture(autouse=True)
+def _agent_session_keys(monkeypatch):
+    install_dev_agent_keys(monkeypatch)
 
 
 def test_bangla_custom_extraction_and_prompt_injection_firewall(monkeypatch):

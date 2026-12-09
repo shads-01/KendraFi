@@ -37,6 +37,7 @@ from web3 import Web3
 from langgraph.graph import StateGraph, END
 
 from api.agents.policy import AgentPolicy, UtilityFn, load_agent_policies
+from api.agents.signature_adapter import MissingAgentSignatures, collect_quorum_signatures
 from api.core.cnp_negotiation import GuaranteeRequest, keccak_canonical_json, run_cnp
 from api.core.schemas import (
     FSMState,
@@ -59,12 +60,7 @@ from api.core.zk_fate_privacy import (
     WeBankFATEHeteroLRScorer,
     verify_zk_solvency_proof,
 )
-from api.core.chain_executor import (
-    ZeroTrustSessionKeySigner,
-    KendraChainRelayer,
-    to_bdtc_wei,
-    DEFAULT_AGENT_KEYS,
-)
+from api.core.chain_executor import KendraChainRelayer
 from api.core.zerotrust_guard import get_supabase_client
 
 logger = logging.getLogger("kendra.fsm")
@@ -104,6 +100,8 @@ class SyndicateFSMGraphState(TypedDict, total=False):
     cnp_outcome: Optional[Dict[str, Any]]
     final_terms: Optional[Dict[str, Any]]
     no_deal_reason: Optional[str]
+    signer_proofs: List[Dict[str, Any]]
+    terms_hash: Optional[str]
 
 
 # ==============================================================================
@@ -394,6 +392,20 @@ def node_cnp_negotiation(
         state["no_deal_reason"] = outcome.no_deal_reason
         return state
 
+    # Each agent signs the complete final terms with its own key; the orchestrator only transports.
+    try:
+        payload = collect_quorum_signatures(outcome.final_terms, request.borrower_agent_id, outcome.allocations, now=now)
+    except MissingAgentSignatures as exc:
+        state["peer_votes"] = []
+        state["status"] = "NO_DEAL"
+        state["no_deal_reason"] = f"MISSING_AGENT_CONSENT:{','.join(exc.missing)}"
+        return state
+    state["quorum_signatures"] = list(payload.quorum_signatures)
+    state["signer_proofs"] = [dict(p) for p in payload.signer_proofs]
+    state["terms_hash"] = payload.terms_hash
+    state["peer_votes"] = [
+        dict(v, decision="SIGNED_EIP712") if v["decision"] == "ACCEPTED_UNSIGNED" else v for v in state["peer_votes"]
+    ]
     state["final_terms"] = asdict(outcome.final_terms)
     state["bdt_liabilities"] = {
         aid: minor_to_bdt(stake) for aid, stake in zip(outcome.allocations, outcome.final_terms.guarantor_stakes)
@@ -410,6 +422,8 @@ def node_no_deal(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     state["zk_proof"] = None
     state["zk_proof_hash"] = None
     state["tx_result"] = None
+    state["quorum_signatures"] = []
+    state["final_terms"] = None
     state["status"] = "NO_DEAL"
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
@@ -450,11 +464,12 @@ def node_escrow_settle(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     )
 
     relayer = KendraChainRelayer()
-    borrower_addr = relayer.signer.agent_wallets.get(borrower_id, relayer.signer.agent_wallets["AGT-01"])
+    terms = state.get("final_terms") or {}
+    borrower_addr = terms["borrower"]
 
     liabilities = state.get("bdt_liabilities") or {}
     guarantor_order = list(liabilities)
-    guarantor_addrs = [relayer.signer.agent_wallets[a] for a in guarantor_order]
+    guarantor_addrs = list(terms["guarantors"])
     stakes_bdt = [float(liabilities[a]) for a in guarantor_order]
 
     raw_sigs = [bytes.fromhex(s[2:]) for s in state.get("quorum_signatures", [])]

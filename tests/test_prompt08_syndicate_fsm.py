@@ -12,7 +12,12 @@ from fastapi.testclient import TestClient
 from api.index import app
 from api.core.syndicate_fsm import SyndicateFSMRunner
 from api.core.schemas import FSMState
-from tests.agents.support import ref_utility
+from tests.agents.support import install_dev_agent_keys, ref_utility
+
+
+@pytest.fixture(autouse=True)
+def _agent_session_keys(monkeypatch):
+    install_dev_agent_keys(monkeypatch)
 
 
 @pytest.fixture
@@ -86,6 +91,36 @@ def test_under_covered_syndicate_is_no_deal_without_artifacts():
     assert res["zk_proof"] is None and res["tx_result"] is None
     assert not res.get("quorum_signatures") and not res.get("final_terms")
     assert res["peer_votes"] == []
+
+
+def test_missing_agent_key_is_no_deal_not_a_proxy_signature(monkeypatch, fsm_runner):
+    monkeypatch.delenv("AGT_02_SESSION_PRIVATE_KEY")
+    res = fsm_runner.run_scenario("SCENARIO_A_VALID")
+    assert res["status"] == "NO_DEAL"
+    assert res["no_deal_reason"] == "MISSING_AGENT_CONSENT:AGT-02"
+    assert not res.get("quorum_signatures") and res["tx_result"] is None
+
+
+def test_quorum_signatures_are_independent_full_terms_signatures(fsm_runner):
+    from api.agents.policy import load_agent_policies
+    from api.agents.signer import AgentSignature, verify_agent_signature
+    from api.core.schemas import FacilityTerms
+
+    res = fsm_runner.run_scenario("SCENARIO_A_VALID")
+    terms = FacilityTerms(**res["final_terms"])
+    policies = load_agent_policies()
+    assert len(res["quorum_signatures"]) == 4
+    assert [p["agent_id"] for p in res["signer_proofs"]] == ["AGT-01", "AGT-04", "AGT-02", "AGT-03"]
+    for proof, alloc in zip(res["signer_proofs"], [None, 0.40, 0.35, 0.25]):
+        assert proof["address"] == policies[proof["agent_id"]].session_address
+        sig = AgentSignature(proof["agent_id"], proof["role"], proof["address"], res["terms_hash"],
+                             None, proof["signature"])
+        if proof["role"] == "GuaranteeStake":
+            idx = terms.guarantors.index(policies[proof["agent_id"]].account_address)
+            sig = AgentSignature(proof["agent_id"], proof["role"], proof["address"], res["terms_hash"],
+                                 terms.guarantor_stakes[idx], proof["signature"])
+        assert verify_agent_signature(proof["agent_id"], terms, alloc, sig)
+    assert {v["decision"] for v in res["peer_votes"] if v["alpha_star"]} == {"SIGNED_EIP712"}
 
 
 def test_missing_utility_function_fails_closed():

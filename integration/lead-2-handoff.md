@@ -23,3 +23,16 @@ This file follows the master roadmap's Lead Handoff Contract and is updated as e
   `run_cnp`; terminal `node_no_deal`; `resolve_production_utility_fn()` returns
   `risk_engine.compute_utility_breakdown` when Lead 3's function exists, else `None` → fail-closed
   `NO_DEAL(UTILITY_FUNCTION_UNAVAILABLE)`.
+
+## B3 — Isolated agent signing authority
+
+- `api/agents/signer.py`: `sign_final_terms(agent_id, terms, allocation, *, policies=None, now=None) -> AgentSignature`,
+  `verify_agent_signature(...) -> bool`, `hash_facility_terms(terms) -> 0x..32 bytes`, `typed_data_digest(...)`,
+  `AgentKeyUnavailable`, `MandateViolation`, CLI `python -m api.agents.signer --agent AGT-0N` (JSON stdin → stdout).
+  Each signer reads only `AGT_0N_SESSION_PRIVATE_KEY` at call time; no key dictionary, no Anvil fallback; the key
+  must match the registered `session_address`; the signer re-checks its own mandate (yield, cap, stake/allocation,
+  deadline, expiry) on the complete terms.
+- `api/agents/signature_adapter.py`: `collect_quorum_signatures(terms, borrower_agent_id, allocations, signers=None, now=None)
+  -> SignatureAdapterPayload{terms, terms_hash, quorum_signatures[4], signer_proofs}`; `MissingAgentSignatures(missing, signed)`.
+  The orchestrator verifies every returned signature and cannot substitute one.
+- FSM: `DEFAULT_AGENT_KEYS` / `ZeroTrustSessionKeySigner` are no longer imported; missing consent → `NO_DEAL(MISSING_AGENT_CONSENT:AGT-0N)`.

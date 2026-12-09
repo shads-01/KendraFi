@@ -11,10 +11,12 @@ economically grounded continuation value delta*V_j, and circular wash-trading en
 import json
 import math
 import os
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
+from api.core.risk_models import UtilityBreakdown
 from api.core.schemas import PeerAgentVote
 
 
@@ -44,13 +46,98 @@ RECONCILED_BENCHMARK_CONSTANTS = {
     "credit_multiplier": 1.5,  # Progressive credit line expansion (1.5 * B_j)
 }
 
-# Canonical Reconciled Nash Expected Utilities (BDT)
-RECONCILED_NASH_UTILITIES: Dict[str, float] = {
-    "AGT-04": 169.85,
-    "AGT-02": 64.12,
-    "AGT-03": 51.40,
-    "AGT-05": -142.60,
-}
+# Canonical annual risk assumptions used when a caller does not pass its own.
+CANONICAL_PD = 0.015  # 1.5% borrower default probability (p_i = 98.5%)
+CANONICAL_RECOVERY_RATE = 0.0  # unsecured DSCR facility: no recovery on default
+CANONICAL_LAMBDA_VOL = 0.1760  # declared CV volatility charge coefficient
+
+CENT = Decimal("0.01")
+
+
+def money(x: Any) -> Decimal:
+    """BDT rounded half-up to the paisa, matching the frozen utility reference."""
+    return Decimal(str(x)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def compute_utility_breakdown(
+    agent_id: str,
+    alpha: float,
+    gross_repayment: float,
+    tenor_days: int,
+    peer_yield_apr_bps: int,
+    pd: float,
+    recovery_rate: float,
+    volatility_cost_bdt: float,
+    enforceable_benefit_bdt: float = 0.0,
+) -> UtilityBreakdown:
+    """
+    Single cash-economics formula for one guarantee stake (Lead 3, RULE 1 — NumPy/Decimal only).
+
+    cash_yield  = alpha * gross_repayment * peer_yield_apr_bps/10000 * tenor/365
+    expected_loss = pd * (1 - recovery_rate) * alpha * gross_repayment
+    utility     = cash_yield - expected_loss - volatility_cost + enforceable_benefit
+
+    The peer-yield basis is the gross-repayment stake (not principal) and zero stake pays
+    zero: there is no early return of reconciled benchmark numbers. Owner subsidy is
+    deliberately not an input here, so it can never disguise the cash economics.
+    """
+    a = Decimal(str(alpha))
+    if a == 0:
+        return UtilityBreakdown(
+            cash_yield_bdt=0.0,
+            expected_loss_bdt=0.0,
+            volatility_cost_bdt=0.0,
+            enforceable_benefit_bdt=0.0,
+            expected_cash_utility_bdt=0.0,
+        )
+    gross = Decimal(str(gross_repayment))
+    stake = money(a * gross)
+    cash = money(a * gross * Decimal(peer_yield_apr_bps) / 10000 * Decimal(tenor_days) / 365)
+    loss = money(Decimal(str(pd)) * (1 - Decimal(str(recovery_rate))) * stake)
+    vol = money(volatility_cost_bdt)
+    benefit = money(enforceable_benefit_bdt)
+    return UtilityBreakdown(
+        cash_yield_bdt=float(cash),
+        expected_loss_bdt=float(loss),
+        volatility_cost_bdt=float(vol),
+        enforceable_benefit_bdt=float(benefit),
+        expected_cash_utility_bdt=float(cash - loss - vol + benefit),
+    )
+
+
+def compute_expected_utility(
+    agent_id: str,
+    alpha: float,
+    b_buffer: float,
+    cv_inflow: float,
+    p_borrower: float = 0.985,
+    principal: float = 45000.0,
+    gross_repayment: float = 45462.33,
+    tenor_days: int = 30,
+    micro_guarantee_yield_apr: float = 0.010,
+    lambda_vol: float = CANONICAL_LAMBDA_VOL,
+    recovery_rate: float = CANONICAL_RECOVERY_RATE,
+) -> float:
+    """
+    Candidate-stake cash utility for an abstain/bid decision.
+
+    The declared volatility charge is lambda_vol * CV^2 * stake, computed first and then
+    fed into the single formula above, so a peer that does not stake gets exactly 0.0.
+    ``b_buffer`` is accepted for call-site compatibility only: the continuation value is
+    not enforceable cash and is excluded from cash utility.
+    """
+    vol_cost = lambda_vol * (float(cv_inflow) ** 2) * float(alpha) * float(gross_repayment)
+    breakdown = compute_utility_breakdown(
+        agent_id=agent_id,
+        alpha=alpha,
+        gross_repayment=gross_repayment,
+        tenor_days=tenor_days,
+        peer_yield_apr_bps=int(round(micro_guarantee_yield_apr * 10000)),
+        pd=1.0 - p_borrower,
+        recovery_rate=recovery_rate,
+        volatility_cost_bdt=vol_cost,
+    )
+    return breakdown.expected_cash_utility_bdt
 
 
 # ==============================================================================
@@ -230,30 +317,25 @@ class DeterministicRiskEngine:
         gross_repayment: float = 45462.33,
         tenor_days: int = 30,
         micro_guarantee_yield_apr: float = 0.010,
-        lambda_vol: float = 0.1760,
+        lambda_vol: float = CANONICAL_LAMBDA_VOL,
     ) -> float:
         """
-        Computes Besley-Coate (1995) Nash Expected Utility E[U_j(alpha_j)]:
-        E[U_j] = p_i * (phi_period * alpha_j * L_i + delta*V_j) - (1 - p_i) * alpha_j * R_i - lambda_vol * CV_j^2 * alpha_j * R_i
+        Besley-Coate cash utility of a *candidate* stake (module-level formula, no constants).
 
-        Guarantees exact alignment with CONTEXT.md benchmarks:
-        AGT-04: +169.85 BDT
-        AGT-02: +64.12 BDT
-        AGT-03: +51.40 BDT
-        AGT-05: -142.60 BDT
+        A peer that stakes nothing earns nothing: candidate-stake utility drives abstention.
         """
-        # If standard calibrated persona and standard inputs, return reconciled benchmark
-        if agent_id in RECONCILED_NASH_UTILITIES and abs(principal - 45000.0) < 1.0 and tenor_days == 30:
-            return RECONCILED_NASH_UTILITIES[agent_id]
-
-        phi_period = micro_guarantee_yield_apr * (tenor_days / 365.0)
-        yield_term = phi_period * alpha * principal
-        delta_v = DeterministicRiskEngine.compute_continuation_value(b_buffer, alpha, tenor_days)
-        default_loss = (1.0 - p_borrower) * alpha * gross_repayment
-        volatility_cost = lambda_vol * (cv_inflow ** 2) * alpha * gross_repayment
-
-        expected_u = p_borrower * (yield_term + delta_v) - default_loss - volatility_cost
-        return float(round(expected_u, 2))
+        return compute_expected_utility(
+            agent_id=agent_id,
+            alpha=alpha,
+            b_buffer=b_buffer,
+            cv_inflow=cv_inflow,
+            p_borrower=p_borrower,
+            principal=principal,
+            gross_repayment=gross_repayment,
+            tenor_days=tenor_days,
+            micro_guarantee_yield_apr=micro_guarantee_yield_apr,
+            lambda_vol=lambda_vol,
+        )
 
     @staticmethod
     def allocate_besley_coate_stakes(

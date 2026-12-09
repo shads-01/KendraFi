@@ -70,3 +70,43 @@ npm run lint
 - Confirm `tx_mode = LIVE_AA_USEROP` and receipt timeouts surface as
   `CHAIN_SETTLEMENT_PENDING`, which the UI shows as pending, never success.
 - Usability sessions are fixture-backed UI reviews only (see F5 section below).
+
+## Task status (F1–F5)
+
+| Task | Status | Commit |
+| --- | --- | --- |
+| F1 shared v1.1 types + runtime parser | Done | `feat: parse complete execution evidence with shared types` |
+| F2 evidence-only rendering (`ExecutionEvidencePanel`, `ScenarioStatus`) | Done | `fix: render only evidence produced by the active execution` |
+| F3 facility-keyed workflows, races, reload rehydration | Done | `fix: preserve facility identity across custom and persisted workflows` |
+| F4 mandate / capital-stack / simulation-scope views | Done | `feat: explain mandates capital and simulation limits truthfully` |
+| F5 usability evidence gate | **PENDING by design** | `docs: add consented fixture-backed merchant UI evidence` |
+
+### F5 pending state (deliberate)
+
+- `scripts/validate_usability_evidence.py` + `tests/test_usability_evidence.py`
+  enforce five real consented `FIXTURE_BACKED_UI_REVIEW` sessions. Today they
+  correctly fail with `EVIDENCE_PENDING` (`docs/evidence/usability-sessions.json`
+  is an empty skeleton; `docs/research/ui-usability-findings.md` is a template).
+- The five sessions are blocked on real participants (Karwan Bazar retailers,
+  per `docs/USABILITY_PILOT_PROTOCOL.md` §0–§3). Nothing was invented.
+- After the sessions: record them in `docs/evidence/usability-sessions.json`,
+  fill `docs/research/ui-usability-findings.md`, and re-run the gate.
+
+### Known blocked test
+
+`tests/e2e/full-stack-journey.spec.ts` requires the live FastAPI backend
+(uvicorn on :8000). This worktree has no Python venv, so it could not run here;
+it is an integration-phase check, not a claimable branch result. All 10 mocked
+Playwright tests, 10 vitest unit tests, lint, and typecheck pass on this branch.
+
+### Deviations recorded (F2–F4)
+
+6. **Static fallback data deleted.** `CNP_MESSAGES`, `ZK_PROOF_SUMMARY`, and
+   `EIP712_SIGNERS` were removed from `src/data/kendraData.ts` (nothing consumed
+   them after F2; this also removed the `NASH_CLEARED` overclaim).
+7. **CNP/ZK/signers render inside their existing tabs** via
+   `ExecutionEvidencePanel`; the test clicks the tab first.
+8. **Durable-state badge shows the raw state code** next to the plain-language
+   label so `SYBIL_WASH_COLLUSION_HOLD` etc. are greppable on screen.
+9. **Reload rehydration reads only the server ledger/appeals** for a remembered
+   facility id (`localStorage` stores id + mode, never evidence).

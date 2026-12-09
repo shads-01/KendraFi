@@ -1,6 +1,6 @@
 # KendraFi Security, Infrastructure, and Partner Readiness Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development inside the `feat/security-delivery` worktree. Steps use checkbox (`- [ ]`) syntax for tracking. This file is independently executable without the other four PRs.
+> **For agentic workers:** Recommended sub-skill: superpowers:subagent-driven-development inside the `feat/security-delivery` worktree (the superpowers plugin is not installed here as of 2026-12-09; install it, or execute the tasks in order by hand with one commit per task). Steps use checkbox (`- [ ]`) syntax for tracking. This file is independently executable without the other four PRs.
 
 **Goal:** Establish the authoritative specification, reproducible root tooling, hardened worker/database configuration, and documented partner/integration readiness while other leads build independently.
 
@@ -16,7 +16,7 @@ Follow the master roadmap. Do not modify production data for verification, commi
 
 ## Standalone Execution Contract
 
-Work only in `feat/security-delivery`. Own only the Lead 5 files listed in the master roadmap. Add root aliases `spike:aa`, `test:aa`, and `test:ui` from the contract pack without requiring the corresponding implementation files to exist yet. Do not run or report a full integrated suite as part of this branch's definition of done. Put integration-required configuration and pending checks in `integration/lead-5-handoff.md`.
+Work only in `feat/security-delivery`. Own only the Lead 5 files listed in the master roadmap. Add root aliases `spike:aa`, `test:aa`, `test:ui`, `worker:build`, and `worker:start` from the contract pack without requiring the corresponding implementation files to exist yet. Do not run or report a full integrated suite as part of this branch's definition of done. Put integration-required configuration and pending checks in `integration/lead-5-handoff.md`.
 
 ## Review Focus
 
@@ -28,15 +28,17 @@ Work only in `feat/security-delivery`. Own only the Lead 5 files listed in the m
 
 ---
 
-### Task D1: Migrate the authoritative specification and claim tests
+### Task D1: Migrate the authoritative specification and claim tests (Phase 0 gate)
 
-**Owner:** Lead 5  
+**Owner:** Lead 5 — must merge to `main` by Dec 10, before any other lead commits protocol code (spec §24.1; master roadmap Phase 0 Gate)  
 **Files:**
 - Create: `docs/decisions/ADR-0006-bounded-autonomy-protocol.md`
 - Modify: `CONTEXT.md`
 - Modify: `CLAUDE.md`
 - Modify: `docs/THREAT_MODEL.md`
 - Modify: `tests/test_doc_consistency.py`
+- Modify: `KendraFi_BUILD-PROMPTS.md`, `AI_USE_LOG.md` (retired-terminology notice at the top only)
+- Merge with: `docs/superpowers/contracts/**` v1.1 and `tests/test_contract_pack_v1.py` (already prepared; no edits)
 - Create: `integration/lead-5-handoff.md`
 
 **Interfaces:**
@@ -61,18 +63,18 @@ Expected: FAIL because current files lock Nash utilities, unsafe Scenario C beha
 
 - [ ] **Step 3: Record the approved migration**
 
-Write the ADR linking the approved design and recording all five owner decisions plus the parallel-PR execution amendment. Update `CONTEXT.md`/`CLAUDE.md` so canonical numbers are fixtures, the Linux worker is allowed, `viem`/`permissionless` are approved, and new states/evidence rules are authoritative. Update the threat model for new agent/chain/hosting boundaries. Lead 3 independently updates economic documents; integration resolves the final combined wording.
+Write the ADR linking the approved design and recording all five owner decisions plus the parallel-PR execution amendment. Update `CONTEXT.md`/`CLAUDE.md` so canonical numbers are fixtures, the Linux worker is allowed, `viem`/`permissionless` are approved, and new states/evidence rules are authoritative. Update `CLAUDE.md`'s "Current phase" (deadline 2026-12-26, five-lead parallel execution) and "Rules" (locked constants now live in contract pack v1.1; financial math only in `risk_engine.py`). Update the threat model for new agent/chain/hosting boundaries, including the relayer-only monsoon extension and the removed bailout. `tests/test_doc_consistency.py` checks only Lead 5–owned files until integration, so it cannot fail on another lead's unconverted file. Lead 3 independently updates economic documents; integration resolves the final combined wording.
 
 - [ ] **Step 4: Verify owned documentation and claim tests**
 
-Run: `python -m pytest tests/test_doc_consistency.py -q`
-Expected: PASS for owned specification/threat files; no contradictory active requirement remains in those files.
+Run: `python -m pytest tests/test_doc_consistency.py tests/test_contract_pack_v1.py -q`
+Expected: PASS for owned specification/threat files and the v1.1 pack; no contradictory active requirement remains in those files.
 
 - [ ] **Step 5: Commit before other leads' integration**
 
 ```bash
-git add docs/decisions/ADR-0006-bounded-autonomy-protocol.md CONTEXT.md CLAUDE.md docs/THREAT_MODEL.md tests/test_doc_consistency.py integration/lead-5-handoff.md
- git commit -m "docs: approve bounded-autonomy protocol specification"
+git add docs/decisions/ADR-0006-bounded-autonomy-protocol.md CONTEXT.md CLAUDE.md docs/THREAT_MODEL.md tests/test_doc_consistency.py KendraFi_BUILD-PROMPTS.md AI_USE_LOG.md docs/superpowers/contracts tests/test_contract_pack_v1.py integration/lead-5-handoff.md
+git commit -m "docs: approve bounded-autonomy protocol specification"
 ```
 
 ---
@@ -91,7 +93,7 @@ git add docs/decisions/ADR-0006-bounded-autonomy-protocol.md CONTEXT.md CLAUDE.m
 - Modify: `playwright.config.ts`
 
 **Interfaces:**
-- Produces: explicit test dependencies, deterministic contract compilation, cross-platform Python commands, self-hosted fonts, browser setup, and root aliases `spike:aa`, `test:aa`, `test:ui`.
+- Produces: explicit test dependencies, deterministic contract compilation, cross-platform Python commands, self-hosted fonts, browser setup, and root aliases `spike:aa` (`node scripts/spike_aa_provider.mjs`), `test:aa` (`vitest run --config tests/aa/vitest.config.ts`), `test:ui` (`vitest run --config tests/frontend/vitest.config.ts`), `worker:build` (`npm --prefix worker ci && tsc -p worker/tsconfig.json`), `worker:start` (`node worker/dist/server.js`).
 
 - [ ] **Step 1: Add clean-environment tooling checks**
 
@@ -99,12 +101,14 @@ git add docs/decisions/ADR-0006-bounded-autonomy-protocol.md CONTEXT.md CLAUDE.m
 - run: python -m pytest -q
 - run: npm run typecheck
 - run: npm run test:aa
+  if: hashFiles('tests/aa/vitest.config.ts') != ''
 - run: npm run test:ui
+  if: hashFiles('tests/frontend/vitest.config.ts') != ''
 - run: npm run build
 - run: npx playwright install --with-deps chromium && npm run test:e2e
 ```
 
-Document that current API CI lacks `eth_tester` and Node setup for cross-runtime tests, and web CI can fail in Google `next/font` loading. These are requirements for integration CI, not a claim that other branches already pass.
+Document that current API CI lacks `eth_tester` and Node setup for cross-runtime tests, and web CI can fail in Google `next/font` loading. These are requirements for integration CI, not a claim that other branches already pass. The `hashFiles` guards keep Lead 5's PR and `main` green until the Lead 1/Lead 4 configs land, then enable those suites automatically; integration (I5) removes the guards so a missing config fails loudly.
 
 - [ ] **Step 2: Reproduce current tooling failures**
 
@@ -124,7 +128,7 @@ Expected: the current integrated baseline builds with local fonts, Prisma genera
 
 ```bash
 git add requirements-dev.txt scripts/compile_contracts.py scripts/run-python.js .github/workflows/ci.yml package.json package-lock.json src/app/fonts.ts public/fonts playwright.config.ts
- git commit -m "ci: add reproducible root verification tooling"
+git commit -m "ci: add reproducible root verification tooling"
 ```
 
 ---
@@ -140,6 +144,7 @@ git add requirements-dev.txt scripts/compile_contracts.py scripts/run-python.js 
 - Modify: `docs/runbooks/deploy.md`
 - Modify: `docs/runbooks/incident.md`
 - Modify: `docs/runbooks/rollback.md`
+- Create: `docs/POSTGRES_SECURITY_PROOF.md`
 - Create: `tests/deployment/test_worker_config.py`
 
 **Interfaces:**
@@ -176,7 +181,7 @@ Expected: unit files pass static/dry-run checks; migrations apply to the disposa
 
 ```bash
 git add deploy .env.example docs/runbooks docs/POSTGRES_SECURITY_PROOF.md tests/deployment integration/lead-5-handoff.md
- git commit -m "ops: harden singleton worker and verify database isolation"
+git commit -m "ops: harden singleton worker and verify database isolation"
 ```
 
 ---
@@ -220,8 +225,8 @@ Expected: every external statement has a source/status and every LOI has a real 
 - [ ] **Step 5: Commit research and redacted outreach evidence**
 
 ```bash
-git add docs/research docs/plans/2026-10-26-demand-evidence-validation-plan.md docs/outreach-log.md scripts/validate_partner_evidence.py integration/lead-5-handoff.md
- git commit -m "docs: record regulated pilot and MFS feasibility research"
+git add docs/research/regulated-pilot-feasibility.md docs/research/mfs-integration-boundary.md docs/plans/2026-10-26-demand-evidence-validation-plan.md docs/outreach-log.md scripts/validate_partner_evidence.py integration/lead-5-handoff.md
+git commit -m "docs: record regulated pilot and MFS feasibility research"
 ```
 
 ## Lead 5 Completion

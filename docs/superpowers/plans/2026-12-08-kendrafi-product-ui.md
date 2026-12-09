@@ -1,6 +1,6 @@
 # KendraFi Product and Evidence-Bound UI Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Recommended sub-skill: superpowers:subagent-driven-development or superpowers:executing-plans (the superpowers plugin is not installed here as of 2026-12-09; install it, or execute the tasks in order by hand with one commit per task). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make every protocol panel truthful for canonical, custom, blocked, failed, and persisted executions while preserving a compelling judge demo and usable Bangla merchant/guarantee experience.
 
@@ -70,7 +70,7 @@ Expected: FAIL because shared types omit current modes/fields and preset mapping
 
 - [ ] **Step 3: Implement hand-written validation and complete mapping**
 
-Use type guards for required fields, nullable artifacts, enum values, EIP-55 strings, and numeric bounds; do not add a schema dependency. Align `types/index.ts` with the v1 API fixture and record Python re-export needs in the handoff. Map all execution evidence into the page receipt and run tests with `npx vitest run --config tests/frontend/vitest.config.ts`; request the root `test:ui` alias in the handoff.
+Use type guards for required fields, nullable artifacts, enum values, EIP-55 strings, and numeric bounds; do not add a schema dependency. Align `types/index.ts` with the v1.1 API fixture: `status` is a durable state (never `SUCCESS`), transaction status includes `OFFLINE_SIMULATED`, CNP messages use `expected_cash_utility_bdt`, and `NASH_EQUILIBRIUM_CLEARED` is replaced by `QUORUM_LOCKED` in Lead 4–owned files (`types/index.ts`, `tests/e2e/scenario-a.spec.ts`). Record Python re-export needs in the handoff. Map all execution evidence into the page receipt and run tests with `npx vitest run --config tests/frontend/vitest.config.ts`; request the root `test:ui` alias in the handoff.
 
 - [ ] **Step 4: Verify parser and existing typecheck**
 
@@ -81,7 +81,7 @@ Expected: all result modes, nullable evidence, custom fields, and error payloads
 
 ```bash
 git add types/index.ts src/lib/execution-result.ts src/app/page.tsx tests/frontend integration/lead-4-handoff.md
- git commit -m "feat: parse complete execution evidence with shared types"
+git commit -m "feat: parse complete execution evidence with shared types"
 ```
 
 ---
@@ -107,7 +107,8 @@ git add types/index.ts src/lib/execution-result.ts src/app/page.tsx tests/fronte
 ```ts
 test("custom request shows only custom negotiation amounts and tenor", async ({ page }) => {
   await submitCustomRequest(page, { amount: 25000, tenor: 15 });
-  await expect(page.getByText("45,462.33")).toHaveCount(0);
+  const evidence = page.getByTestId("execution-evidence-panel"); // labelled Overview fixtures may still show canonical numbers
+  await expect(evidence.getByText("45,462.33")).toHaveCount(0);
   await expect(page.getByText(/15 daily installments/)).toBeVisible();
 });
 
@@ -128,7 +129,7 @@ Expected: FAIL because static CNP/ZK/signature content appears and failure statu
 
 - [ ] **Step 3: Extract and bind focused evidence components**
 
-Move CNP/ZK/signature rendering from the oversized command component into `ExecutionEvidencePanel`, and status transitions into `ScenarioStatus`. Remove runtime use of `CNP_MESSAGES`, `ZK_PROOF_SUMMARY`, and fallback signer signatures. Keep canonical data only in explicitly labelled Overview fixtures. Render empty states for missing evidence and actual pending/failed/blocked statuses.
+Move CNP/ZK/signature rendering from the oversized command component into `ExecutionEvidencePanel` (root element `data-testid="execution-evidence-panel"`), and status transitions into `ScenarioStatus`. Remove runtime use of `CNP_MESSAGES`, `ZK_PROOF_SUMMARY`, and fallback signer signatures. Keep canonical data only in explicitly labelled Overview fixtures. Render empty states for missing evidence and actual pending/failed/blocked statuses.
 
 - [ ] **Step 4: Verify browser and UI suites**
 
@@ -139,7 +140,7 @@ Expected: canonical, custom, wash, blocked, pending, and failed views show only 
 
 ```bash
 git add src/components/ExecutionEvidencePanel.tsx src/components/ScenarioStatus.tsx src/components/CommandCenterScreen.tsx src/data/kendraData.ts src/app/page.tsx tests/e2e
- git commit -m "fix: render only evidence produced by the active execution"
+git commit -m "fix: render only evidence produced by the active execution"
 ```
 
 ---
@@ -196,7 +197,7 @@ Expected: all custom, AGT-05, reload, cancellation, existing full-stack, and moc
 
 ```bash
 git add src/app/page.tsx src/components/CommandCenterScreen.tsx src/app/api/kendra/ledger/route.ts src/app/api/kendra/appeal/route.ts tests/e2e/custom-persistence.spec.ts
- git commit -m "fix: preserve facility identity across custom and persisted workflows"
+git commit -m "fix: preserve facility identity across custom and persisted workflows"
 ```
 
 ---
@@ -249,7 +250,7 @@ Expected: full capital stack and mandate semantics are visible in English/Bangla
 
 ```bash
 git add src/components/MandateReceipt.tsx src/components/CapitalStackCard.tsx src/lib/mandate-view.ts src/components/CommandCenterScreen.tsx src/components/OverviewScreen.tsx src/components/BacktestScreen.tsx tests/frontend tests/e2e/mandate-capital.spec.ts
- git commit -m "feat: explain mandates capital and simulation limits truthfully"
+git commit -m "feat: explain mandates capital and simulation limits truthfully"
 ```
 
 ---
@@ -297,5 +298,5 @@ Expected: five complete consented fixture-backed UI records validate; pitch ment
 
 ```bash
 git add docs/USABILITY_PILOT_PROTOCOL.md docs/evidence/usability-sessions.json scripts/validate_usability_evidence.py tests/test_usability_evidence.py docs/research/ui-usability-findings.md integration/lead-4-handoff.md
- git commit -m "docs: add consented fixture-backed merchant UI evidence"
+git commit -m "docs: add consented fixture-backed merchant UI evidence"
 ```

@@ -1,5 +1,7 @@
 # KENDRAFI_MASTER_BUILD_PROMPTS.md — Complete Next.js 15 + Supabase + Zero-Trust Master Build File
 
+> **Retired terminology (ADR-0006, 2026-12-09):** this is a historical log and is not rewritten. Terms below such as `NASH_EQUILIBRIUM_CLEARED`, "Nash equilibrium", `FLASH_BAILOUT_ACTIVE` / `triggerBesleyCoateBailout`, fixed "Nash utility" constants, `expected_utility_bdt`, empirical-backtest wording, and FATE/PSI/x402 names for local stand-ins are retired. Current rules: `CONTEXT.md` and `docs/decisions/ADR-0006-bounded-autonomy-protocol.md`.
+
 > **NOTE:** This file is the build-prompt log for the KendraFi monorepo, kept for build provenance and used as the source for the submission's Prompt Library. The canonical master specification is `CONTEXT.md`; `CLAUDE.md` is the agent-memory entry point.
 
 **Competition:** International AI Builders Congress 2026 (CloudCamp Bangladesh) — FinSphere AI / SME Capital Engine[cite: 2]  

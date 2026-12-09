@@ -574,6 +574,8 @@ Required proof classes:
 - Exact schema names for new durable states, provided they preserve pending/failed/confirmed distinctions and migration compatibility.
 - Whether weather relief demonstration stops at the 14-day extension or also executes a reserve payout; this depends on the implemented attestation and accounting tests.
 
+**Resolved 2026-12-09 in contract pack v1.1** (`docs/superpowers/contracts/README.md`), pending owner confirmation: ordinary grace is a signed `graceDays` term (canonical 3 days, public one-day default test 0); weather relief stops at a relayer-only, one-shot, attested 14-day extension with no reserve payout, so no monsoon reserve cap is needed in contest scope; the legacy uncapped bailout is removed and `BAILED_OUT` is kept only for legacy rows. The provider and dependency decisions stay with the Phase-0 spike and owner approval.
+
 ## 23. Human approvals required before implementation planning
 
 1. Valueless test BDTc and no real-money claims before/during the contest.

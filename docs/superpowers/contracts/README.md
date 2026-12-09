@@ -13,6 +13,19 @@ This pack allows five leads to implement independently in separate worktrees/bra
 6. Each branch must include its own tests and a handoff containing: actual exported signatures/schemas, commands/results, known deviations, and exact files that integration must wire.
 7. A lead is done when their own plan and tests are complete and their PR is open. Cross-system integration is intentionally a separate phase.
 
+## v1.1 amendments (2026-12-09, from the plan audit)
+
+v1.1 is backward-compatible in file names (`*-v1.json`) but supersedes v1.0 content. It closes the gaps that blocked independent work:
+
+- **Shared economics:** `utility_reference_v1.py` is the frozen utility, stake-rounding, unit, and hashing reference. `tests/test_contract_pack_v1.py` proves it reproduces every fixture number. Lead 3 matches it in production code; Lead 2 injects a `UtilityFn` and uses the reference only in tests (no duplicated production math).
+- **Policy rule:** `interface-v1.json#PolicyDecisionRule`. Canonical AGT-03 reservation is 100 bps under its owner mandate (cash shortfall covered by the 400 BDT subsidy); the 105 bps reservation exists only in a separate high-reservation test policy used to exercise round-2 re-pricing. The canonical facility clears at exactly 100 bps (total yield 37.37).
+- **Units and hashing:** BDTc has 18 decimals; `invoiceId`/`modelVersion` are `keccak256(utf8(...))` (existing `to_bytes32`); `riskReportHash`/`zkProofHash` are keccak256 of sorted-key compact JSON.
+- **Grace:** `FacilityTerms.graceDays` is signed. Canonical 3 days; the public one-day default test uses 0.
+- **Monsoon/bailout:** `interface-v1.json#MonsoonPolicy`. Weather relief stops at a relayer-only, one-shot, attested 14-day extension; the legacy uncapped `triggerBesleyCoateBailout` is removed and `BAILED_OUT` remains only for legacy rows.
+- **Enums:** top-level `status` is a `DurableState`; `TransactionResult.status` is `CHAIN_SETTLEMENT_PENDING | CHAIN_SETTLEMENT_FAILED | CHAIN_SETTLED | OFFLINE_SIMULATED`; CNP messages use `expected_cash_utility_bdt`.
+
+The pack is owned jointly and frozen: change it only through the integration coordinator with all five leads notified.
+
 ## Canonical fixture semantics
 
 - Test BDTc only; fixture transactions are explicitly offline simulations.

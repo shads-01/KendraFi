@@ -1,6 +1,6 @@
 # KendraFi Risk, Economics, and ZK Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Recommended sub-skill: superpowers:subagent-driven-development or superpowers:executing-plans (the superpowers plugin is not installed here as of 2026-12-09; install it, or execute the tasks in order by hand with one commit per task). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace benchmark shortcuts with coherent economics, fail closed on missing/untrusted evidence, bind ZK artifacts to exact data/model/facility context, and present simulation results honestly.
 
@@ -41,7 +41,7 @@ Work only in the `feat/risk-zk` worktree. You do not need any other lead's PR. U
 - Create: `integration/lead-3-handoff.md`
 
 **Interfaces:**
-- Produces: `compute_utility_breakdown(agent_id, alpha, gross_repayment, tenor_days, peer_yield_apr_bps, pd, recovery_rate, cv_inflow, enforceable_benefit_bdt=0) -> UtilityBreakdown`.
+- Produces: `compute_utility_breakdown(agent_id, alpha, gross_repayment, tenor_days, peer_yield_apr_bps, pd, recovery_rate, volatility_cost_bdt, enforceable_benefit_bdt=0) -> UtilityBreakdown`, matching `docs/superpowers/contracts/utility_reference_v1.py` exactly (formula, ROUND_HALF_UP to 0.01, stake rounding). CV is an abstention input for agent policy, not a utility term.
 
 `UtilityBreakdown` contains `cash_yield_bdt`, `expected_loss_bdt`, `volatility_cost_bdt`, `enforceable_benefit_bdt`, and `expected_cash_utility_bdt`.
 
@@ -49,14 +49,20 @@ Work only in the `feat/risk-zk` worktree. You do not need any other lead's PR. U
 
 ```python
 def test_zero_stake_has_zero_cash_utility():
-    result = compute_utility_breakdown("AGT-02", 0, 45462.33, 30, 100, 0.015, 0, 0.35)
+    result = compute_utility_breakdown("AGT-02", 0, 45462.33, 30, 100, 0.015, 0, 5.0)
     assert result.expected_cash_utility_bdt == 0
 
 def test_canonical_cash_loss_is_visible_and_yield_basis_is_gross():
-    result = compute_utility_breakdown("AGT-02", 0.35, 45462.33, 30, 100, 0.015, 0, 0.35)
-    assert result.cash_yield_bdt == round(0.35 * 37.37, 2)
-    assert result.expected_loss_bdt == round(0.015 * 0.35 * 45462.33, 2)
-    assert result.expected_cash_utility_bdt < 0
+    result = compute_utility_breakdown("AGT-02", 0.35, 45462.33, 30, 100, 0.015, 0, 5.0)
+    assert result.cash_yield_bdt == 13.08
+    assert result.expected_loss_bdt == 238.68
+    assert result.expected_cash_utility_bdt == -230.60
+
+def test_matches_frozen_reference_on_every_fixture_vote():
+    for fixture, tenor in (canonical_fixture, 30), (custom_fixture, 15):
+        for vote in fixture["peer_votes"]:
+            assert compute_utility_breakdown(vote["agent_id"], vote["alpha_star"], fixture["gross_repayment_bdt"],
+                                             tenor, 100, 0.015, 0, 5.0).model_dump() == vote["utility"]
 ```
 
 Add a test that identical inputs produce the formula result, not `64.12`, and that enforceable benefit defaults to zero.
@@ -79,7 +85,7 @@ Expected: formula, zero-stake, cap/redistribution, reservation, and canonical-su
 
 ```bash
 git add api/core/risk_engine.py api/core/risk_models.py api/core/risk_integration.py tests/test_prompt04_risk_engine.py tests/risk/test_economic_utility.py integration/lead-3-handoff.md
- git commit -m "fix: calculate transparent agent cash utility from actual terms"
+git commit -m "fix: calculate transparent agent cash utility from actual terms"
 ```
 
 ---
@@ -97,6 +103,8 @@ git add api/core/risk_engine.py api/core/risk_models.py api/core/risk_integratio
 - Produces: `RiskReport {borrower_id, status, dscr, gross_repayment_bdt, projected_net_cashflow_bdt, entropy_metrics, data_root_hex, model_version, evidence_timestamp}` and `build_risk_report(...)`.
 
 `status` is `VERIFIED | INSUFFICIENT_EVIDENCE | SYBIL_WASH_COLLUSION_HOLD`.
+
+Also export `risk_report_hash(report) -> str` producing the same value as `utility_reference_v1.risk_report_hash` (keccak256 of sorted-key compact JSON); `FacilityTerms.riskReportHash` uses it and `modelVersion = keccak256(utf8(model_version))`.
 
 - [ ] **Step 1: Write failing evidence and filtering tests**
 
@@ -134,7 +142,7 @@ Expected: missing, cross-agent, circular, timing, and normal-evidence cases pass
 
 ```bash
 git add api/core/risk_engine.py api/core/risk_models.py tests/risk/test_evidence_and_wash_filtering.py tests/test_prompt04_risk_engine.py
- git commit -m "fix: gate risk on evidence and reconstruct per-borrower cashflows"
+git commit -m "fix: gate risk on evidence and reconstruct per-borrower cashflows"
 ```
 
 ---
@@ -178,7 +186,7 @@ Expected: FAIL because proof lacks binding and creation assigns `True` before in
 
 - [ ] **Step 3: Implement context-bound attestation**
 
-Hash the canonical context into the Fiat–Shamir transcript and proof schema. Generate with verification flag false, independently verify range, homomorphic sum, supplier token, and exact context, then set the flag from the result. Reject negative/out-of-range excess before proof creation. Keep raw cash flows off-chain.
+Hash the canonical context into the Fiat–Shamir transcript and proof schema; `FacilityTerms.zkProofHash` is keccak256 of the proof's sorted-key compact JSON (zero hash when no proof exists). Generate with verification flag false, independently verify range, homomorphic sum, supplier token, and exact context, then set the flag from the result. Reject negative/out-of-range excess before proof creation. Keep raw cash flows off-chain.
 
 - [ ] **Step 4: Verify cryptographic and existing suites**
 
@@ -189,7 +197,7 @@ Expected: all 16-bit proofs verify only under exact context, mutations fail, and
 
 ```bash
 git add api/core/zk_fate_privacy.py api/core/zk_models.py api/core/risk_integration.py tests/test_prompt05_zk_fate.py tests/risk/test_zk_context_binding.py
- git commit -m "feat: bind ZK solvency proofs to facility data and model context"
+git commit -m "feat: bind ZK solvency proofs to facility data and model context"
 ```
 
 ---
@@ -237,7 +245,7 @@ Expected: missing, expired, wrong-subject, tampered, valid-test, and unknown-fac
 
 ```bash
 git add api/core/attestations.py api/core/risk_engine.py api/core/risk_integration.py api/data/attestations tests/risk/test_attestations.py
- git commit -m "feat: require explicit data and test-weather attestations"
+git commit -m "feat: require explicit data and test-weather attestations"
 ```
 
 ---
@@ -261,13 +269,13 @@ git add api/core/attestations.py api/core/risk_engine.py api/core/risk_integrati
 
 ```python
 def test_simulation_discloses_synthetic_structure_and_capital_stack():
-    results = run_empirical_backtest()
+    results = run_mechanism_simulation()
     assert results["benchmark_kind"] == "SYNTHETIC_MECHANISM_SIMULATION"
     assert results["dataset_parameters"]["structural_circularity_disclosed"] is True
     assert results["canonical_capital_stack_bdt"] == 90462.33
 
 def test_loss_metrics_include_exposure_recovery_and_reserve():
-    results = run_empirical_backtest()
+    results = run_mechanism_simulation()
     assert "exposure_weighted_lgd_bdt" in results["kendrafi_fate_protocol"]
     assert "reserve_depletion_bdt" in results["kendrafi_fate_protocol"]
 ```
@@ -279,7 +287,7 @@ Expected: FAIL because output is labelled empirical and loss is a borrower-count
 
 - [ ] **Step 3: Implement honest simulation reporting**
 
-Preserve the fixed seed for regression comparisons, but label the designed outcome mechanism and its circularity. Add exposure-weighted BDT loss, guarantee recovery, reserve depletion, and full capital-stack fields. Do not present synthetic uplift as causal or field evidence. Keep GroupKFold only as model validation within that synthetic world.
+Rename `run_empirical_backtest` to `run_mechanism_simulation` and keep `run_empirical_backtest = run_mechanism_simulation` as a deprecated alias for existing callers. Preserve the fixed seed for regression comparisons, but label the designed outcome mechanism and its circularity. Add exposure-weighted BDT loss, guarantee recovery, reserve depletion, and full capital-stack fields. Do not present synthetic uplift as causal or field evidence. Keep GroupKFold only as model validation within that synthetic world.
 
 - [ ] **Step 4: Regenerate and verify artifacts and documentation**
 
@@ -290,5 +298,5 @@ Expected: artifacts reproduce deterministically, all Lead 3 active claims use si
 
 ```bash
 git add api/scripts/monte_carlo_backtest.py docs/backtest_results.json api/data/monte_carlo_results.json IMPACT_ETHICS.md docs/REALITY_ANCHORS.md tests/test_economics_reconciliation.py tests/risk/test_doc_claims.py
- git commit -m "docs: ground simulation and economics claims in honest scope"
+git commit -m "docs: ground simulation and economics claims in honest scope"
 ```

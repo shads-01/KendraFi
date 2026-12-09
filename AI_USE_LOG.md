@@ -1,5 +1,7 @@
 # AI_USE_LOG.md — KendraFi Agent Workflow & Execution History
 
+> **Retired terminology (ADR-0006, 2026-12-09):** this is a historical log and is not rewritten. Terms below such as `NASH_EQUILIBRIUM_CLEARED`, "Nash equilibrium", `FLASH_BAILOUT_ACTIVE` / `triggerBesleyCoateBailout`, fixed "Nash utility" constants, `expected_utility_bdt`, empirical-backtest wording, and FATE/PSI/x402 names for local stand-ins are retired. Current rules: `CONTEXT.md` and `docs/decisions/ADR-0006-bounded-autonomy-protocol.md`.
+
 **Project:** KendraFi  
 **Competition:** International AI Builders Congress 2026 (CloudCamp Bangladesh) — FinSphere AI  
 **Co-Organizer:** Daffodil International University · Congress Day: Dec 26, 2026, Dhaka  

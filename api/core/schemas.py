@@ -63,6 +63,7 @@ class FSMState(str, Enum):
     ESCROW_COSIGN_AND_SETTLE = "ESCROW_COSIGN_AND_SETTLE"
     BLOCKED_ADVERSARIAL = "BLOCKED_ADVERSARIAL"
     FLASH_BAILOUT_ACTIVE = "FLASH_BAILOUT_ACTIVE"
+    NO_DEAL = "NO_DEAL"
 
 
 class ExtractedInvoiceIntent(BaseModel):
@@ -169,33 +170,55 @@ class CNPWallMessage(BaseModel):
     """
     model_config = ConfigDict(frozen=True)
 
-    round_num: int = Field(..., ge=1, le=10, description="Negotiation round number (1, 2, or 3)")
+    round_num: int = Field(..., ge=1, le=3, description="Negotiation round number (1, 2, or 3)")
     sender_agent: str = Field(..., pattern=AGENT_ID_REGEX, description="Agent sending this proposal or bid")
     message_type: Literal[
         "CFP_BROADCAST",
         "PROVISIONAL_BID",
         "DEFICIT_REALLOCATION",
-        "NASH_EQUILIBRIUM_CLEARED",
-        "ABSTAIN_LIQUIDITY_STRESS",
-    ] = Field(..., description="FIPA-compliant CNP communicative act")
-    proposed_alpha: float = Field(..., ge=0.0, le=1.0, description="Proposed guarantee stake fraction (<= 0.40)")
-    proposed_yield_apr_bps: int = Field(..., ge=0, description="Proposed interest yield in basis points (100 bps = 1.0% APR)")
-    expected_utility_bdt: float = Field(..., description="Besley-Coate expected utility in BDT under continuation value delta*V_j")
-    detail: str = Field(..., description="Detailed message explanation or mathematical rationale")
+        "REPRICE_OFFER",
+        "QUORUM_LOCKED",
+        "NO_DEAL",
+    ] = Field(..., description="interface-v1.json#CNPWallMessage communicative act")
+    proposed_alpha: float = Field(..., ge=0.0, le=1.0, description="Proposed guarantee stake fraction (<= 0.40 per guarantor)")
+    proposed_yield_apr_bps: int = Field(..., ge=0, description="Proposed peer yield in basis points (100 bps = 1.0% APR)")
+    expected_cash_utility_bdt: float = Field(..., description="Sender's expected cash utility from the injected UtilityFn")
+    detail: str = Field(..., description="Decision code and plain-language rationale")
+
+
+class UtilityBreakdown(BaseModel):
+    """interface-v1.json#UtilityBreakdown: cash yield and expected loss stay visible."""
+    model_config = ConfigDict(frozen=True)
+
+    cash_yield_bdt: float
+    expected_loss_bdt: float
+    volatility_cost_bdt: float
+    enforceable_benefit_bdt: float
+    expected_cash_utility_bdt: float
 
 
 class PeerAgentVote(BaseModel):
     """
-    Guarantor peer agent participation decision and formal EIP-712 cosigning vote.
+    Guarantor participation decision (contract pack v1.1 peer_votes shape).
+    Legacy keyword `expected_utility_bdt` is ignored (extra="ignore") so the unchanged pre-integration
+    risk_engine can still construct votes; v1.1 callers pass `utility`.
     """
     model_config = ConfigDict(frozen=True)
 
     agent_id: str = Field(..., pattern=AGENT_ID_REGEX, description="Guarantor agent identifier (AGT-01 to AGT-05)")
-    alpha_star: float = Field(..., ge=0.0, le=1.0, description="Final equilibrium stake percentage")
-    stake_bdt: float = Field(..., ge=0.0, description="Absolute stake obligation in BDT (alpha_star * gross_repayment)")
-    expected_utility_bdt: float = Field(..., description="Evaluated expected utility in BDT")
-    decision: Literal["SIGNED_EIP712", "ABSTAINED_CV_EXCEEDED", "ABSTAINED_LOW_P"] = Field(..., description="Vote outcome")
-    abstention_reason: Optional[str] = Field(None, description="Explicit reason if abstained (e.g. CV=0.6341 > 0.55)")
+    alpha_star: float = Field(..., ge=0.0, le=0.40, description="Cleared guarantee share (40% concentration cap)")
+    stake_bdt: float = Field(..., ge=0.0, description="Stake obligation in BDT (last guarantor absorbs the 0.01 remainder)")
+    decision: Literal[
+        "SIGNED_EIP712",
+        "ACCEPTED_UNSIGNED",
+        "ABSTAINED_CV_EXCEEDED",
+        "ABSTAINED_LOW_P",
+        "REJECTED",
+        "NOT_SELECTED",
+    ] = Field(..., description="Vote outcome")
+    abstention_reason: Optional[str] = Field(None, description="Decision code when the agent did not take a stake")
+    utility: Optional[UtilityBreakdown] = Field(None, description="UtilityBreakdown at the final candidate")
+    authorized_subsidy_bdt: float = Field(0.0, ge=0.0, description="Owner subsidy authorized for this stake")
 
 
 class EscrowExecutionResult(BaseModel):
@@ -421,3 +444,18 @@ class AgentBid:
     signature: Optional[str] = None
     reason: Optional[str] = None
     utility: Optional[Dict[str, float]] = None
+
+
+class CNPOutcome(BaseModel):
+    """interface-v1.json#CNPOutcome plus the complete final terms and unsigned round-3 acceptances."""
+    model_config = ConfigDict(frozen=True)
+
+    status: Literal["CLEARED", "NO_DEAL"]
+    round_num: int = Field(..., ge=1, le=3)
+    clearing_yield_apr_bps: int = Field(..., ge=0)
+    allocations: Dict[str, float]
+    messages: List[CNPWallMessage]
+    votes: List[PeerAgentVote]
+    no_deal_reason: Optional[str] = None
+    final_terms: Optional[FacilityTerms] = None
+    bids: List[AgentBid] = Field(default_factory=list)

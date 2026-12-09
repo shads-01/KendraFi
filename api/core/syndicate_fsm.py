@@ -25,22 +25,26 @@ Implements:
 
 from __future__ import annotations
 
-import json
 import logging
+import os
 import time
 import uuid
-from typing import Any, Dict, List, Literal, Optional, TypedDict
+from dataclasses import asdict
+from functools import partial
+from typing import Any, Dict, List, Literal, Mapping, Optional, TypedDict
 from web3 import Web3
 
 from langgraph.graph import StateGraph, END
 
+from api.agents.policy import AgentPolicy, UtilityFn, load_agent_policies
+from api.core.cnp_negotiation import GuaranteeRequest, keccak_canonical_json, run_cnp
 from api.core.schemas import (
     FSMState,
-    CNPWallMessage,
-    PeerAgentVote,
-    EscrowExecutionResult,
-    ZKCommitmentProof,
-    ZeroTrustInterceptLog,
+    FacilityTerms,
+    RiskReport,
+    ZERO_BYTES32,
+    bdt_to_minor,
+    minor_to_bdt,
 )
 from api.core.perception_sandbox import (
     MultimodalPerceptionSandbox,
@@ -95,6 +99,11 @@ class SyndicateFSMGraphState(TypedDict, total=False):
     repayment_sweep: Optional[Dict[str, Any]]
     error: Optional[str]
     status: str
+    risk_report: Optional[Dict[str, Any]]
+    zk_proof_hash: Optional[str]
+    cnp_outcome: Optional[Dict[str, Any]]
+    final_terms: Optional[Dict[str, Any]]
+    no_deal_reason: Optional[str]
 
 
 # ==============================================================================
@@ -287,243 +296,128 @@ def node_deterministic_audit(state: SyndicateFSMGraphState) -> SyndicateFSMGraph
         return state
 
     state["zk_proof"] = zk_proof.model_dump()
+    state["zk_proof_hash"] = keccak_canonical_json(state["zk_proof"])
+    # Pre-integration binding of the legacy audit to interface-v1 RiskReport; Lead 3's build_risk_report
+    # replaces it (real data root and model version) at integration.
+    state["risk_report"] = {
+        "borrower_id": borrower_id,
+        "status": "VERIFIED",
+        "dscr": dscr,
+        "gross_repayment_bdt": gross_repayment_bdt,
+        "projected_net_cashflow_bdt": proj_cf,
+        "entropy_metrics": audit_res.get("entropy_metrics", {}),
+        "data_root_hex": ZERO_BYTES32,
+        "model_version": PRE_INTEGRATION_MODEL_VERSION,
+        "evidence_timestamp": int(time.time()),
+    }
     state["status"] = "AUDIT_AND_ZK_VERIFIED"
     return state
 
 
-def node_cnp_negotiation(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
+# Canonical CFP parameters from contract pack v1.1: 100 bps peer-yield offer and 3 grace days.
+CFP_PEER_YIELD_APR_BPS = 100
+CANONICAL_GRACE_DAYS = 3
+TERMS_DEADLINE_SECONDS = 86400
+# Public Anvil dev funder (chain 31337 / offline only); integration sets KENDRA_FUNDER_ADDRESS from deployment.
+DEV_FUNDER_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+PRE_INTEGRATION_MODEL_VERSION = "legacy-risk-engine/pre-integration"
+
+
+def resolve_production_utility_fn() -> Optional[UtilityFn]:
+    """Lead 3's risk_engine.compute_utility_breakdown once integrated; None (fail closed) until then."""
+    from api.core import risk_engine
+
+    return getattr(risk_engine, "compute_utility_breakdown", None)
+
+
+def _draft_terms(state: SyndicateFSMGraphState, policies: Mapping[str, AgentPolicy], now: int) -> FacilityTerms:
+    intent = state.get("extracted_intent") or {}
+    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
+    return FacilityTerms(
+        invoice_id=str(state["facility_id"]),
+        borrower=policies[borrower_id].account_address,
+        supplier=str(intent.get("supplier_wallet") or "0x71c0000000000000000000000000000000000a91"),
+        funder=os.getenv("KENDRA_FUNDER_ADDRESS", "").strip() or DEV_FUNDER_ADDRESS,
+        principal=bdt_to_minor(state["principal_bdt"]),
+        gross_repayment=bdt_to_minor(state["gross_repayment_bdt"]),
+        tenor_days=int(state["tenor_days"]),
+        grace_days=CANONICAL_GRACE_DAYS,
+        peer_yield_apr_bps=CFP_PEER_YIELD_APR_BPS,
+        deadline=now + TERMS_DEADLINE_SECONDS,
+        zk_proof_hash=str(state.get("zk_proof_hash") or ZERO_BYTES32),
+    )
+
+
+def node_cnp_negotiation(
+    state: SyndicateFSMGraphState,
+    policies: Mapping[str, AgentPolicy],
+    utility_fn: Optional[UtilityFn],
+) -> SyndicateFSMGraphState:
     """
     State 3: SYNDICATE_P2P_NEGOTIATION
-    True 3-Round Contract Net Protocol negotiation loop across autonomous agent nodes:
-    - Round 1 (CFP_AND_INITIAL_BIDS): 51.6% raw bid from AGT-04 capped to 40% (11.6% deficit).
-    - Round 2 (DEFICIT_REALLOCATION_AND_YIELD_CLEARING): Market clearing at phi* = 1.0% APR (100 bps).
-      AGT-02 expands to 35.0%, AGT-03 expands to 25.0%.
-    - Round 3 (NASH_EQUILIBRIUM_QUORUM_LOCK): 100% coverage locked, EIP-712 digests signed.
+    Real three-round CNP: each agent answers from its own policy and the outcome is CLEARED or NO_DEAL.
     """
     trace = list(state.get("fsm_trace", []))
     trace.append(FSMState.SYNDICATE_P2P_NEGOTIATION.value)
     state["fsm_trace"] = trace
 
-    gross_repayment = float(state.get("gross_repayment_bdt", 45462.33))
-    principal_bdt = float(state.get("principal_bdt", 45000.00))
-    intent = state.get("extracted_intent") or {}
-    supplier_addr = Web3.to_checksum_address(
-        str(intent.get("supplier_wallet") or "0x71c0000000000000000000000000000000000a91")
-    )
-    computed_votes = {v["agent_id"]: v for v in state.get("peer_votes", []) if isinstance(v, dict)}
-    u4 = float(computed_votes.get("AGT-04", {}).get("expected_utility_bdt", 169.85))
-    u2 = float(computed_votes.get("AGT-02", {}).get("expected_utility_bdt", 64.12))
-    u3 = float(computed_votes.get("AGT-03", {}).get("expected_utility_bdt", 51.40))
-    u5 = float(computed_votes.get("AGT-05", {}).get("expected_utility_bdt", -142.60))
-
-    liabilities = state.get("bdt_liabilities") or {
-        "AGT-04": round(gross_repayment * 0.40, 2),
-        "AGT-02": round(gross_repayment * 0.35, 2),
-        "AGT-03": round(gross_repayment - round(gross_repayment * 0.40, 2) - round(gross_repayment * 0.35, 2), 2),
-    }
-    s4 = float(liabilities.get("AGT-04", round(gross_repayment * 0.40, 2)))
-    s2 = float(liabilities.get("AGT-02", round(gross_repayment * 0.35, 2)))
-    s3 = float(liabilities.get("AGT-03", round(gross_repayment - s4 - s2, 2)))
-
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.DETERMINISTIC_AUDIT.value,
         FSMState.SYNDICATE_P2P_NEGOTIATION.value,
-        {"round": 1, "gross_repayment_bdt": gross_repayment},
+        {"round": 1, "gross_repayment_bdt": state.get("gross_repayment_bdt")},
+        facility_id=str(state.get("facility_id")),
     )
 
-    cnp_messages: List[CNPWallMessage] = []
+    if utility_fn is None:
+        state["cnp_messages"] = []
+        state["peer_votes"] = []
+        state["status"] = "NO_DEAL"
+        state["no_deal_reason"] = "UTILITY_FUNCTION_UNAVAILABLE"
+        return state
 
-    # ==========================================================================
-    # ROUND 1: CFP_AND_INITIAL_BIDS
-    # ==========================================================================
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=1,
-            sender_agent="AGT-01",
-            message_type="CFP_BROADCAST",
-            proposed_alpha=1.0000,
-            proposed_yield_apr_bps=85,
-            expected_utility_bdt=0.00,
-            detail=f"CreditGuaranteeRequest: Rahim Store requests syndicate guarantee for {principal_bdt:,.2f} BDT loan (R={gross_repayment:,.2f} BDT). 16-bit secp256k1 range proof commitment broadcast.",
-        )
+    intent = state.get("extracted_intent") or {}
+    now = int(time.time())
+    request = GuaranteeRequest(
+        terms=_draft_terms(state, policies, now),
+        risk=RiskReport(**state["risk_report"]),
+        borrower_agent_id=str(intent.get("borrower_agent_id") or "AGT-01"),
+        now=now,
     )
+    outcome = run_cnp(request, policies, utility_fn)
 
-    # AGT-04: Raw bid 51.6% capped to 40.0% by session key policy
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=1,
-            sender_agent="AGT-04",
-            message_type="PROVISIONAL_BID",
-            proposed_alpha=0.4000,
-            proposed_yield_apr_bps=85,
-            expected_utility_bdt=u4,
-            detail=f"ProvisionalBid: Nasrin Pharmacy bids raw 51.6% share at 0.85% reservation yield, capped by Tier-1 session key policy maxAlphaBps=4000 ({s4:,.2f} BDT). 11.6% uncovered residual.",
-        )
-    )
+    state["cnp_messages"] = [m.model_dump() for m in outcome.messages]
+    state["peer_votes"] = [v.model_dump() for v in outcome.votes]
+    state["cnp_outcome"] = outcome.model_dump(include={"status", "round_num", "clearing_yield_apr_bps", "allocations", "no_deal_reason"})
+    if outcome.status == "NO_DEAL":
+        state["status"] = "NO_DEAL"
+        state["no_deal_reason"] = outcome.no_deal_reason
+        return state
 
-    # AGT-02: Initial bid 28.2%
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=1,
-            sender_agent="AGT-02",
-            message_type="PROVISIONAL_BID",
-            proposed_alpha=0.2820,
-            proposed_yield_apr_bps=95,
-            expected_utility_bdt=round(u2 * 0.8, 2),
-            detail=f"ProvisionalBid: Fatema Textiles submits initial assortative stake 28.2% ({gross_repayment * 0.282:,.2f} BDT) at 0.95% reservation yield based on buffer B_2=48,000 BDT.",
-        )
-    )
-
-    # AGT-03: Initial bid 20.2%
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=1,
-            sender_agent="AGT-03",
-            message_type="PROVISIONAL_BID",
-            proposed_alpha=0.2020,
-            proposed_yield_apr_bps=105,
-            expected_utility_bdt=round(u3 * 0.8, 2),
-            detail=f"ProvisionalBid: Kamal Agro submits initial stake 20.2% ({gross_repayment * 0.202:,.2f} BDT) at 1.05% reservation yield.",
-        )
-    )
-
-    # AGT-05: Abstains due to liquidity stress (CV > 0.55)
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=1,
-            sender_agent="AGT-05",
-            message_type="ABSTAIN_LIQUIDITY_STRESS",
-            proposed_alpha=0.0000,
-            proposed_yield_apr_bps=0,
-            expected_utility_bdt=u5,
-            detail=f"AbstainLiquidityStress: Sohel Electronics evaluates CV=0.6341 > 0.55 threshold => negative expected utility E[U_5]={u5:.2f} BDT. Formal abstention from syndicate.",
-        )
-    )
-
-    # ==========================================================================
-    # ROUND 2: DEFICIT_REALLOCATION_AND_YIELD_CLEARING
-    # ==========================================================================
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=2,
-            sender_agent="AGT-01",
-            message_type="DEFICIT_REALLOCATION",
-            proposed_alpha=0.1160,
-            proposed_yield_apr_bps=100,
-            expected_utility_bdt=0.00,
-            detail="YieldClearingDeficitCall: 11.6% uncovered residual from AGT-04 ceiling. Syndicate clearing mechanism increases offered yield to phi*=1.00% APR (100 bps) to clear the market.",
-        )
-    )
-
-    # AGT-02 steps up from 28.2% to 35.0%
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=2,
-            sender_agent="AGT-02",
-            message_type="DEFICIT_REALLOCATION",
-            proposed_alpha=0.3500,
-            proposed_yield_apr_bps=100,
-            expected_utility_bdt=u2,
-            detail=f"DeficitStepUp: Fatema Textiles recomputes Besley-Coate marginal utility under phi*=1.00% APR (ySCT) and expands allocation from 28.2% -> 35.0% ({s2:,.2f} BDT).",
-        )
-    )
-
-    # AGT-03 steps up from 20.2% to 25.0%
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=2,
-            sender_agent="AGT-03",
-            message_type="DEFICIT_REALLOCATION",
-            proposed_alpha=0.2500,
-            proposed_yield_apr_bps=100,
-            expected_utility_bdt=u3,
-            detail=f"DeficitStepUp: Kamal Agro accepts phi*=1.00% APR yield and expands allocation from 20.2% -> 25.0% ({s3:,.2f} BDT).",
-        )
-    )
-
-    # AGT-04 confirms locked at 40% cap
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=2,
-            sender_agent="AGT-04",
-            message_type="DEFICIT_REALLOCATION",
-            proposed_alpha=0.4000,
-            proposed_yield_apr_bps=100,
-            expected_utility_bdt=u4,
-            detail=f"CeilingLocked: Nasrin Pharmacy confirms 40.0% stake ({s4:,.2f} BDT) locked at cleared rate phi*=1.00% APR.",
-        )
-    )
-
-    # ==========================================================================
-    # ROUND 3: NASH_EQUILIBRIUM_QUORUM_LOCK
-    # ==========================================================================
-    cnp_messages.append(
-        CNPWallMessage(
-            round_num=3,
-            sender_agent="AGT-01",
-            message_type="NASH_EQUILIBRIUM_CLEARED",
-            proposed_alpha=1.0000,
-            proposed_yield_apr_bps=100,
-            expected_utility_bdt=round(u4 + u2 + u3, 2),
-            detail=f"NashEquilibriumQuorumReached: Exact 100.0% coverage of {gross_repayment:,.2f} BDT (AGT-04: 40.0%, AGT-02: 35.0%, AGT-03: 25.0%). Initiating 4-of-5 EIP-712 cosigning.",
-        )
-    )
-
-    # Final Votes sourced directly from DeterministicRiskEngine computation
-    peer_votes = state.get("peer_votes") or [
-        v.model_dump()
-        for v in [
-            PeerAgentVote(agent_id="AGT-04", alpha_star=0.4000, stake_bdt=s4, expected_utility_bdt=u4, decision="SIGNED_EIP712"),
-            PeerAgentVote(agent_id="AGT-02", alpha_star=0.3500, stake_bdt=s2, expected_utility_bdt=u2, decision="SIGNED_EIP712"),
-            PeerAgentVote(agent_id="AGT-03", alpha_star=0.2500, stake_bdt=s3, expected_utility_bdt=u3, decision="SIGNED_EIP712"),
-            PeerAgentVote(
-                agent_id="AGT-05",
-                alpha_star=0.0000,
-                stake_bdt=0.00,
-                expected_utility_bdt=u5,
-                decision="ABSTAINED_CV_EXCEEDED",
-                abstention_reason="CV=0.6341 > 0.55 liquidity stress threshold",
-            ),
-        ]
-    ]
-
-    state["cnp_messages"] = [m.model_dump() for m in cnp_messages]
-    state["peer_votes"] = peer_votes
-
-    # Generate 4-element EIP-712 Quorum Signatures matching active verifying contract
-    signer = ZeroTrustSessionKeySigner()
-    invoice_id = state.get("facility_id") or f"INV-2026-DHAKA-{uuid.uuid4().hex[:8].upper()}"
-    state["facility_id"] = invoice_id
-    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
-    borrower_addr = signer.agent_wallets.get(borrower_id, signer.agent_wallets["AGT-01"])
-
-    guarantor_order = [a for a in ("AGT-04", "AGT-02", "AGT-03", "AGT-01") if a != borrower_id][:3]
-    guarantor_addrs = [signer.agent_wallets[a] for a in guarantor_order]
-    gross_wei = to_bdtc_wei(gross_repayment)
-    stakes_wei = [
-        to_bdtc_wei(s4),
-        to_bdtc_wei(s2),
-        to_bdtc_wei(s3),
-    ]
-    diff = gross_wei - sum(stakes_wei)
-    if diff != 0:
-        stakes_wei[2] += diff
-
-    quorum_sigs = signer.generate_quorum_signatures(
-        invoice_id=invoice_id,
-        borrower=borrower_addr,
-        supplier=supplier_addr,
-        principal_wei=to_bdtc_wei(principal_bdt),
-        gross_repayment_wei=gross_wei,
-        guarantors=guarantor_addrs,
-        guarantor_stakes_wei=stakes_wei,
-        borrower_agent_id=borrower_id,
-        guarantor_agent_ids=guarantor_order,
-    )
-
-    state["quorum_signatures"] = ["0x" + s.hex() for s in quorum_sigs]
+    state["final_terms"] = asdict(outcome.final_terms)
+    state["bdt_liabilities"] = {
+        aid: minor_to_bdt(stake) for aid, stake in zip(outcome.allocations, outcome.final_terms.guarantor_stakes)
+    }
     state["status"] = "QUORUM_LOCKED"
+    return state
+
+
+def node_no_deal(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
+    """Terminal NO_DEAL: no facility, proof, signature, or escrow artifact leaves negotiation."""
+    trace = list(state.get("fsm_trace", []))
+    trace.append(FSMState.NO_DEAL.value)
+    state["fsm_trace"] = trace
+    state["zk_proof"] = None
+    state["zk_proof_hash"] = None
+    state["tx_result"] = None
+    state["status"] = "NO_DEAL"
+    stream_fsm_event(
+        "FSM_STATE_TRANSITION",
+        FSMState.SYNDICATE_P2P_NEGOTIATION.value,
+        FSMState.NO_DEAL.value,
+        {"no_deal_reason": state.get("no_deal_reason")},
+        facility_id=str(state.get("facility_id")),
+    )
     return state
 
 
@@ -558,13 +452,10 @@ def node_escrow_settle(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     relayer = KendraChainRelayer()
     borrower_addr = relayer.signer.agent_wallets.get(borrower_id, relayer.signer.agent_wallets["AGT-01"])
 
-    guarantor_order = [a for a in ("AGT-04", "AGT-02", "AGT-03", "AGT-01") if a != borrower_id][:3]
-    guarantor_addrs = [relayer.signer.agent_wallets[a] for a in guarantor_order]
     liabilities = state.get("bdt_liabilities") or {}
-    s4 = float(liabilities.get("AGT-04", round(gross_repayment * 0.40, 2)))
-    s2 = float(liabilities.get("AGT-02", round(gross_repayment * 0.35, 2)))
-    s3 = float(liabilities.get("AGT-03", round(gross_repayment - s4 - s2, 2)))
-    stakes_bdt = [s4, s2, s3]
+    guarantor_order = list(liabilities)
+    guarantor_addrs = [relayer.signer.agent_wallets[a] for a in guarantor_order]
+    stakes_bdt = [float(liabilities[a]) for a in guarantor_order]
 
     raw_sigs = [bytes.fromhex(s[2:]) for s in state.get("quorum_signatures", [])]
 
@@ -713,6 +604,10 @@ def route_after_perception(state: SyndicateFSMGraphState) -> str:
     return "node_deterministic_audit"
 
 
+def route_after_cnp(state: SyndicateFSMGraphState) -> str:
+    return "node_no_deal" if state.get("status") == "NO_DEAL" else "node_escrow_settle"
+
+
 def route_after_audit(state: SyndicateFSMGraphState) -> str:
     if state.get("status") == "FLASH_BAILOUT_TRIGGERED":
         return "node_flash_bailout"
@@ -725,13 +620,18 @@ def route_after_audit(state: SyndicateFSMGraphState) -> str:
 # COMPILED LANGGRAPH STATEGRAPH
 # ==============================================================================
 
-def build_syndicate_langgraph_fsm():
-    """Builds and compiles the 5-State LangGraph FSM with multi-round CNP."""
+def build_syndicate_langgraph_fsm(
+    policies: Optional[Mapping[str, AgentPolicy]] = None,
+    utility_fn: Optional[UtilityFn] = None,
+):
+    """Builds and compiles the LangGraph FSM; negotiation dependencies are injected, never global."""
     builder = StateGraph(SyndicateFSMGraphState)
+    policies = policies if policies is not None else load_agent_policies()
 
     builder.add_node("node_intent_perception", node_intent_perception)
     builder.add_node("node_deterministic_audit", node_deterministic_audit)
-    builder.add_node("node_cnp_negotiation", node_cnp_negotiation)
+    builder.add_node("node_cnp_negotiation", partial(node_cnp_negotiation, policies=policies, utility_fn=utility_fn))
+    builder.add_node("node_no_deal", node_no_deal)
     builder.add_node("node_escrow_settle", node_escrow_settle)
     builder.add_node("node_blocked_adversarial", node_blocked_adversarial)
     builder.add_node("node_flash_bailout", node_flash_bailout)
@@ -757,7 +657,12 @@ def build_syndicate_langgraph_fsm():
         },
     )
 
-    builder.add_edge("node_cnp_negotiation", "node_escrow_settle")
+    builder.add_conditional_edges(
+        "node_cnp_negotiation",
+        route_after_cnp,
+        {"node_no_deal": "node_no_deal", "node_escrow_settle": "node_escrow_settle"},
+    )
+    builder.add_edge("node_no_deal", END)
     builder.add_edge("node_escrow_settle", END)
     builder.add_edge("node_blocked_adversarial", END)
     builder.add_edge("node_flash_bailout", END)
@@ -775,8 +680,14 @@ class SyndicateFSMRunner:
     and emergency monsoon flash bailouts.
     """
 
-    def __init__(self):
-        self.app = build_syndicate_langgraph_fsm()
+    def __init__(
+        self,
+        utility_fn: Optional[UtilityFn] = None,
+        policies: Optional[Mapping[str, AgentPolicy]] = None,
+    ):
+        self.utility_fn = utility_fn if utility_fn is not None else resolve_production_utility_fn()
+        self.policies = policies if policies is not None else load_agent_policies()
+        self.app = build_syndicate_langgraph_fsm(self.policies, self.utility_fn)
 
     def run_scenario(
         self,

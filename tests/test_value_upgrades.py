@@ -4,7 +4,7 @@ Verification tests for the Value Upgrade Plan:
 1. Live Bangla / English custom loan extraction & non-hardcoded FSM computation (Priority 3).
 2. Tier-2 NumPy zero-LLM math gate rejection when DSCR < 1.25 (Priority 2 & 3).
 3. Signed & persistently idempotent MFS webhook (bKash / Nagad / Rocket) deduplication (Priority 6).
-4. Cross-scenario profit consistency (169.85 / 64.12 / 51.40 / -142.60) (Priority 2).
+4. Contract pack v1.1 cash utilities (owner-subsidized, not cash-profitable).
 """
 
 import os
@@ -16,6 +16,7 @@ from api.core.mfs_security import compute_mfs_provider_signature
 from api.core.persistence import clear_state_for_tests
 from api.core.perception_sandbox import parse_custom_request_with_ai
 from api.core.syndicate_fsm import SyndicateFSMRunner
+from tests.agents.support import CANONICAL, ref_utility
 
 
 def test_bangla_custom_extraction_and_prompt_injection_firewall(monkeypatch):
@@ -55,7 +56,7 @@ def test_bangla_custom_extraction_and_prompt_injection_firewall(monkeypatch):
 
 def test_custom_live_affordable_and_dscr_rejection(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    runner = SyndicateFSMRunner()
+    runner = SyndicateFSMRunner(utility_fn=ref_utility)
 
     ok_res = runner.run_scenario(
         "CUSTOM_LIVE",
@@ -67,7 +68,7 @@ def test_custom_live_affordable_and_dscr_rejection(monkeypatch):
             "tenor_days": 15,
         },
     )
-    assert ok_res["status"] == "SUCCESS"
+    assert ok_res["cnp_outcome"]["status"] == "CLEARED"
     assert ok_res["principal_bdt"] == 25000.0
     assert ok_res["gross_repayment_bdt"] < 26000.0
     assert ok_res["dscr"] > 1.25
@@ -88,15 +89,16 @@ def test_custom_live_affordable_and_dscr_rejection(monkeypatch):
     assert "DSCR" in str(rejected_res.get("error", ""))
 
 
-def test_scenario_a_reconciled_profits_consistent():
-    runner = SyndicateFSMRunner()
+def test_scenario_a_utilities_match_contract_pack_v11():
+    """Cash utilities are negative and owner-subsidized (v1.1), never the retired positive fixed utilities."""
+    runner = SyndicateFSMRunner(utility_fn=ref_utility)
     res = runner.run_scenario("SCENARIO_A_VALID")
-    assert res["status"] == "SUCCESS"
+    assert res["cnp_outcome"]["status"] == "CLEARED"
     votes = {v["agent_id"]: v for v in res["peer_votes"]}
-    assert votes["AGT-04"]["expected_utility_bdt"] == 169.85
-    assert votes["AGT-02"]["expected_utility_bdt"] == 64.12
-    assert votes["AGT-03"]["expected_utility_bdt"] == 51.40
-    assert votes["AGT-05"]["expected_utility_bdt"] == -142.60
+    expected = {v["agent_id"]: v for v in CANONICAL["peer_votes"]}
+    for agent_id in ("AGT-04", "AGT-02", "AGT-03", "AGT-05"):
+        assert votes[agent_id]["utility"] == expected[agent_id]["utility"]
+        assert votes[agent_id]["authorized_subsidy_bdt"] == expected[agent_id]["authorized_subsidy_bdt"]
 
 
 def test_mfs_webhook_idempotency(tmp_path, monkeypatch):

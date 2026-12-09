@@ -22,6 +22,7 @@ from api.core.persistence import (
 )
 from api.core.rate_limit import _RATE_LIMIT_STORE, clear_rate_limits
 from api.core.syndicate_fsm import SyndicateFSMRunner
+from tests.agents.support import ref_utility
 
 
 @pytest.fixture(autouse=True)
@@ -331,7 +332,7 @@ def test_distributed_rate_limit_persists_across_memory_wipes(monkeypatch):
 
 def test_dynamic_proportional_yield_for_custom_facility():
     """Custom facility repayment sweep computes yield dynamically for exact loan size & tenor."""
-    runner = SyndicateFSMRunner()
+    runner = SyndicateFSMRunner(utility_fn=ref_utility)
     res = runner.run_scenario(
         "CUSTOM_LIVE",
         custom_payload={

@@ -13,9 +13,14 @@
     "format:check": "prettier --check .",
     "test:auth": "vitest run --config tests/part4/vitest.config.ts",
     "test:e2e": "playwright test",
-    "test:api": "python -m pytest -q",
+    "test:api": "node scripts/run-python.js -m pytest -q",
     "typecheck": "tsc --noEmit",
-    "generate:sandbox": "([ -f .venv/bin/python3 ] && .venv/bin/python3 api/data/generate_sandbox.py) || python3 api/data/generate_sandbox.py"
+    "generate:sandbox": "node scripts/run-python.js api/data/generate_sandbox.py",
+    "spike:aa": "node scripts/spike_aa_provider.mjs",
+    "test:aa": "vitest run --config tests/aa/vitest.config.ts",
+    "test:ui": "vitest run --config tests/frontend/vitest.config.ts",
+    "worker:build": "npm --prefix worker ci && tsc -p worker/tsconfig.json",
+    "worker:start": "node worker/dist/server.js"
   },
   "prisma": {
     "seed": "node prisma/seed.js"

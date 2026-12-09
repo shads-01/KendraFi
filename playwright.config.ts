@@ -30,7 +30,7 @@ export default defineConfig({
   retries: 0,
   timeout: 60_000,
   fullyParallel: false,
-  // e2e stays out of CI this part; artifacts are local-only
+  // CI (e2e job) uploads this folder as an artifact on failure; browsers come from `npx playwright install chromium`
   outputDir: "test-results",
   use: {
     baseURL,

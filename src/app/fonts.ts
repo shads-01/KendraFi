@@ -1,42 +1,51 @@
-import { Hind_Siliguri, IBM_Plex_Mono, Inter, Plus_Jakarta_Sans, Tiro_Bangla } from "next/font/google";
+import localFont from "next/font/local";
+
+// Self-hosted (SIL OFL 1.1, see public/fonts/README.md): builds never fetch Google Fonts.
 
 // Crisp institutional FinTech English display & headlines.
-export const display = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
+export const display = localFont({
+  src: [{ path: "../../public/fonts/plusjakartasans/PlusJakartaSans-Variable.ttf", weight: "500 800", style: "normal" }],
   variable: "--font-display-loaded",
   display: "swap",
 });
 
 // Razor-sharp English UI, tables, and tabular financial amounts.
-export const body = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+export const body = localFont({
+  src: [{ path: "../../public/fonts/inter/Inter-Variable.ttf", weight: "400 700", style: "normal" }],
   variable: "--font-body-loaded",
   display: "swap",
 });
 
 // Bangla editorial reading & display face.
-export const bn = Tiro_Bangla({
-  subsets: ["bengali", "latin"],
-  weight: "400",
-  style: ["normal", "italic"],
+export const bn = localFont({
+  src: [
+    { path: "../../public/fonts/tirobangla/TiroBangla-Regular.ttf", weight: "400", style: "normal" },
+    { path: "../../public/fonts/tirobangla/TiroBangla-Italic.ttf", weight: "400", style: "italic" },
+  ],
   variable: "--font-bn-loaded",
   display: "swap",
 });
 
 // Bangla UI face for buttons, badges, inputs, and dense table cells (< 14px).
-export const bnUi = Hind_Siliguri({
-  subsets: ["bengali", "latin"],
-  weight: ["400", "500", "600", "700"],
+export const bnUi = localFont({
+  src: [
+    { path: "../../public/fonts/hindsiliguri/HindSiliguri-Regular.ttf", weight: "400", style: "normal" },
+    { path: "../../public/fonts/hindsiliguri/HindSiliguri-Medium.ttf", weight: "500", style: "normal" },
+    { path: "../../public/fonts/hindsiliguri/HindSiliguri-SemiBold.ttf", weight: "600", style: "normal" },
+    { path: "../../public/fonts/hindsiliguri/HindSiliguri-Bold.ttf", weight: "700", style: "normal" },
+  ],
   variable: "--font-bn-ui-loaded",
   display: "swap",
 });
 
 // Monospace for wallet addresses, EIP-712 hashes, and ZK commitments.
-export const mono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+export const mono = localFont({
+  src: [
+    { path: "../../public/fonts/ibmplexmono/IBMPlexMono-Regular.ttf", weight: "400", style: "normal" },
+    { path: "../../public/fonts/ibmplexmono/IBMPlexMono-Medium.ttf", weight: "500", style: "normal" },
+    { path: "../../public/fonts/ibmplexmono/IBMPlexMono-SemiBold.ttf", weight: "600", style: "normal" },
+    { path: "../../public/fonts/ibmplexmono/IBMPlexMono-Bold.ttf", weight: "700", style: "normal" },
+  ],
   variable: "--font-mono-loaded",
   display: "swap",
 });

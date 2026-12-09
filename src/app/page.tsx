@@ -11,12 +11,15 @@ import {
   type LiveAppealResult,
   type LiveChainReceipt,
   type LiveLedgerSummary,
-  type LivePeerVote,
-  type LiveSignerProof,
   type ScenarioId,
   type UiLang,
   type ViewId,
 } from "@/data/kendraData";
+import {
+  NOT_PRODUCED,
+  parseExecutionResult,
+  toLiveChainReceipt,
+} from "@/lib/execution-result";
 import AuthNav from "@/components/AuthNav";
 import { SigningMark } from "@/components/SigningMark";
 import SmoothScroll from "@/components/SmoothScroll";
@@ -27,6 +30,36 @@ const VIEW_INDEX: Record<ViewId, number> = {
   command: 1,
   backtest: 2,
 };
+
+/**
+ * Receipt for a request that produced no execution evidence at all
+ * (network failure or an unparsable payload). It records the error and claims
+ * no chain, proof, or approval state.
+ */
+const withoutEvidence = (message: string): LiveChainReceipt => ({
+  facilityId: "",
+  status: "INSUFFICIENT_EVIDENCE",
+  fsmTrace: [],
+  principalBdt: 0,
+  grossRepaymentBdt: 0,
+  netSupplierPayoutBdt: 0,
+  capitalStackBdt: 0,
+  dscr: null,
+  riskReport: null,
+  zkProof: null,
+  cnpLog: [],
+  peerVotes: [],
+  signers: [],
+  txMode: NOT_PRODUCED,
+  txStatus: NOT_PRODUCED,
+  txHash: null,
+  explorerUrl: null,
+  simulationId: null,
+  chainError: message,
+  ledger: null,
+  interceptLogs: [],
+  error: message,
+});
 
 export default function HomePage() {
   const [view, setView] = useState<ViewId>("overview");
@@ -150,77 +183,20 @@ export default function HomePage() {
           data?.error?.message ||
           (typeof data?.error === "string" ? data.error : null) ||
           `HTTP ${res.status} calling /api/kendra/execute`;
-        receipt = {
-          facilityId: "",
-          txMode: "ONCHAIN_ERROR",
-          txHash: null,
-          blockNumber: 0,
-          explorerUrl: null,
-          error: errMsg,
-        };
+        receipt = withoutEvidence(errMsg);
       } else {
-        const txRes = (data.tx_result || data.bailout_result || {}) as Record<string, unknown>;
-        const facilityId =
-          (data.facility_id as string) ||
-          (txRes.facility_id as string) ||
-          (target === "valid"
-            ? "INV-2026-DHAKA-001"
-            : target === "blocked"
-              ? "INV-REDTEAM-002"
-              : "INV-MONSOON-003");
-        const txHash = (txRes.tx_hash as string | null) ?? (data.tx_hash as string | null) ?? null;
-        const explorerUrl =
-          (txRes.explorer_url as string | null) ?? (data.blockscout_url as string | null) ?? null;
-        const txMode =
-          (txRes.tx_mode as string) || (data.tx_mode as string) || "OFFLINE_SIMULATION";
-        const signerProofs = Array.isArray(txRes.signer_proofs)
-          ? (txRes.signer_proofs as LiveSignerProof[])
-          : undefined;
-        const errText =
-          (txRes.error as string | undefined) ||
-          (txRes.status === "FAILED" ? "On-chain transaction failed" : undefined);
-
-        receipt = {
-          facilityId,
-          txMode,
-          txHash,
-          simulationId:
-            typeof txRes.simulation_id === "string" ? txRes.simulation_id : undefined,
-          blockNumber: typeof txRes.block_number === "number" ? txRes.block_number : 0,
-          gasUsed: typeof txRes.gas_used === "number" ? txRes.gas_used : undefined,
-          explorerUrl,
-          badge: typeof txRes.badge === "string" ? txRes.badge : undefined,
-          note: typeof txRes.note === "string" ? txRes.note : undefined,
-          error: errText,
-          contractAddress:
-            typeof txRes.contract_address === "string" ? txRes.contract_address : undefined,
-          dscr: typeof data.dscr === "number" ? data.dscr : undefined,
-          netSupplierPayoutBdt:
-            typeof txRes.net_supplier_payout_bdt === "number"
-              ? txRes.net_supplier_payout_bdt
-              : typeof data.net_supplier_payout_bdt === "number"
-                ? data.net_supplier_payout_bdt
-                : undefined,
-          mdrFeeBdt: typeof txRes.mdr_fee_bdt === "number" ? txRes.mdr_fee_bdt : undefined,
-          grossRepaymentBdt:
-            typeof txRes.gross_repayment_bdt === "number"
-              ? txRes.gross_repayment_bdt
-              : typeof data.gross_repayment_bdt === "number"
-                ? data.gross_repayment_bdt
-                : undefined,
-          signerProofs,
-          ledger: (data.ledger as LiveLedgerSummary | undefined) ?? undefined,
-        };
+        try {
+          receipt = toLiveChainReceipt(parseExecutionResult(data));
+        } catch (error) {
+          receipt = withoutEvidence(
+            error instanceof Error ? error.message : "Unreadable execution result",
+          );
+        }
       }
     } catch (err) {
-      receipt = {
-        facilityId: "",
-        txMode: "ONCHAIN_ERROR",
-        txHash: null,
-        blockNumber: 0,
-        explorerUrl: null,
-        error: err instanceof Error ? err.message : "Network error connecting to KendraFi API",
-      };
+      receipt = withoutEvidence(
+        err instanceof Error ? err.message : "Network error connecting to KendraFi API",
+      );
     }
 
     await minAnimDelay;
@@ -283,111 +259,48 @@ export default function HomePage() {
           data?.error?.message ||
           (typeof data?.error === "string" ? data.error : null) ||
           `HTTP ${res.status} calling /api/kendra/execute`;
-        receipt = {
-          facilityId: "",
-          isCustomLive: true,
-          customText: input.customText,
-          status: "BLOCKED_ADVERSARIAL",
-          txMode: "ONCHAIN_ERROR",
-          txHash: null,
-          blockNumber: 0,
-          explorerUrl: null,
-          error: errMsg,
-        };
+        receipt = { ...withoutEvidence(errMsg), isCustomLive: true, customText: input.customText };
       } else {
-        const txRes = (data.tx_result || {}) as Record<string, unknown>;
         const intent = (data.extracted_intent || {}) as Record<string, unknown>;
-        const intercept = (data.intercept_log || {}) as Record<string, unknown>;
-        const zk = (data.zk_proof || {}) as Record<string, unknown>;
-        const rawVotes = Array.isArray(data.peer_votes)
-          ? (data.peer_votes as LivePeerVote[])
-          : undefined;
-        const signerProofs = Array.isArray(txRes.signer_proofs)
-          ? (txRes.signer_proofs as LiveSignerProof[])
-          : undefined;
-        const statusStr = typeof data.status === "string" ? data.status : "SUCCESS";
-        const reasonStr =
-          (typeof intercept.reason === "string" ? intercept.reason : undefined) ||
-          (typeof data.error === "string" ? data.error : undefined);
-
-        receipt = {
-          facilityId: (data.facility_id as string) || (txRes.facility_id as string) || "INV-CUSTOM",
-          isCustomLive: true,
-          customText: input.customText,
-          status: statusStr,
-          perceptionSource:
-            typeof data.perception_source === "string" ? data.perception_source : "BANGLA_NLP_SANDBOX",
-          rawOcrText: typeof intent.raw_ocr_text === "string" ? intent.raw_ocr_text : input.customText,
-          supplierName: typeof intent.supplier_id === "string" ? intent.supplier_id : "MEGHNA-01",
-          principalBdt:
-            typeof data.principal_bdt === "number"
-              ? data.principal_bdt
-              : typeof intent.amount_bdt === "number"
-                ? intent.amount_bdt
-                : 45000,
-          tenorDays:
-            typeof data.tenor_days === "number"
-              ? data.tenor_days
-              : typeof intent.tenor_days === "number"
-                ? intent.tenor_days
-                : 30,
-          dscr: typeof data.dscr === "number" ? data.dscr : undefined,
-          netSupplierPayoutBdt:
-            typeof data.net_supplier_payout_bdt === "number"
-              ? data.net_supplier_payout_bdt
-              : typeof txRes.net_supplier_payout_bdt === "number"
-                ? txRes.net_supplier_payout_bdt
-                : undefined,
-          mdrFeeBdt:
-            typeof txRes.mdr_fee_bdt === "number"
-              ? txRes.mdr_fee_bdt
-              : typeof data.principal_bdt === "number"
-                ? Number((data.principal_bdt * 0.015).toFixed(2))
-                : undefined,
-          grossRepaymentBdt:
-            typeof data.gross_repayment_bdt === "number"
-              ? data.gross_repayment_bdt
-              : typeof txRes.gross_repayment_bdt === "number"
-                ? txRes.gross_repayment_bdt
-                : undefined,
-          zkCommitmentShort:
-            typeof zk.display_short_hex === "string" ? zk.display_short_hex : undefined,
-          peerVotes: rawVotes,
-          signerProofs,
-          interceptReason: reasonStr,
-          txMode: (txRes.tx_mode as string) || "OFFLINE_SIMULATION",
-          txHash: (txRes.tx_hash as string | null) ?? null,
-          simulationId:
-            typeof txRes.simulation_id === "string" ? txRes.simulation_id : undefined,
-          blockNumber: typeof txRes.block_number === "number" ? txRes.block_number : 0,
-          gasUsed: typeof txRes.gas_used === "number" ? txRes.gas_used : undefined,
-          explorerUrl: (txRes.explorer_url as string | null) ?? null,
-          badge: typeof txRes.badge === "string" ? txRes.badge : undefined,
-          error: typeof txRes.error === "string" ? txRes.error : undefined,
-          ledger: (data.ledger as LiveLedgerSummary | undefined) ?? undefined,
-        };
+        try {
+          receipt = {
+            ...toLiveChainReceipt(parseExecutionResult(data)),
+            isCustomLive: true,
+            customText: input.customText,
+            supplierName:
+              typeof intent.supplier_id === "string" ? intent.supplier_id : undefined,
+            rawOcrText:
+              typeof intent.raw_ocr_text === "string" ? intent.raw_ocr_text : input.customText,
+            perceptionSource:
+              typeof data.perception_source === "string" ? data.perception_source : undefined,
+          };
+        } catch (error) {
+          receipt = {
+            ...withoutEvidence(
+              error instanceof Error ? error.message : "Unreadable execution result",
+            ),
+            isCustomLive: true,
+            customText: input.customText,
+          };
+        }
       }
     } catch (err) {
       receipt = {
-        facilityId: "",
+        ...withoutEvidence(
+          err instanceof Error ? err.message : "Network error calling custom scenario endpoint",
+        ),
         isCustomLive: true,
         customText: input.customText,
-        status: "BLOCKED_ADVERSARIAL",
-        txMode: "ONCHAIN_ERROR",
-        txHash: null,
-        blockNumber: 0,
-        explorerUrl: null,
-        error: err instanceof Error ? err.message : "Network error calling custom scenario endpoint",
       };
     }
 
     await minAnimDelay;
     setCustomReceipt(receipt);
     setToast(
-      receipt.status === "BLOCKED_ADVERSARIAL"
-        ? `Live request blocked: ${receipt.interceptReason || receipt.error || "Safety gate triggered"}`
-        : receipt.status === "FLASH_BAILOUT_ACTIVE"
-          ? "Circular wash anomaly flagged by Tier-2 entropy gate"
+      receipt.status === "BLOCKED_ADVERSARIAL" || receipt.status === "SYBIL_WASH_COLLUSION_HOLD"
+        ? `Live request stopped: ${receipt.interceptReason || receipt.error || "Safety gate triggered"}`
+        : receipt.status === "INSUFFICIENT_EVIDENCE"
+          ? `No execution evidence: ${receipt.error ?? "unreadable response"}`
           : `Live request verified · ৳${(receipt.principalBdt ?? 0).toLocaleString()} (DSCR ${(receipt.dscr ?? 0).toFixed(2)}×)`,
     );
     setExecutionStep(0);

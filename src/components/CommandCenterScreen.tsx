@@ -73,12 +73,15 @@ export function CommandCenterScreen({
     const active = SCENARIOS[scenario];
     const currentReceipt = isCustomActive ? customReceipt : liveReceipt;
     const isLiveBlocked = isCustomActive
-        ? currentReceipt?.status === "BLOCKED_ADVERSARIAL" || currentReceipt?.txMode === "ONCHAIN_ERROR"
+        ? currentReceipt?.status === "BLOCKED_ADVERSARIAL" ||
+          currentReceipt?.status === "SYBIL_WASH_COLLUSION_HOLD" ||
+          currentReceipt?.status === "INSUFFICIENT_EVIDENCE" ||
+          currentReceipt?.txMode === "ONCHAIN_ERROR"
         : scenario === "blocked";
     const effectiveTone = isCustomActive
         ? isLiveBlocked
             ? "danger"
-            : currentReceipt?.status === "FLASH_BAILOUT_ACTIVE"
+            : currentReceipt?.status === "GRACE_EXTENDED"
                 ? "warn"
                 : "valid"
         : active.tone;
@@ -87,7 +90,7 @@ export function CommandCenterScreen({
             ? isBn
                 ? "বাতিল (নিরাপত্তা)"
                 : "BLOCKED LIVE"
-            : currentReceipt?.status === "FLASH_BAILOUT_ACTIVE"
+            : currentReceipt?.status === "GRACE_EXTENDED"
                 ? "WASH / RELIEF"
                 : isBn
                     ? "লাইভ অনুমোদিত"
@@ -97,7 +100,6 @@ export function CommandCenterScreen({
     const isExecuting = executionStep > 0;
     const txMode = currentReceipt?.txMode ?? active.settlement.txMode ?? "PREVIEW";
     const txHash = currentReceipt?.txHash ?? active.settlement.txHash;
-    const blockNumber = currentReceipt?.blockNumber ?? active.settlement.blockNumber;
     const explorerUrl = currentReceipt?.explorerUrl ?? active.settlement.explorerUrl;
     const displayedPrincipal = currentReceipt?.principalBdt ?? active.merchant.invoice.principalBdt;
     const displayedTenor = currentReceipt?.tenorDays ?? active.merchant.invoice.tenorDays;
@@ -118,11 +120,11 @@ export function CommandCenterScreen({
     const mdrRebate =
         currentReceipt?.mdrFeeBdt ?? (isLiveBlocked ? 0 : active.settlement.mdrRebateBdt);
     const displayedSigners =
-        currentReceipt?.signerProofs && currentReceipt.signerProofs.length === 4
-            ? currentReceipt.signerProofs.map((s) => ({
-                agentId: s.agent_id,
+        currentReceipt && currentReceipt.signers.length === 4
+            ? currentReceipt.signers.map((s) => ({
+                agentId: s.agentId,
                 name: s.name,
-                stake: s.stake,
+                stake: s.stake ?? s.role,
                 signature: s.signature,
             }))
             : EIP712_SIGNERS;
@@ -1521,10 +1523,7 @@ export function CommandCenterScreen({
                                                 ? isBn
                                                     ? "ভল্ট থেকে কোনো টাকা ছাড়া হয়নি"
                                                     : "No funds left the vault"
-                                                : blockNumber > 0
-                                                    ? `Block #${blockNumber.toLocaleString("en-US")} · Base Sepolia${currentReceipt?.gasUsed ? ` · ${currentReceipt.gasUsed.toLocaleString("en-US")} gas` : ""
-                                                    }`
-                                                    : txMode === "PREVIEW"
+                                                : txMode === "PREVIEW"
                                                         ? isBn
                                                             ? "স্থানীয় PyEVM যাচাই চালান"
                                                             : "Run check (Offline PyEVM Simulation)"
@@ -1688,11 +1687,11 @@ export function CommandCenterScreen({
                             {/* 30-Day Repayment Tick Strip */}
                             <div
                                 className="flex items-center gap-[3px] my-2"
-                                aria-label={`${activeLedger.installments_count} of 30 daily installments recorded`}
+                                aria-label={`${activeLedger.installments_count ?? 0} of 30 daily installments recorded`}
                             >
                                 {Array.from({ length: 30 }, (_, dayIdx) => {
-                                    const filled = dayIdx < activeLedger.installments_count;
-                                    const isNext = dayIdx === activeLedger.installments_count;
+                                    const filled = dayIdx < (activeLedger.installments_count ?? 0);
+                                    const isNext = dayIdx === (activeLedger.installments_count ?? 0);
                                     return (
                                         <span
                                             key={dayIdx}
@@ -1710,13 +1709,13 @@ export function CommandCenterScreen({
                                 <div>
                                     <dt>{isBn ? "পরিশোধিত" : "Paid so far"}</dt>
                                     <dd className="kf-tabular kf-text-valid">
-                                        ৳{activeLedger.paid_bdt.toLocaleString("en-US", { minimumFractionDigits: 2 })} ({activeLedger.repayment_progress_pct.toFixed(1)}%)
+                                        ৳{(activeLedger.paid_bdt ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })} ({(activeLedger.repayment_progress_pct ?? 0).toFixed(1)}%)
                                     </dd>
                                 </div>
                                 <div>
                                     <dt>{isBn ? "অবশিষ্ট" : "Remaining balance"}</dt>
                                     <dd className="kf-tabular">
-                                        ৳{activeLedger.remaining_bdt.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                        ৳{(activeLedger.remaining_bdt ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                                     </dd>
                                 </div>
                             </dl>

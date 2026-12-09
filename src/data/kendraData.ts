@@ -11,33 +11,14 @@ export interface CustomLoanPayload {
   tenorDays?: number;
 }
 
-export interface LivePeerVote {
-  agent_id: string;
-  alpha_star: number;
-  stake_bdt: number;
-  expected_utility_bdt: number;
-  decision: string;
-}
-
-export interface LiveSignerProof {
-  agent_id: string;
-  name: string;
-  role: string;
-  stake: string;
-  address: string;
-  signature: string;
-}
-
-export interface LiveRepayReceipt {
-  txMode: string;
-  txHash: string | null;
-  blockNumber: number;
-  gasUsed?: number;
-  explorerUrl: string | null;
-  badge?: string;
-  totalYieldBdt?: number;
-  error?: string;
-}
+// The execution receipt is defined next to the v1.1 parser so the UI cannot
+// drift from the contract pack.
+export type {
+  LiveChainReceipt,
+  LivePeerVote,
+  LiveSigner,
+  RepayReceipt as LiveRepayReceipt,
+} from "../lib/execution-result";
 
 export interface LiveLedgerSummary {
   facility_id: string;
@@ -66,38 +47,6 @@ export interface LiveAppealResult {
   peer_guarantor_endorsements?: number;
   required_endorsements?: number;
   reviewer_notes: string;
-}
-
-export interface LiveChainReceipt {
-  facilityId: string;
-  txMode: string;
-  txHash: string | null;
-  simulationId?: string;
-  blockNumber: number;
-  gasUsed?: number;
-  explorerUrl: string | null;
-  badge?: string;
-  note?: string;
-  error?: string;
-  status?: string;
-  isCustomLive?: boolean;
-  customText?: string;
-  perceptionSource?: string;
-  rawOcrText?: string;
-  supplierName?: string;
-  principalBdt?: number;
-  tenorDays?: number;
-  zkCommitmentShort?: string;
-  interceptReason?: string;
-  contractAddress?: string;
-  dscr?: number;
-  netSupplierPayoutBdt?: number;
-  mdrFeeBdt?: number;
-  grossRepaymentBdt?: number;
-  peerVotes?: LivePeerVote[];
-  signerProofs?: LiveSignerProof[];
-  ledger?: LiveLedgerSummary;
-  repayReceipt?: LiveRepayReceipt;
 }
 
 export interface AgentNode {

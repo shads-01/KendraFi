@@ -1,0 +1,72 @@
+# Lead 4 — Product/UI Handoff
+
+Branch: `feat/product-ui`. Base: `main` (contract pack v1.1). Standalone: every
+check below runs from this branch alone; the FastAPI backend is mocked with the
+v1.1 fixtures only.
+
+## Owned exports
+
+| Export | File | Notes |
+| --- | --- | --- |
+| `parseExecutionResult(input: unknown): EscrowExecutionResult` | `src/lib/execution-result.ts` | Hand-written validation (no schema dependency). Throws `ExecutionResultError(field, message)`. Rejects transient `SUCCESS` and non-durable statuses. |
+| `toLiveChainReceipt(result)` | `src/lib/execution-result.ts` | Maps API evidence to the page receipt; absent chain evidence becomes `NOT_PRODUCED`. |
+| `hasNegotiationEvidence`, `hasVerifiedProof` | `src/lib/execution-result.ts` | Gate CNP/ZK panels on real evidence. |
+| `LiveChainReceipt`, `LiveCnpMessage`, `LivePeerVote`, `LiveSigner`, `RepayReceipt` | `src/lib/execution-result.ts` | Re-exported from `src/data/kendraData.ts` so no component defines its own copy. |
+| v1.1 types (`DurableState`, `TransactionMode`, `TransactionResult`, `RiskReport`, `EscrowExecutionResult`, …) | `types/index.ts` | Mirrors `docs/superpowers/contracts/interface-v1.json` v1.1. |
+
+## Expected API mapping (integration must wire)
+
+The UI parses the response of `POST /api/kendra/execute` (BFF → FastAPI) as an
+**`EscrowExecutionResult`** with these paths:
+
+| UI need | API field |
+| --- | --- |
+| Durable state badge | `status` (must be a `DurableState`, never `SUCCESS`) |
+| Negotiation log | `cnp_negotiation_log[]` (`expected_cash_utility_bdt`, `QUORUM_LOCKED`) |
+| Vote table / subsidy | `peer_votes[]` (`utility.*`, `authorized_subsidy_bdt`) |
+| ZK card | `zk_proof` (nullable; proof card only when 16 bit proofs + `dscr_verified_ge_125`) |
+| Risk figures | `risk_report` (nullable; `dscr`, `status`, `entropy_metrics`) |
+| Chain evidence | `tx_result` (nullable; `tx_mode`, `status`, `signer_proofs[]`) |
+| Capital stack | `capital_stack_bdt` |
+| Installment ticks | `ledger.tenor_days`, `ledger.installments_count` |
+| Intercepts | `intercept_logs[]` (`reason`) |
+| Custom OCR provenance | `extracted_intent.raw_ocr_text`, `extracted_intent.supplier_id`, `perception_source` |
+| Repayment | `POST /api/kendra/repay` → `onchain_tx`, `peer_yield_distribution` |
+| Restore on reload | `GET /api/kendra/ledger?facility_id=…`, `GET /api/kendra/appeal?facility_id=…` |
+
+Python side (Lead 2) must re-export through `api/core/schemas.py`:
+`DurableState`, `TransactionResult`, `RiskReport`, `CNPWallMessage.expected_cash_utility_bdt`,
+`PeerAgentVote.utility` + `authorized_subsidy_bdt`, and nullable `zk_proof` / `tx_result` / `risk_report`.
+`api/core/schemas.py` still emits the legacy names until Lead 2's PR lands; this branch
+does not edit it.
+
+## Deviations recorded
+
+1. **Address validation is shape-only.** `parseExecutionResult` checks `0x` + 40 hex.
+   Full EIP-55 checksumming needs keccak (no new dependency approved), so the BFF must
+   checksum addresses with `Web3.to_checksum_address()` before sending.
+2. **`tx_hash` is validated as `0x` + 64 hex** per interface v1.1 (not a 20-byte address).
+3. **No block number / gas used in v1.1.** The receipt no longer displays either;
+   the previous `Block #…` line is removed rather than filled with `0`.
+4. **`BAILED_OUT` is legacy-only**, so it is deliberately absent from `DURABLE_STATES`.
+5. `PIECE`s of the protocol that v1.1 does not carry (MDR, block/gas) are derived only
+   from real fields (`principal_bdt - net_supplier_payout_bdt`) or omitted.
+
+## Commands used (fresh run, this branch)
+
+```bash
+npx vitest run --config tests/frontend/vitest.config.ts
+npx tsc --noEmit
+npm run lint
+```
+
+`package.json` already exposes `test:ui` → `vitest run --config tests/frontend/vitest.config.ts`
+(added by Lead 5); no root-manifest change is requested.
+
+## Integration-only checks (not claimable from this branch)
+
+- Replace fixture responses with live FastAPI output and re-run the evidence suite.
+- Confirm EIP-55 checksums survive the BFF hop.
+- Confirm `tx_mode = LIVE_AA_USEROP` and receipt timeouts surface as
+  `CHAIN_SETTLEMENT_PENDING`, which the UI shows as pending, never success.
+- Usability sessions are fixture-backed UI reviews only (see F5 section below).

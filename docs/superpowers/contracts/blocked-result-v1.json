@@ -1,0 +1,28 @@
+{
+  "fixture_version": "1.0",
+  "fixture_only": true,
+  "facility_id": "INV-FIXTURE-WASH-001",
+  "status": "SYBIL_WASH_COLLUSION_HOLD",
+  "fsm_trace": ["IDLE_MONITORING", "INTENT_PERCEPTION", "DETERMINISTIC_AUDIT", "SYBIL_WASH_COLLUSION_HOLD"],
+  "cnp_negotiation_log": [],
+  "peer_votes": [],
+  "zk_proof": null,
+  "risk_report": {
+    "borrower_id": "AGT-01",
+    "status": "SYBIL_WASH_COLLUSION_HOLD",
+    "dscr": null,
+    "gross_repayment_bdt": null,
+    "projected_net_cashflow_bdt": null,
+    "entropy_metrics": {"h_st": 0.15, "circular_wash_ratio": 1.0},
+    "data_root_hex": "0xabababababababababababababababababababababababababababababababab",
+    "model_version": "risk/1.0-fixture",
+    "evidence_timestamp": 1796688000
+  },
+  "principal_bdt": 45000.0,
+  "gross_repayment_bdt": 0.0,
+  "net_supplier_payout_bdt": 0.0,
+  "capital_stack_bdt": 0.0,
+  "tx_result": null,
+  "ledger": {"facility_id": "INV-FIXTURE-WASH-001", "status": "SYBIL_WASH_COLLUSION_HOLD", "collateral_unlocked": false},
+  "intercept_logs": [{"incident_id": "fixture-wash", "timestamp": "2026-12-08T00:00:00Z", "threat_tier": "TIER-2", "reason": "SYBIL_WASH_COLLUSION_HOLD", "payload_digest": "fixture", "action_taken": "BLOCKED_AND_RECORDED"}]
+}

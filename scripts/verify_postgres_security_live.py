@@ -8,12 +8,10 @@ verifies least-privilege execution boundaries across `anon`, `authenticated`, an
 rejection, 2-of-3 appeal governance, and immutability triggers, and writes an honest
 proof report to docs/POSTGRES_SECURITY_PROOF.md.
 
-Usage:
-    # Against Docker / local Postgres:
-    python scripts/verify_postgres_security_live.py --dsn postgresql://postgres:part4test@localhost:5544/postgres
+Usage (DISPOSABLE databases only — it applies migrations and commits synthetic rows):
+    python scripts/verify_postgres_security_live.py --dsn postgresql://postgres:<pw>@localhost:5544/postgres
 
-    # Against .env DIRECT_URL (live Supabase):
-    python scripts/verify_postgres_security_live.py
+There is deliberately no fallback to connection strings in .env, so it can never hit the live project.
 """
 
 from __future__ import annotations
@@ -41,17 +39,35 @@ MIGRATIONS = [
 ]
 
 
-def _load_direct_url_from_env() -> str:
-    env_val = os.getenv("DIRECT_URL", "").strip() or os.getenv("DATABASE_URL", "").strip()
-    if env_val:
-        return env_val
-    env_file = ROOT / ".env"
-    if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line.startswith("DIRECT_URL="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return ""
+SEED_CASHFLOW = (
+    "INSERT INTO public.merchant_private_cashflows (agent_id, record_date, inflow_bdt, outflow_bdt, net_flow_bdt) "
+    "VALUES ('AGT-01', DATE '1999-01-01', 1, 0, 1);"
+)
+SEED_INTERCEPT = (
+    "INSERT INTO public.zerotrust_security_intercepts (id, invoice_id, attempted_by, attack_type, intercept_reason, payload) "
+    "VALUES ('00000000-0000-4000-8000-000000000001', 'INV-PGPROOF', 'SYNTHETIC', 'PGPROOF', 'synthetic probe', '{}');"
+)
+DENIED_FOR_CLIENTS = [
+    ("SELECT facility_ledger", None, "SELECT * FROM public.facility_ledger LIMIT 1;"),
+    ("SELECT merchant_private_cashflows", SEED_CASHFLOW, "SELECT * FROM public.merchant_private_cashflows;"),
+    ("SELECT mfs_webhooks", None, "SELECT * FROM public.mfs_webhooks LIMIT 1;"),
+    ("EXECUTE get_and_increment_nonce", None, "SELECT public.get_and_increment_nonce('0x1111111111111111111111111111111111111111');"),
+    ("EXECUTE endorse_appeal_atomic", None, "SELECT public.endorse_appeal_atomic('APL-NONE', 'AGT-04', 'ENDORSE');"),
+    ("EXECUTE process_mfs_payment_atomic", None, "SELECT public.process_mfs_payment_atomic('BKASH', 'TX-NONE', 'INV-NONE', 'AGT-01', 1.0, 'sig');"),
+]
+# (label, role or None for the connecting owner, setup SQL run as owner, probe SQL). Each runs in its own
+# rolled-back transaction. PASS = the probe raises, or returns zero rows (RLS hides them on Supabase,
+# where anon/authenticated keep default table grants).
+PROBES = [
+    (f"{role} {label} blocked", role, setup, sql)
+    for role in ("anon", "authenticated")
+    for label, setup, sql in DENIED_FOR_CLIENTS
+] + [
+    ("Audit intercept UPDATE blocked (immutability trigger)", None, SEED_INTERCEPT,
+     "UPDATE public.zerotrust_security_intercepts SET intercept_reason = 'tampered' WHERE invoice_id = 'INV-PGPROOF';"),
+    ("Audit intercept DELETE blocked (immutability trigger)", None, SEED_INTERCEPT,
+     "DELETE FROM public.zerotrust_security_intercepts WHERE invoice_id = 'INV-PGPROOF';"),
+]
 
 
 def _ensure_supabase_roles_sql() -> str:
@@ -94,6 +110,7 @@ const crypto = require("crypto");
   const dsn = process.env.TARGET_PG_DSN;
   const migrations = JSON.parse(process.env.MIGRATIONS_JSON);
   const rolesSql = process.env.ROLES_SQL;
+  const probes = JSON.parse(process.env.PROBES_JSON);
   const isLocal = /localhost|127\.0\.0\.1/.test(dsn);
   const client = new Client({
     connectionString: dsn,
@@ -108,22 +125,18 @@ const crypto = require("crypto");
       await client.query(m.sql);
       checks.push([`Apply migration ${m.name}`, true, "Applied cleanly"]);
     }
-    for (const role of ["anon", "authenticated"]) {
-      for (const [label, sql] of [
-        [`${role} SELECT facility_ledger blocked`, "SELECT * FROM public.facility_ledger LIMIT 1;"],
-        [`${role} EXECUTE get_and_increment_nonce blocked`, "SELECT public.get_and_increment_nonce('0x1111111111111111111111111111111111111111');"],
-        [`${role} EXECUTE endorse_appeal_atomic blocked`, "SELECT public.endorse_appeal_atomic('APL-NONE', 'AGT-04', 'ENDORSE');"],
-      ]) {
-        await client.query("BEGIN");
-        try {
-          await client.query(`SET LOCAL ROLE ${role}`);
-          await client.query(sql);
-          await client.query("ROLLBACK");
-          checks.push([label, false, "Unexpectedly allowed"]);
-        } catch (err) {
-          await client.query("ROLLBACK");
-          checks.push([label, true, err.code || err.message]);
-        }
+    for (const [label, role, setup, sql] of probes) {
+      await client.query("BEGIN");
+      try {
+        if (setup) await client.query(setup);
+        if (role) await client.query(`SET LOCAL ROLE ${role}`);
+        const r = await client.query(sql);
+        const rows = r.rowCount ?? 0;
+        checks.push([label, rows === 0 && /^\s*SELECT/i.test(sql), rows === 0 ? "0 rows visible" : `Unexpectedly allowed (${rows} rows)`]);
+      } catch (err) {
+        checks.push([label, true, err.code || err.message]);
+      } finally {
+        await client.query("ROLLBACK");
       }
     }
     const facId = "INV-PGPROOF-" + crypto.randomBytes(4).toString("hex").toUpperCase();
@@ -152,6 +165,7 @@ const crypto = require("crypto");
     env["TARGET_PG_DSN"] = dsn
     env["MIGRATIONS_JSON"] = migrations_payload
     env["ROLES_SQL"] = roles_sql
+    env["PROBES_JSON"] = _json.dumps(PROBES)
     proc = _sub.run([node_exe, "-e", js], cwd=str(ROOT), env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
     if proc.returncode != 0:
         raise RuntimeError(f"Node pg verifier failed:\n{proc.stdout}\n{proc.stderr}")
@@ -185,35 +199,24 @@ def run_live_postgres_verification(dsn: str) -> Tuple[bool, List[Tuple[str, bool
                 conn.commit()
                 checks.append((f"Apply migration {mig.name}", True, "Applied cleanly"))
 
+            # 1. Denied-access and immutability probes, each in a rolled-back transaction.
+            for label, role, setup, sql in PROBES:
+                try:
+                    if setup:
+                        cur.execute(setup)
+                    if role:
+                        cur.execute(f"SET LOCAL ROLE {role};")
+                    cur.execute(sql)
+                    rows = cur.rowcount if cur.description is None else len(cur.fetchall())
+                    ok = rows == 0 and sql.lstrip().upper().startswith("SELECT")
+                    checks.append((label, ok, "0 rows visible" if rows == 0 else f"Unexpectedly allowed ({rows} rows)"))
+                except Exception as exc:
+                    checks.append((label, True, type(exc).__name__))
+                finally:
+                    conn.rollback()
+
+            # 2. service_role atomic ledger + MFS dedupe + overpayment reject
             fac_id = f"INV-PGPROOF-{uuid.uuid4().hex[:8].upper()}"
-
-            # 1. Privilege check: anon MUST NOT query or execute privileged RPCs
-            for role in ("anon", "authenticated"):
-                denied_tbl = False
-                try:
-                    cur.execute(f"SET LOCAL ROLE {role};")
-                    cur.execute("SELECT * FROM public.facility_ledger LIMIT 1;")
-                except Exception as exc:
-                    denied_tbl = True
-                    checks.append((f"{role} SELECT facility_ledger blocked", True, type(exc).__name__))
-                    conn.rollback()
-                if not denied_tbl:
-                    conn.rollback()
-                    checks.append((f"{role} SELECT facility_ledger blocked", False, "Unexpectedly allowed"))
-
-                denied_rpc = False
-                try:
-                    cur.execute(f"SET LOCAL ROLE {role};")
-                    cur.execute("SELECT public.get_and_increment_nonce('0x1111111111111111111111111111111111111111');")
-                except Exception as exc:
-                    denied_rpc = True
-                    checks.append((f"{role} EXECUTE get_and_increment_nonce blocked", True, type(exc).__name__))
-                    conn.rollback()
-                if not denied_rpc:
-                    conn.rollback()
-                    checks.append((f"{role} EXECUTE get_and_increment_nonce blocked", False, "Unexpectedly allowed"))
-
-            # 2. service_role atomic ledger + MFS dedupe + overpayment reject + 2-of-3 appeal
             cur.execute(
                 "SELECT public.register_facility_atomic(%s, 'AGT-01', '0x71C0000000000000000000000000000000000A91', 45000.0, 45462.33, 30, 'ACTIVE', '');",
                 (fac_id,),
@@ -250,13 +253,9 @@ def run_live_postgres_verification(dsn: str) -> Tuple[bool, List[Tuple[str, bool
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify PostgreSQL RLS & SECURITY DEFINER RPC permissions live.")
-    parser.add_argument("--dsn", default="", help="Postgres connection URL (defaults to DIRECT_URL/.env)")
+    parser.add_argument("--dsn", required=True, help="DISPOSABLE Postgres URL (never the live project)")
     args = parser.parse_args()
-
-    dsn = args.dsn.strip() or _load_direct_url_from_env()
-    if not dsn:
-        print("ERROR: No --dsn or DIRECT_URL configured.")
-        return 2
+    dsn = args.dsn.strip()
 
     all_ok, checks = run_live_postgres_verification(dsn)
     proof_path = ROOT / "docs" / "POSTGRES_SECURITY_PROOF.md"

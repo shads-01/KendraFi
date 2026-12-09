@@ -28,11 +28,21 @@ Incidents are declared when:
    - Check Supabase Platform Status: [https://status.supabase.com](https://status.supabase.com).
    - If Supabase platform incident: Post status to incident channel, hold deployments, monitor platform recovery.
    - If Supabase is operational but app fails: Credential expiration or broken migration. Check Supabase connection pooling (port 6543 vs 5432).
-   - Redeploy last known good build following [`docs/runbooks/rollback.md`](file:///d:/Projects/KendraFi/docs/runbooks/rollback.md).
+   - Redeploy last known good build following [`docs/runbooks/rollback.md`](rollback.md).
 
 3. **Communicate Incident Status:**
    - Post to incident channel (`#kendra-incidents` or Discord/Slack ops channel):
      > **[INCIDENT DECLARED]** KendraFi `/api/health` reporting 503 (`db: fail`). Investigating database reachability and preparing rollback if required. Lead: @oncall.
+
+### Linux worker / relayer incidents (PENDING_INTEGRATION)
+
+- **Worker unit failed or restart-looping:** `systemctl status kendrafi-worker`, `journalctl -u kendrafi-worker -n 200`.
+  After 5 failed starts in 300 s systemd stops retrying; fix the cause, then `systemctl reset-failed kendrafi-worker`
+  and start it. Do **not** start a second worker on another host: two relayers race for the same nonces.
+- **Suspected relayer or agent key exposure:** stop `kendrafi-worker` immediately, then follow
+  "Secret rotation" in `deploy/README.md`. Keys are test-only (Base Sepolia, valueless test BDTc), but rotate anyway.
+- **Stuck or mismatched nonce:** stop the worker, compare the relayer's pending nonce on-chain with the worker's
+  state, and restart only after they match. Production-grade outbox/replacement logic is out of scope (CONTEXT.md RULE 4).
 
 ---
 

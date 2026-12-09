@@ -20,6 +20,7 @@ import {
   parseExecutionResult,
   toLiveChainReceipt,
 } from "@/lib/execution-result";
+import { DURABLE_STATES, type DurableState, type FacilityLedger } from "@/types";
 import AuthNav from "@/components/AuthNav";
 import { SigningMark } from "@/components/SigningMark";
 import SmoothScroll from "@/components/SmoothScroll";
@@ -30,6 +31,18 @@ const VIEW_INDEX: Record<ViewId, number> = {
   command: 1,
   backtest: 2,
 };
+
+// Remembers only the facility id + request mode so a reload can re-read the
+// server ledger. No evidence fields are cached client-side.
+const LAST_FACILITY_KEY = "kf.lastFacility";
+
+interface LastFacility {
+  facilityId: string;
+  isCustom: boolean;
+  customText?: string;
+  borrowerAgentId?: string;
+  view?: ViewId;
+}
 
 /**
  * Receipt for a request that produced no execution evidence at all
@@ -61,6 +74,23 @@ const withoutEvidence = (message: string): LiveChainReceipt => ({
   error: message,
 });
 
+const asDurableState = (value: unknown): DurableState | null =>
+  typeof value === "string" && (DURABLE_STATES as readonly string[]).includes(value)
+    ? (value as DurableState)
+    : null;
+
+/** Receipt rehydrated from the server ledger after a reload; no cached evidence. */
+const fromLedger = (facilityId: string, ledger: FacilityLedger): LiveChainReceipt => ({
+  ...withoutEvidence(""),
+  facilityId,
+  status: asDurableState(ledger.status) ?? "INSUFFICIENT_EVIDENCE",
+  principalBdt: ledger.principal_bdt ?? 0,
+  grossRepaymentBdt: ledger.gross_repayment_bdt ?? 0,
+  ledger,
+  error: undefined,
+  chainError: null,
+});
+
 export default function HomePage() {
   const [view, setView] = useState<ViewId>("overview");
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
@@ -78,6 +108,8 @@ export default function HomePage() {
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
   const timersRef = useRef<number[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
 
   const clearTimers = () => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
@@ -109,6 +141,79 @@ export default function HomePage() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  // Reload rehydration: re-read the server ledger for the remembered facility.
+  // Nothing is trusted from storage except the facility id + request mode.
+  useEffect(() => {
+    let raw: string | null = null;
+    try {
+      raw = window.localStorage.getItem(LAST_FACILITY_KEY);
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    let saved: LastFacility;
+    try {
+      saved = JSON.parse(raw) as LastFacility;
+    } catch {
+      return;
+    }
+    if (!saved?.facilityId) return;
+    let cancelled = false;
+    void (async () => {
+      const [ledger, appeal] = await Promise.all([
+        loadLedger(saved.facilityId),
+        (async () => {
+          try {
+            const res = await fetch(
+              `/api/kendra/appeal?facility_id=${encodeURIComponent(saved.facilityId)}`,
+            );
+            if (!res.ok) return null;
+            const data = (await res.json()) as { appeals?: LiveAppealResult[] };
+            return data.appeals?.[0] ?? null;
+          } catch {
+            return null;
+          }
+        })(),
+      ]);
+      if (cancelled || !ledger) return;
+      if (saved.isCustom) {
+        setIsCustomActive(true);
+        setCustomReceipt({
+          ...fromLedger(saved.facilityId, ledger),
+          isCustomLive: true,
+          customText: saved.customText,
+          borrowerAgentId: saved.borrowerAgentId,
+        });
+      } else {
+        setLiveReceipts((prev) => ({ ...prev, valid: fromLedger(saved.facilityId, ledger) }));
+      }
+      if (appeal) {
+        setAppealsByFacility((prev) => ({ ...prev, [saved.facilityId]: appeal }));
+      }
+      if (saved.view) setView(saved.view);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const persistFacility = (receipt: LiveChainReceipt, isCustom: boolean) => {
+    if (!receipt.facilityId) return;
+    const payload: LastFacility = {
+      facilityId: receipt.facilityId,
+      isCustom,
+      customText: receipt.customText,
+      borrowerAgentId: receipt.borrowerAgentId,
+      view: "command",
+    };
+    try {
+      window.localStorage.setItem(LAST_FACILITY_KEY, JSON.stringify(payload));
+    } catch {
+      // Storage can be unavailable (private mode); the session still works.
+    }
+  };
+
   const handleNavigate = (next: ViewId) => {
     if (next !== view) {
       const dir = VIEW_INDEX[next] >= VIEW_INDEX[view] ? "forward" : "backward";
@@ -132,6 +237,10 @@ export default function HomePage() {
 
   const runChoreographedScenario = async (target: ScenarioId) => {
     clearTimers();
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++requestSeqRef.current;
     setIsCustomActive(false);
     setScenario(target);
     if (target !== "valid") {
@@ -158,6 +267,7 @@ export default function HomePage() {
     for (let step = 2; step <= maxStage; step += 1) {
       const id = window.setTimeout(
         () => {
+          if (seq !== requestSeqRef.current) return;
           setExecutionStep((prev) => (prev > 0 ? step : prev));
         },
         (step - 1) * 320,
@@ -176,6 +286,7 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scenario: scenarioApiMap[target] }),
+        signal: controller.signal,
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data) {
@@ -194,22 +305,35 @@ export default function HomePage() {
         }
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       receipt = withoutEvidence(
         err instanceof Error ? err.message : "Network error connecting to KendraFi API",
       );
     }
 
     await minAnimDelay;
+    if (seq !== requestSeqRef.current) return;
     if (receipt) {
       const finalized = receipt;
       setLiveReceipts((prev) => ({ ...prev, [target]: finalized }));
-      setToast(finalized.error ? `Execution failed: ${finalized.error}` : SCENARIOS[target].outcomeHeadline);
+      persistFacility(finalized, false);
+      setToast(
+        finalized.status === "INSUFFICIENT_EVIDENCE"
+          ? `No execution evidence: ${finalized.error ?? "unreadable response"}`
+          : finalized.error
+            ? `Execution failed: ${finalized.error}`
+            : SCENARIOS[target].outcomeHeadline,
+      );
     }
     setExecutionStep(0);
   };
 
   const runCustomLiveRequest = async (input: CustomLoanPayload) => {
     clearTimers();
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++requestSeqRef.current;
     setIsCustomActive(true);
     setRepaidSweep(false);
     setIsSweeping(false);
@@ -223,6 +347,7 @@ export default function HomePage() {
     for (let step = 2; step <= 4; step += 1) {
       const id = window.setTimeout(
         () => {
+          if (seq !== requestSeqRef.current) return;
           setExecutionStep((prev) => (prev > 0 ? step : prev));
         },
         (step - 1) * 280,
@@ -252,6 +377,7 @@ export default function HomePage() {
             ? { tenor_days: input.tenorDays }
             : {}),
         }),
+        signal: controller.signal,
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data) {
@@ -267,6 +393,7 @@ export default function HomePage() {
             ...toLiveChainReceipt(parseExecutionResult(data)),
             isCustomLive: true,
             customText: input.customText,
+            borrowerAgentId: input.borrowerAgentId || "AGT-01",
             supplierName:
               typeof intent.supplier_id === "string" ? intent.supplier_id : undefined,
             rawOcrText:
@@ -285,6 +412,7 @@ export default function HomePage() {
         }
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       receipt = {
         ...withoutEvidence(
           err instanceof Error ? err.message : "Network error calling custom scenario endpoint",
@@ -295,7 +423,9 @@ export default function HomePage() {
     }
 
     await minAnimDelay;
+    if (seq !== requestSeqRef.current) return;
     setCustomReceipt(receipt);
+    persistFacility(receipt, true);
     setToast(
       receipt.status === "BLOCKED_ADVERSARIAL" || receipt.status === "SYBIL_WASH_COLLUSION_HOLD"
         ? `Live request stopped: ${receipt.interceptReason || receipt.error || "Safety gate triggered"}`
@@ -306,13 +436,49 @@ export default function HomePage() {
     setExecutionStep(0);
   };
 
+  const patchReceiptByFacility = (facilityId: string, patch: Partial<LiveChainReceipt>) => {
+    setCustomReceipt((prev) =>
+      prev && prev.facilityId === facilityId ? { ...prev, ...patch } : prev,
+    );
+    setLiveReceipts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of Object.keys(next) as ScenarioId[]) {
+        const current = next[key];
+        if (current && current.facilityId === facilityId) {
+          next[key] = { ...current, ...patch };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const loadLedger = async (facilityId: string): Promise<FacilityLedger | null> => {
+    try {
+      const res = await fetch(`/api/kendra/ledger?facility_id=${encodeURIComponent(facilityId)}`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        facility?: FacilityLedger;
+        ledger?: FacilityLedger;
+        facilities?: FacilityLedger[];
+      };
+      return data.facility ?? data.ledger ?? data.facilities?.[0] ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   const handleRunRepaySweep = async () => {
     if (isSweeping || executionStep > 0) return;
+    const activeTarget = isCustomActive ? customReceipt : liveReceipts[scenario];
+    const facilityId = activeTarget?.facilityId;
+    if (!facilityId) {
+      setToast("No facility to repay — run an execution first");
+      return;
+    }
     setIsSweeping(true);
-
-    const activeValid = isCustomActive ? customReceipt : liveReceipts.valid;
-    const facilityId = activeValid?.facilityId || "INV-2026-DHAKA-001";
-    const amountBdt = activeValid?.grossRepaymentBdt ?? 45462.33;
+    const amountBdt = activeTarget?.grossRepaymentBdt ?? 0;
 
     try {
       const res = await fetch("/api/kendra/repay", {
@@ -338,35 +504,32 @@ export default function HomePage() {
         const yieldTotal =
           typeof data.peer_yield_distribution?.total_yield_distributed_bdtc === "number"
             ? data.peer_yield_distribution.total_yield_distributed_bdtc
-            : 37.37;
-        setLiveReceipts((prev) => {
-          const existing = prev.valid;
-          if (!existing) return prev;
-          return {
-            ...prev,
-            valid: {
-              ...existing,
-              repayReceipt: {
-                txMode: (tx.tx_mode as string) || "OFFLINE_SIMULATION",
-                txHash: (tx.tx_hash as string | null) ?? null,
-                blockNumber: typeof tx.block_number === "number" ? tx.block_number : 0,
-                gasUsed: typeof tx.gas_used === "number" ? tx.gas_used : undefined,
-                explorerUrl: (tx.explorer_url as string | null) ?? null,
-                badge: typeof tx.badge === "string" ? tx.badge : undefined,
-                totalYieldBdt: yieldTotal,
-                error: txErr,
-              },
-            },
-          };
-        });
+            : undefined;
         if (txErr) {
           setToast(`Repayment on-chain error: ${txErr}`);
-        } else {
-          setRepaidSweep(true);
-          setToast(
-            `30-day repayment complete · ৳${amountBdt.toLocaleString()} collected and ৳${yieldTotal.toFixed(2)} shared with backers`,
-          );
+          return;
         }
+        const ledger = await loadLedger(facilityId);
+        const durable = ledger ? asDurableState(ledger.status) : null;
+        patchReceiptByFacility(facilityId, {
+          repayReceipt: {
+            txMode: (tx.tx_mode as string) || "OFFLINE_SIMULATION",
+            txHash: (tx.tx_hash as string | null) ?? null,
+            blockNumber: typeof tx.block_number === "number" ? tx.block_number : 0,
+            gasUsed: typeof tx.gas_used === "number" ? tx.gas_used : undefined,
+            explorerUrl: (tx.explorer_url as string | null) ?? null,
+            badge: typeof tx.badge === "string" ? tx.badge : undefined,
+            totalYieldBdt: yieldTotal,
+          },
+          ...(ledger ? { ledger } : {}),
+          ...(durable ? { status: durable } : {}),
+        });
+        setRepaidSweep(true);
+        setToast(
+          durable === "REPAID"
+            ? `Repayment complete for ${facilityId} — ledger confirmed by the server`
+            : `Repayment submitted for ${facilityId} — awaiting ledger confirmation`,
+        );
       }
     } catch (err) {
       setToast(err instanceof Error ? err.message : "Network error calling repayment endpoint");
@@ -382,7 +545,11 @@ export default function HomePage() {
     if (isSweeping || executionStep > 0) return;
     setIsSweeping(true);
     const activeTarget = isCustomActive ? customReceipt : liveReceipts[scenario];
-    const facilityId = activeTarget?.facilityId || "INV-2026-DHAKA-001";
+    const facilityId = activeTarget?.facilityId;
+    if (!facilityId) {
+      setToast("No facility to service — run an execution first");
+      return;
+    }
     const txRef = `${provider}-${Date.now().toString(36).toUpperCase()}`;
 
     try {
@@ -393,7 +560,11 @@ export default function HomePage() {
           provider,
           provider_tx_id: txRef,
           facility_id: facilityId,
-          borrower_agent_id: "AGT-01",
+          borrower_agent_id:
+            activeTarget?.borrowerAgentId ??
+            activeTarget?.ledger?.borrower_agent_id ??
+            activeTarget?.riskReport?.borrower_id ??
+            "AGT-01",
           amount_bdt: amountBdt,
           msisdn_masked: "017XX-XXX890",
         }),

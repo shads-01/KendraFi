@@ -13,6 +13,7 @@ import {
 } from "../data/kendraData";
 import { Icon } from "./Icons";
 import { SigningMark } from "./SigningMark";
+import { NOT_PRODUCED } from "../lib/execution-result";
 import { ExecutionEvidencePanel } from "./ExecutionEvidencePanel";
 import { ScenarioStatus, chainModeLabel } from "./ScenarioStatus";
 
@@ -1435,30 +1436,34 @@ export function CommandCenterScreen({
                                     <>
                                         দৈনিক ৳{dailyInstallmentBdt.toFixed(2)} হারে {displayedTenor} দিনে সংগৃহীত। জামিনদার দোকানগুলো{" "}
                                         <strong className="kf-tabular">
-                                            ৳{(liveReceipt?.repayReceipt?.totalYieldBdt ?? ((grossRepayment * 0.01 * displayedTenor) / 365)).toFixed(2)}
+                                            {currentReceipt?.repayReceipt?.totalYieldBdt === undefined
+                                                ? NOT_PRODUCED
+                                                : `৳${currentReceipt.repayReceipt.totalYieldBdt.toFixed(2)}`}
                                         </strong>{" "}
-                                        ফি অর্জন করেছে এবং জামানত আনলক হয়ে পরবর্তী ঋণসীমা ১৫% বৃদ্ধি পেয়েছে।
+                                        ফি অর্জন করেছে এবং জামানত আনলক হয়েছে।
                                     </>
                                 ) : (
                                     <>
                                         ৳{dailyInstallmentBdt.toFixed(2)} collected daily over {displayedTenor} days. Backing shops earned{" "}
                                         <strong className="kf-tabular">
-                                            ৳{(liveReceipt?.repayReceipt?.totalYieldBdt ?? ((grossRepayment * 0.01 * displayedTenor) / 365)).toFixed(2)}
+                                            {currentReceipt?.repayReceipt?.totalYieldBdt === undefined
+                                                ? NOT_PRODUCED
+                                                : `৳${currentReceipt.repayReceipt.totalYieldBdt.toFixed(2)}`}
                                         </strong>{" "}
-                                        in fees, unlocking collateral and raising Rahim Store&apos;s next credit limit by 15%.
+                                        in fees, and collateral was released.
                                     </>
                                 )}
                             </p>
-                            {liveReceipt?.repayReceipt?.explorerUrl && liveReceipt.repayReceipt.txHash && (
+                            {currentReceipt?.repayReceipt?.explorerUrl && currentReceipt.repayReceipt.txHash && (
                                 <a
-                                    href={liveReceipt.repayReceipt.explorerUrl}
+                                    href={currentReceipt.repayReceipt.explorerUrl}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="kf-explorer-link"
                                 >
                                     <span className="kf-tabular">
-                                        Repay Tx {liveReceipt.repayReceipt.txHash.slice(0, 12)}…
-                                        {liveReceipt.repayReceipt.txHash.slice(-6)}
+                                        Repay Tx {currentReceipt.repayReceipt.txHash.slice(0, 12)}…
+                                        {currentReceipt.repayReceipt.txHash.slice(-6)}
                                     </span>
                                     <span className="kf-explorer-cta">
                                         View repay receipt <Icon name="arrowUpRight" size={14} />
@@ -1605,7 +1610,9 @@ export function CommandCenterScreen({
                                         setIsAppealing(true);
                                         await onSubmitAppeal({
                                             facilityId: activeFacilityId,
-                                            borrowerAgentId: "AGT-01",
+                                            borrowerAgentId:
+                                                currentReceipt?.borrowerAgentId ??
+                                                active.merchant.agentId,
                                             blockReason:
                                                 currentReceipt?.interceptReason ||
                                                 active.alert?.ruleRef ||

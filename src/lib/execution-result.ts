@@ -459,6 +459,8 @@ export interface LiveChainReceipt {
   /** Set by the page for custom requests; absent for preset scenarios. */
   isCustomLive?: boolean;
   customText?: string;
+  /** Borrower intent this receipt was produced for (preset persona or custom request). */
+  borrowerAgentId?: string;
   supplierName?: string;
   rawOcrText?: string;
   perceptionSource?: string;

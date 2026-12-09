@@ -1,0 +1,12 @@
+{
+  "name": "kendrafi-aa-worker",
+  "private": true,
+  "type": "module",
+  "description": "Single serialized ERC-4337 relayer worker (Lead 1). Runs only on the Linux worker host.",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "viem": "2.58.10"
+  }
+}

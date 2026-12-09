@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/aa/**/*.test.ts"],
+    globalSetup: ["tests/aa/global-setup.ts"],
     testTimeout: 30000,
   },
 });

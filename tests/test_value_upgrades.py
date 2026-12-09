@@ -135,8 +135,11 @@ def test_mfs_webhook_idempotency(tmp_path, monkeypatch):
             r1 = client.post("/api/kendra/mfs-webhook", json=payload, headers=headers)
             assert r1.status_code == 200
             d1 = r1.json()
-            assert d1["webhook_status"] == "MFS_SWEEP_RECONCILED"
-            assert d1["status"] == "REPAID_AND_YIELD_DISTRIBUTED"
+            # Two ledgers: MFS credit -> OFFCHAIN_PAID, then chain repayment (offline simulation here) -> REPAID.
+            assert d1["webhook_status"] == "MFS_RECEIPT_CREDITED"
+            assert d1["offchain_status"] == "OFFCHAIN_PAID"
+            assert d1["status"] == "REPAID"
+            assert d1["onchain_tx"]["tx_mode"] == "OFFLINE_SIMULATION"
             assert d1["provider"] == "BKASH"
 
             r2 = client.post("/api/kendra/mfs-webhook", json=payload, headers=headers)

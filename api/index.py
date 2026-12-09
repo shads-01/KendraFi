@@ -34,8 +34,8 @@ from api.core.schemas import (
     MerchantAppealRequest,
     EndorseAppealRequest,
 )
+from api.core.mfs_provider import SimulatedMFSProvider
 from api.core.mfs_security import (
-    verify_mfs_provider_signature,
     build_mfs_canonical_message,
     get_mfs_provider_secret,
 )
@@ -164,6 +164,7 @@ async def persistence_exception_handler(request: Request, exc: PersistenceError)
     )
 
 runner = SyndicateFSMRunner()
+mfs_provider = SimulatedMFSProvider()  # explicitly simulated until real provider credentials exist
 
 
 # ==============================================================================
@@ -343,13 +344,13 @@ async def ingest_mfs_repayment_webhook(
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
 
-    sig_valid, sig_err = verify_mfs_provider_signature(
-        provider=payload.provider,
-        provider_tx_id=payload.provider_tx_id,
-        facility_id=payload.facility_id,
-        amount_bdt=payload.amount_bdt,
-        signature=x_mfs_signature,
-        timestamp=x_mfs_timestamp,
+    sig_valid, sig_err = mfs_provider.verify_receipt(
+        payload.provider,
+        payload.provider_tx_id,
+        payload.facility_id,
+        payload.amount_bdt,
+        x_mfs_signature,
+        x_mfs_timestamp,
     )
     if not sig_valid:
         raise HTTPException(
@@ -384,45 +385,33 @@ async def ingest_mfs_repayment_webhook(
             "ledger": ledger_row,
         }
 
-    if ledger_row.get("status") == "REPAID":
+    if ledger_row.get("status") == "OFFCHAIN_PAID":
+        # Two ledgers: the MFS credit is durable; the chain repayment is submitted (or reconciled) once.
         sweep_res = runner.run_repayment_sweep(
             facility_id=payload.facility_id,
-            amount_bdt=float(ledger_row.get("paid_bdt", payload.amount_bdt)),
+            amount_bdt=float(ledger_row["paid_bdt"]),
             from_mfs_webhook=True,
         )
         return {
-            "webhook_status": "MFS_SWEEP_RECONCILED",
+            "webhook_status": "MFS_RECEIPT_CREDITED",
+            "offchain_status": "OFFCHAIN_PAID",
             "provider": payload.provider,
             "provider_tx_id": payload.provider_tx_id,
             "msisdn_masked": payload.msisdn_masked,
-            "ledger": ledger_row,
+            "simulated_provider": mfs_provider.simulated,
             **sweep_res,
         }
 
     return {
         "webhook_status": "MFS_INSTALLMENT_RECORDED",
-        "status": "PARTIALLY_PAID",
+        "status": ledger_row["status"],
         "provider": payload.provider,
         "provider_tx_id": payload.provider_tx_id,
         "msisdn_masked": payload.msisdn_masked,
+        "simulated_provider": mfs_provider.simulated,
         "facility_id": payload.facility_id,
         "ledger": ledger_row,
     }
-
-
-@app.get("/api/kendra/ledger", dependencies=[Depends(rate_limit("ledger", limit=60, per_seconds=60))])
-async def get_credit_ledger(
-    request: Request,
-    facility_id: Optional[str] = None,
-    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
-    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
-):
-    """Returns persistent loan servicing balances and installment progress."""
-    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
-    if facility_id:
-        row = get_facility_ledger(facility_id)
-        return {"facility": row, "appeals": list_appeals(facility_id=facility_id)}
-    return {"facilities": list_facility_ledgers(limit=25), "appeals": list_appeals(limit=25)}
 
 
 @app.post("/api/kendra/appeal", dependencies=[Depends(rate_limit("appeal", limit=20, per_seconds=60))])

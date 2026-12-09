@@ -648,6 +648,9 @@ def list_facility_ledgers(limit: int = 20) -> List[Dict[str, Any]]:
             conn.close()
 
 
+MFS_PAYABLE_STATUSES = ("ACTIVE", "GRACE_EXTENDED")
+
+
 def process_mfs_payment_atomic(
     provider: str,
     provider_tx_id: str,
@@ -657,7 +660,8 @@ def process_mfs_payment_atomic(
     signature_digest: str,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
-    Atomically deduplicates the incoming MFS webhook AND credits the facility ledger.
+    Atomically deduplicates the incoming MFS webhook AND credits the off-chain facility ledger.
+    Partial receipts keep ACTIVE / GRACE_EXTENDED; the receipt that completes gross sets OFFCHAIN_PAID.
     Rejects unregistered facilities (404), closed/blocked facilities (409),
     borrower mismatches (409), and excess overpayments (400).
     """
@@ -723,7 +727,7 @@ def process_mfs_payment_atomic(
 
             # 3. Lifecycle state machine & borrower binding checks
             fac_status = str(row["status"])
-            if fac_status in ("BLOCKED_ADVERSARIAL", "BAILED_OUT", "REPAID"):
+            if fac_status not in MFS_PAYABLE_STATUSES:
                 conn.execute("ROLLBACK")
                 raise FacilityConflictError(
                     f"FACILITY_NOT_PAYABLE: Facility '{facility_id}' has status '{fac_status}' and cannot accept MFS payments.",
@@ -759,20 +763,18 @@ def process_mfs_payment_atomic(
                 (dedupe_key, clean_provider, clean_tx, facility_id, clean_borrower, float(amount_bdt), signature_digest, now),
             )
 
-            tenor_days = int(row["tenor_days"]) if "tenor_days" in row.keys() else 30
             new_paid = round(paid_so_far + float(amount_bdt), 2)
             new_count = int(row["installments_count"]) + 1
-            is_repaid = new_paid + 0.01 >= gross
-            new_status = "REPAID" if is_repaid else "PARTIALLY_PAID"
-            total_yield = round((min(new_paid, gross) * 0.01 * max(1, tenor_days)) / 365.0, 2)
+            # Off-chain credit only: full receipt -> OFFCHAIN_PAID; REPAID needs confirmed chain evidence.
+            new_status = "OFFCHAIN_PAID" if new_paid + 0.01 >= gross else fac_status
 
             conn.execute(
                 """
                 UPDATE facility_ledger
-                SET paid_bdt = ?, installments_count = ?, status = ?, yield_distributed_bdt = ?, updated_at = ?
+                SET paid_bdt = ?, installments_count = ?, status = ?, updated_at = ?
                 WHERE facility_id = ?
                 """,
-                (new_paid, new_count, new_status, total_yield, now, facility_id),
+                (new_paid, new_count, new_status, now, facility_id),
             )
             conn.execute("COMMIT")
             updated = conn.execute(
@@ -843,7 +845,7 @@ def create_or_update_appeal(
 
             if fac_row is not None:
                 fac_status = str(fac_row["status"])
-                if fac_status in ("ACTIVE", "PARTIALLY_PAID", "REPAID", "BAILED_OUT"):
+                if fac_status in ("ACTIVE", "GRACE_EXTENDED", "OFFCHAIN_PAID", "REPAID", "CHAIN_SETTLEMENT_PENDING"):
                     conn.execute("ROLLBACK")
                     raise FacilityConflictError(
                         f"FACILITY_NOT_HELD_OR_BLOCKED: Facility '{facility_id}' has status '{fac_status}' and cannot be appealed.",

@@ -1,0 +1,95 @@
+{
+  "version": "1.0",
+  "fixtureOnly": true,
+  "FacilityTerms": {
+    "invoiceId": "string",
+    "borrower": "EIP55 address",
+    "supplier": "EIP55 address",
+    "funder": "EIP55 address",
+    "principal": "integer test-token minor units",
+    "grossRepayment": "integer test-token minor units",
+    "tenorDays": "integer 1..180",
+    "peerYieldAprBps": "integer >= 0",
+    "deadline": "epoch seconds",
+    "guarantors": "exactly 3 EIP55 addresses",
+    "guarantorStakes": "exactly 3 integer test-token minor-unit amounts",
+    "riskReportHash": "0x + 64 hex",
+    "zkProofHash": "0x + 64 hex",
+    "modelVersion": "0x + 64 hex"
+  },
+  "AgentPolicy": {
+    "agent_id": "AGT-01..AGT-05",
+    "account_address": "EIP55 address",
+    "session_address": "EIP55 address",
+    "max_alpha_bps": "integer 0..4000",
+    "min_yield_apr_bps": "integer >= 0",
+    "max_cv": "number >= 0",
+    "max_subsidy_bdt": "number >= 0",
+    "expiry": "epoch seconds"
+  },
+  "AgentBid": {
+    "facility_id": "string",
+    "agent_id": "AGT-01..AGT-05",
+    "round_num": "integer 1..3",
+    "action": "BID | ABSTAIN | ACCEPT | REJECT",
+    "alpha": "number 0..0.40",
+    "min_yield_apr_bps": "integer >= 0",
+    "expected_cash_utility_bdt": "number",
+    "authorized_subsidy_bdt": "number >= 0",
+    "terms_hash": "0x + 64 hex or null",
+    "signature": "hex signature or null",
+    "expires_at": "epoch seconds"
+  },
+  "UtilityBreakdown": {
+    "cash_yield_bdt": "number",
+    "expected_loss_bdt": "number",
+    "volatility_cost_bdt": "number",
+    "enforceable_benefit_bdt": "number",
+    "expected_cash_utility_bdt": "number"
+  },
+  "CNPOutcome": {
+    "status": "CLEARED | NO_DEAL",
+    "round_num": "integer 1..3",
+    "clearing_yield_apr_bps": "integer >= 0",
+    "allocations": "map<agent_id, number>",
+    "messages": "CNPWallMessage[]",
+    "votes": "PeerAgentVote[]",
+    "no_deal_reason": "string or null"
+  },
+  "RiskReport": {
+    "borrower_id": "AGT-01..AGT-05",
+    "status": "VERIFIED | INSUFFICIENT_EVIDENCE | SYBIL_WASH_COLLUSION_HOLD",
+    "dscr": "number or null",
+    "gross_repayment_bdt": "number or null",
+    "projected_net_cashflow_bdt": "number or null",
+    "entropy_metrics": "object",
+    "data_root_hex": "0x + 64 hex",
+    "model_version": "string",
+    "evidence_timestamp": "epoch seconds"
+  },
+  "TransactionResult": {
+    "tx_mode": "LIVE_AA_USEROP | LIVE_RPC_BROADCAST | REPLAY_OF_VERIFIED_TESTNET_TX | OFFLINE_SIMULATION | ONCHAIN_ERROR",
+    "status": "CHAIN_SETTLEMENT_PENDING | CHAIN_SETTLEMENT_FAILED | CHAIN_SETTLED | SUCCESS | FAILED",
+    "userOpHash": "0x + 64 hex or null",
+    "tx_hash": "0x + 64 hex or null",
+    "explorer_url": "URL or null",
+    "simulation_id": "string or null",
+    "error": "string or null"
+  },
+  "EscrowExecutionResult": {
+    "facility_id": "string",
+    "status": "string",
+    "fsm_trace": "string[]",
+    "cnp_negotiation_log": "CNPWallMessage[]",
+    "peer_votes": "PeerAgentVote[]",
+    "zk_proof": "ZKCommitmentProof or null",
+    "risk_report": "RiskReport or null",
+    "principal_bdt": "number",
+    "gross_repayment_bdt": "number",
+    "net_supplier_payout_bdt": "number",
+    "capital_stack_bdt": "number",
+    "tx_result": "TransactionResult or null",
+    "ledger": "object or null",
+    "intercept_logs": "ZeroTrustInterceptLog[]"
+  }
+}

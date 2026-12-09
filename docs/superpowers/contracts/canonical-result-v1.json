@@ -1,0 +1,329 @@
+{
+  "fixture_version": "1.0",
+  "fixture_only": true,
+  "facility_id": "INV-FIXTURE-A-001",
+  "status": "SUCCESS",
+  "fsm_trace": [
+    "IDLE_MONITORING",
+    "INTENT_PERCEPTION",
+    "DETERMINISTIC_AUDIT",
+    "SYNDICATE_P2P_NEGOTIATION",
+    "ESCROW_COSIGN_AND_SETTLE"
+  ],
+  "cnp_negotiation_log": [
+    {
+      "round_num": 1,
+      "sender_agent": "AGT-01",
+      "message_type": "CFP_BROADCAST",
+      "proposed_alpha": 1.0,
+      "proposed_yield_apr_bps": 100,
+      "expected_utility_bdt": 0.0,
+      "detail": "Fixture CFP for 45,000 BDT / 30 days."
+    },
+    {
+      "round_num": 1,
+      "sender_agent": "AGT-04",
+      "message_type": "PROVISIONAL_BID",
+      "proposed_alpha": 0.4,
+      "proposed_yield_apr_bps": 100,
+      "expected_utility_bdt": -262.82,
+      "detail": "40% cap accepted under explicit owner subsidy."
+    },
+    {
+      "round_num": 2,
+      "sender_agent": "AGT-02",
+      "message_type": "DEFICIT_REALLOCATION",
+      "proposed_alpha": 0.35,
+      "proposed_yield_apr_bps": 100,
+      "expected_utility_bdt": -230.6,
+      "detail": "35% final fixture allocation."
+    },
+    {
+      "round_num": 2,
+      "sender_agent": "AGT-03",
+      "message_type": "DEFICIT_REALLOCATION",
+      "proposed_alpha": 0.25,
+      "proposed_yield_apr_bps": 100,
+      "expected_utility_bdt": -166.14,
+      "detail": "25% final fixture allocation."
+    },
+    {
+      "round_num": 3,
+      "sender_agent": "AGT-01",
+      "message_type": "QUORUM_LOCKED",
+      "proposed_alpha": 1.0,
+      "proposed_yield_apr_bps": 100,
+      "expected_utility_bdt": 0.0,
+      "detail": "Fixture quorum; not a Nash-equilibrium claim."
+    }
+  ],
+  "peer_votes": [
+    {
+      "agent_id": "AGT-04",
+      "alpha_star": 0.4,
+      "stake_bdt": 18184.93,
+      "decision": "SIGNED_EIP712",
+      "abstention_reason": null,
+      "utility": {
+        "cash_yield_bdt": 14.95,
+        "expected_loss_bdt": 272.77,
+        "volatility_cost_bdt": 5.0,
+        "enforceable_benefit_bdt": 0.0,
+        "expected_cash_utility_bdt": -262.82
+      },
+      "authorized_subsidy_bdt": 400.0
+    },
+    {
+      "agent_id": "AGT-02",
+      "alpha_star": 0.35,
+      "stake_bdt": 15911.82,
+      "decision": "SIGNED_EIP712",
+      "abstention_reason": null,
+      "utility": {
+        "cash_yield_bdt": 13.08,
+        "expected_loss_bdt": 238.68,
+        "volatility_cost_bdt": 5.0,
+        "enforceable_benefit_bdt": 0.0,
+        "expected_cash_utility_bdt": -230.6
+      },
+      "authorized_subsidy_bdt": 400.0
+    },
+    {
+      "agent_id": "AGT-03",
+      "alpha_star": 0.25,
+      "stake_bdt": 11365.58,
+      "decision": "SIGNED_EIP712",
+      "abstention_reason": null,
+      "utility": {
+        "cash_yield_bdt": 9.34,
+        "expected_loss_bdt": 170.48,
+        "volatility_cost_bdt": 5.0,
+        "enforceable_benefit_bdt": 0.0,
+        "expected_cash_utility_bdt": -166.14
+      },
+      "authorized_subsidy_bdt": 400.0
+    },
+    {
+      "agent_id": "AGT-05",
+      "alpha_star": 0.0,
+      "stake_bdt": 0.0,
+      "decision": "ABSTAINED_CV_EXCEEDED",
+      "abstention_reason": "CV=0.634 > 0.55",
+      "utility": {
+        "cash_yield_bdt": 0.0,
+        "expected_loss_bdt": 0.0,
+        "volatility_cost_bdt": 0.0,
+        "enforceable_benefit_bdt": 0.0,
+        "expected_cash_utility_bdt": 0.0
+      },
+      "authorized_subsidy_bdt": 0.0
+    }
+  ],
+  "zk_proof": {
+    "commitment_hex": "021360de825f7295f04f2fc72d71aa143d1285facfa3e42815ec81479b2324ba35",
+    "display_short_hex": "0x021360de...24ba35",
+    "excess_commitment_hex": "030cac3b55ad7846f59cdc77dcb74fbf5059c9f4ee24d6b397b611724ea3774ea9",
+    "bit_range_proofs": [
+      {
+        "bit_index": 0,
+        "commitment_point_hex": "02d9a64bb56157d5f3d217ecf2f1c19bb8af640c451f65e85219e7488522b6240e",
+        "e0_hex": "f84f8d475b6d162f8cdd4bf479dfdb2b0e96b542e97d833ec41ff2e6fdcce9b5",
+        "z0_hex": "6041b80c2ab1850c6953fa20a1d4b390b1765450786b9ac4ebaa16ecf6316dd7",
+        "e1_hex": "0000000000000000000000000000000000000000000000004fbc290fa32a2bcf",
+        "z1_hex": "000000000000000000000000000000000000000000000000c6f511709ce29cfe"
+      },
+      {
+        "bit_index": 1,
+        "commitment_point_hex": "0385346cf9775f135f87c3d87856a7fb5f4d2784e076254f065be690da1a20687b",
+        "e0_hex": "bbd6b2f2b53f8fc611116d42b2956e1c61dfbcaeee6c6fdf0b65361248e0fff1",
+        "z0_hex": "b0dff78f43d50752240e7b7a46bb61f91cc214062d02b5b5fa270faa1fbea896",
+        "e1_hex": "00000000000000000000000000000000000000000000000081e9697487d63459",
+        "z1_hex": "0000000000000000000000000000000000000000000000004d6792890aa21b70"
+      },
+      {
+        "bit_index": 2,
+        "commitment_point_hex": "033ef06335b7de9d87dad3c929a51c89708fa5554d65b2fb24843048dc527c5426",
+        "e0_hex": "000000000000000000000000000000000000000000000000b560991f763b4336",
+        "z0_hex": "000000000000000000000000000000000000000000000000539f4f9f55c1f16f",
+        "e1_hex": "c04b8e733bdc347e9d39244e7e7a8dbc9ca98df828de596bc68e3aba70902a27",
+        "z1_hex": "61e33fc1fd4c463596d958653a395e246044e16a890ab7d4dfbacd9a6259d7fe"
+      },
+      {
+        "bit_index": 3,
+        "commitment_point_hex": "03994c1886d1e26b069b4d82bdf4766e9aa782f7f6728849398940a1236b4e2c4f",
+        "e0_hex": "0000000000000000000000000000000000000000000000002724ac53270a8308",
+        "z0_hex": "0000000000000000000000000000000000000000000000002cb071205ed8bf9f",
+        "e1_hex": "d0b24b54ffc1d55eafba6c48e2d79442e886786899ff1a1eef7ae53ee9ecf63f",
+        "z1_hex": "0125651a14b4af843ba392c4dad5c11d9a4aeece782a04f80105c3b4e0105a2c"
+      },
+      {
+        "bit_index": 4,
+        "commitment_point_hex": "03b774a41aa6feaf2682fab6c229ece07d37d0672d9eb9b769fcbbe9815d1a6189",
+        "e0_hex": "000000000000000000000000000000000000000000000000d6edb1aa774f630f",
+        "z0_hex": "0000000000000000000000000000000000000000000000002ecbc1b6fb7aed18",
+        "e1_hex": "469d38a64f63d4f8bc256849de2eadb628f51b4180d1713ba20fd6bca1e4b4f3",
+        "z1_hex": "dd7e9335d2dd3e6dd86d1f1aedd250ba0b9430779cb3a3e4e0d66f0921b08e0f"
+      },
+      {
+        "bit_index": 5,
+        "commitment_point_hex": "0286bd8df50e2c38ca5e2a076cc0afd963680117b50c7a1fb36d1c016ef9188491",
+        "e0_hex": "32dacb4fd0353ca9a8ce5c956c8f1e2a960a6459deba575b73caa930a97ad591",
+        "z0_hex": "5fc8071824d8711363f1e62676d5dee03ad29f794deed8472d845dea6261c91e",
+        "e1_hex": "000000000000000000000000000000000000000000000000b101729fab3c5e83",
+        "z1_hex": "00000000000000000000000000000000000000000000000096cddb19d769f974"
+      },
+      {
+        "bit_index": 6,
+        "commitment_point_hex": "03eac540d81fc9045479ab046a73553f77f6c922eb2e904fff8748b26fc6588d6d",
+        "e0_hex": "00000000000000000000000000000000000000000000000038e37921482cee61",
+        "z0_hex": "000000000000000000000000000000000000000000000000cbe7930344f8c533",
+        "e1_hex": "ccabc0138842cbf66492ecec1e9e344f65d532619f4fba5dfef3f63b687d4aab",
+        "z1_hex": "2014cf6881d89e3ab8823e5e6dcb32063c37c54fb93ed7ce7d4edd9cc332d560"
+      },
+      {
+        "bit_index": 7,
+        "commitment_point_hex": "02dd1ef896db022c7e7e135535b1f5d6f45869863528850af85a049484053ca4eb",
+        "e0_hex": "8e51056d0c74d9f7316f68629a0bd5a6d31339d36ea99576552aa27478d5fe02",
+        "z0_hex": "9f5a99936795514c161cd9023d937bb035b361072b0f9d2eec6970cf0ada3869",
+        "e1_hex": "000000000000000000000000000000000000000000000000cba6cfd2e5c6af36",
+        "z1_hex": "0000000000000000000000000000000000000000000000002f4f374edca8b599"
+      },
+      {
+        "bit_index": 8,
+        "commitment_point_hex": "03bdb6c9de31cf80d4c61e68e779cb40527f93fe092c120fe25b554be547fe05f8",
+        "e0_hex": "08cc07985aa13350e753faf3097995a3459ca086f1c22794ae56b2e8f34107de",
+        "z0_hex": "73924ecf92f997288a95346070368bc043ff049138fdf0bd36e20112daf98667",
+        "e1_hex": "0000000000000000000000000000000000000000000000006f650f1a5d9d6afe",
+        "z1_hex": "0000000000000000000000000000000000000000000000008ed0de4ed65206e4"
+      },
+      {
+        "bit_index": 9,
+        "commitment_point_hex": "029e24461002d4cde66cc20b9e031ade3f170764d220765f40e1d2dfb97bb12ec0",
+        "e0_hex": "e71935fa0c14223585499c58222c67d66a8cfef3992b5f819114535185eea828",
+        "z0_hex": "5515eb0ff10ae87803029a18d05cd6c20bd3ae315abe8e28785680394f48275c",
+        "e1_hex": "000000000000000000000000000000000000000000000000b5f54c92e6c9efab",
+        "z1_hex": "000000000000000000000000000000000000000000000000f7420efa2e92c942"
+      },
+      {
+        "bit_index": 10,
+        "commitment_point_hex": "030c736858ca8a54ab9b0204919ea03882e15d8d796034b5f529bc3aad7aef3bd2",
+        "e0_hex": "000000000000000000000000000000000000000000000000a67d4a96c4ea6a5d",
+        "z0_hex": "0000000000000000000000000000000000000000000000005ed9f8449acdbc3d",
+        "e1_hex": "2a5edfe75b75f0a43503de97fa5de781b37f8e64b48da66225be3f3ff5abe558",
+        "z1_hex": "acf3cc004c02e64082690972768d07dc9f9a0d9bbe919c855646634d49161c3c"
+      },
+      {
+        "bit_index": 11,
+        "commitment_point_hex": "03c2460b73517fa8aa90b5f86f25bd0d8c4217653f9826c9a2d94710a17e30d5e9",
+        "e0_hex": "0000000000000000000000000000000000000000000000003d7222ebe44c24b4",
+        "z0_hex": "00000000000000000000000000000000000000000000000024988248fa16f1bd",
+        "e1_hex": "67449118af2a1acbdb042af27684fdeabfe7d02c097e85f03c21724e78d759b3",
+        "z1_hex": "3e1b95f31fb84089f02f2bfc7985e8121334d7f63ca2972824a7af70fd990912"
+      },
+      {
+        "bit_index": 12,
+        "commitment_point_hex": "02c7dc5cdf9f2912998cd271e1fa661d887af469d50250d75a8b2e6c7699763a87",
+        "e0_hex": "c6a58fbfe6e06d803046735da964e6daddee38bd5fc9be7ad4e088be12909fc5",
+        "z0_hex": "0bb8c0184817990a22337cad8cc5c0375e1a845323f2bd097f69106a7b0eecdb",
+        "e1_hex": "000000000000000000000000000000000000000000000000cc6d72f5acd0fb9b",
+        "z1_hex": "000000000000000000000000000000000000000000000000da4bff238590bd87"
+      },
+      {
+        "bit_index": 13,
+        "commitment_point_hex": "0295fe4bb3cca46e3cf310cf84473540d46744c556f55bf9aa21dfb042c29d1cb0",
+        "e0_hex": "8a91c0ac6ebd08db40a598025fddb7d69e1b3441345f6f190599553c8a989e03",
+        "z0_hex": "b0034a3a0919ff0f41a0056e93ea3befc27006f596cdc0ab7438a85bb5fd0050",
+        "e1_hex": "000000000000000000000000000000000000000000000000d16399b0f74b9b59",
+        "z1_hex": "00000000000000000000000000000000000000000000000051a5e9372bd20f00"
+      },
+      {
+        "bit_index": 14,
+        "commitment_point_hex": "029f74767ef5f73e791d5ecf0dc1b2ee69d306bdee39acb9ab9515995df35c751a",
+        "e0_hex": "0000000000000000000000000000000000000000000000009e2a3386ceab7da1",
+        "z0_hex": "000000000000000000000000000000000000000000000000a759f0f2bd826eb7",
+        "e1_hex": "9bc9f3ed6367547f97ab21af0d7b0223bcfa9cacf40a3a0b3c10e451e797d406",
+        "z1_hex": "dc0ba92cb0cc653c0b4e1fed8f669f05908bf177c158114835f30035f2fce436"
+      },
+      {
+        "bit_index": 15,
+        "commitment_point_hex": "035ac7c4f37242c6599f18e2213855366c763f58fcf6de05c2a9a7deb537e5ad66",
+        "e0_hex": "9e0aa6c91a798adb31589c4812d9c8889b00b3b7f8c25af2f19cba9f9ff875f7",
+        "z0_hex": "fa2d09ddd8a1883331894cafe52169083577fa003ba1cad190e8c37d56251b03",
+        "e1_hex": "0000000000000000000000000000000000000000000000004491e4ef9081530f",
+        "z1_hex": "00000000000000000000000000000000000000000000000090e840191dcb9b73"
+      }
+    ],
+    "psi_supplier_hmac_hex": "e3670bcd09642d369422347e0c1c2985cb9a7cd8414bc65429c6bf4463dea779",
+    "dscr_verified_ge_125": true,
+    "supplier_kyb_verified": true,
+    "collusion_entropy_pass": true,
+    "fate_survival_prob_p": 0.985
+  },
+  "risk_report": {
+    "borrower_id": "AGT-01",
+    "status": "VERIFIED",
+    "dscr": 1.68,
+    "gross_repayment_bdt": 45462.33,
+    "projected_net_cashflow_bdt": 76378.7,
+    "entropy_metrics": {
+      "h_st": 1.12,
+      "circular_wash_ratio": 0.0
+    },
+    "data_root_hex": "0xabababababababababababababababababababababababababababababababab",
+    "model_version": "risk/1.0-fixture",
+    "evidence_timestamp": 1796688000
+  },
+  "principal_bdt": 45000.0,
+  "gross_repayment_bdt": 45462.33,
+  "net_supplier_payout_bdt": 44325.0,
+  "capital_stack_bdt": 90462.33,
+  "tx_result": {
+    "tx_mode": "OFFLINE_SIMULATION",
+    "status": "SUCCESS",
+    "userOpHash": null,
+    "tx_hash": null,
+    "explorer_url": null,
+    "simulation_id": "SIM-FIXTURE-A-001",
+    "error": null,
+    "signer_proofs": [
+      {
+        "agent_id": "AGT-01",
+        "name": "AGT-01 Fixture",
+        "role": "BorrowerIntent",
+        "address": "0x1111111111111111111111111111111111111111",
+        "signature": "0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+      },
+      {
+        "agent_id": "AGT-04",
+        "name": "AGT-04 Fixture",
+        "role": "GuaranteeStake",
+        "address": "0x2222222222222222222222222222222222222222",
+        "signature": "0x2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222"
+      },
+      {
+        "agent_id": "AGT-02",
+        "name": "AGT-02 Fixture",
+        "role": "GuaranteeStake",
+        "address": "0x3333333333333333333333333333333333333333",
+        "signature": "0x3333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333"
+      },
+      {
+        "agent_id": "AGT-03",
+        "name": "AGT-03 Fixture",
+        "role": "GuaranteeStake",
+        "address": "0x4444444444444444444444444444444444444444",
+        "signature": "0x4444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444"
+      }
+    ]
+  },
+  "ledger": {
+    "facility_id": "INV-FIXTURE-A-001",
+    "status": "ACTIVE",
+    "tenor_days": 30,
+    "gross_repayment_bdt": 45462.33,
+    "paid_bdt": 0.0,
+    "remaining_bdt": 45462.33,
+    "collateral_unlocked": false
+  },
+  "intercept_logs": []
+}

@@ -1,10 +1,10 @@
 {
-  "fixture_version": "1.0",
+  "fixture_version": "1.1",
   "fixture_only": true,
   "facility_id": "INV-FIXTURE-CUSTOM-25K-15D",
-  "status": "SUCCESS",
+  "status": "ACTIVE",
   "fsm_trace": ["IDLE_MONITORING", "INTENT_PERCEPTION", "DETERMINISTIC_AUDIT", "SYNDICATE_P2P_NEGOTIATION", "ESCROW_COSIGN_AND_SETTLE"],
-  "cnp_negotiation_log": [{"round_num": 3, "sender_agent": "AGT-01", "message_type": "QUORUM_LOCKED", "proposed_alpha": 1.0, "proposed_yield_apr_bps": 100, "expected_utility_bdt": -100.0, "detail": "Custom 25,000 BDT / 15-day fixture quorum; owner-subsidized."}],
+  "cnp_negotiation_log": [{"round_num": 3, "sender_agent": "AGT-01", "message_type": "QUORUM_LOCKED", "proposed_alpha": 1.0, "proposed_yield_apr_bps": 100, "expected_cash_utility_bdt": -100.0, "detail": "Custom 25,000 BDT / 15-day fixture quorum; owner-subsidized."}],
   "peer_votes": [
     {"agent_id": "AGT-04", "alpha_star": 0.4, "stake_bdt": 10113.70, "decision": "SIGNED_EIP712", "abstention_reason": null, "utility": {"cash_yield_bdt": 4.16, "expected_loss_bdt": 151.71, "volatility_cost_bdt": 5.0, "enforceable_benefit_bdt": 0.0, "expected_cash_utility_bdt": -152.55}, "authorized_subsidy_bdt": 200.0},
     {"agent_id": "AGT-02", "alpha_star": 0.35, "stake_bdt": 8849.49, "decision": "SIGNED_EIP712", "abstention_reason": null, "utility": {"cash_yield_bdt": 3.64, "expected_loss_bdt": 132.74, "volatility_cost_bdt": 5.0, "enforceable_benefit_bdt": 0.0, "expected_cash_utility_bdt": -134.10}, "authorized_subsidy_bdt": 200.0},
@@ -16,7 +16,7 @@
   "gross_repayment_bdt": 25284.26,
   "net_supplier_payout_bdt": 24625.0,
   "capital_stack_bdt": 50284.26,
-  "tx_result": {"tx_mode": "OFFLINE_SIMULATION", "status": "SUCCESS", "userOpHash": null, "tx_hash": null, "explorer_url": null, "simulation_id": "SIM-CUSTOM-25K-15D", "error": null},
+  "tx_result": {"tx_mode": "OFFLINE_SIMULATION", "status": "OFFLINE_SIMULATED", "userOpHash": null, "tx_hash": null, "explorer_url": null, "simulation_id": "SIM-CUSTOM-25K-15D", "error": null},
   "ledger": {"facility_id": "INV-FIXTURE-CUSTOM-25K-15D", "status": "ACTIVE", "tenor_days": 15, "gross_repayment_bdt": 25284.26, "paid_bdt": 0.0, "remaining_bdt": 25284.26, "collateral_unlocked": false},
   "intercept_logs": []
 }

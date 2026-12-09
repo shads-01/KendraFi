@@ -1,8 +1,8 @@
 {
-  "fixture_version": "1.0",
+  "fixture_version": "1.1",
   "fixture_only": true,
   "facility_id": "INV-FIXTURE-A-001",
-  "status": "SUCCESS",
+  "status": "ACTIVE",
   "fsm_trace": [
     "IDLE_MONITORING",
     "INTENT_PERCEPTION",
@@ -17,7 +17,7 @@
       "message_type": "CFP_BROADCAST",
       "proposed_alpha": 1.0,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": 0.0,
+      "expected_cash_utility_bdt": 0.0,
       "detail": "Fixture CFP for 45,000 BDT / 30 days."
     },
     {
@@ -26,7 +26,7 @@
       "message_type": "PROVISIONAL_BID",
       "proposed_alpha": 0.4,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": -262.82,
+      "expected_cash_utility_bdt": -262.82,
       "detail": "40% cap accepted under explicit owner subsidy."
     },
     {
@@ -35,7 +35,7 @@
       "message_type": "DEFICIT_REALLOCATION",
       "proposed_alpha": 0.35,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": -230.6,
+      "expected_cash_utility_bdt": -230.6,
       "detail": "35% final fixture allocation."
     },
     {
@@ -44,7 +44,7 @@
       "message_type": "DEFICIT_REALLOCATION",
       "proposed_alpha": 0.25,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": -166.14,
+      "expected_cash_utility_bdt": -166.14,
       "detail": "25% final fixture allocation."
     },
     {
@@ -53,7 +53,7 @@
       "message_type": "QUORUM_LOCKED",
       "proposed_alpha": 1.0,
       "proposed_yield_apr_bps": 100,
-      "expected_utility_bdt": 0.0,
+      "expected_cash_utility_bdt": 0.0,
       "detail": "Fixture quorum; not a Nash-equilibrium claim."
     }
   ],
@@ -279,7 +279,7 @@
   "capital_stack_bdt": 90462.33,
   "tx_result": {
     "tx_mode": "OFFLINE_SIMULATION",
-    "status": "SUCCESS",
+    "status": "OFFLINE_SIMULATED",
     "userOpHash": null,
     "tx_hash": null,
     "explorer_url": null,

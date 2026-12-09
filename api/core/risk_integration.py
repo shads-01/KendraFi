@@ -14,7 +14,7 @@ import json
 from typing import Any, Dict, List
 
 from api.core.risk_engine import compute_utility_breakdown, money
-from api.core.risk_models import UtilityBreakdown
+from api.core.risk_models import RiskReport, UtilityBreakdown
 
 TOKEN_DECIMALS = 18  # BDTc minor units (contract pack v1.1)
 
@@ -80,3 +80,41 @@ def peer_utility_row(
 def peer_utility_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Convenience for a whole vote table; each row must carry the peer_utility_row kwargs."""
     return [peer_utility_row(**row) for row in rows]
+
+
+def risk_report_row(report: RiskReport) -> Dict[str, Any]:
+    """RiskReport -> interface-v1.json#RiskReport dict for the API envelope."""
+    return report.model_dump()
+
+
+def blocked_result(report: RiskReport, facility_id: str, principal_bdt: float = 45000.0) -> Dict[str, Any]:
+    """
+    Hold envelope for INSUFFICIENT_EVIDENCE / SYBIL_WASH_COLLUSION_HOLD.
+
+    Deliberately empty: no CNP messages, no peer votes, no ZK proof, no transaction, no
+    repayment obligation, no collateral release. A hold never creates downstream evidence.
+    """
+    return {
+        "facility_id": facility_id,
+        "status": report.status,
+        "fsm_trace": ["IDLE_MONITORING", "INTENT_PERCEPTION", "DETERMINISTIC_AUDIT", report.status],
+        "cnp_negotiation_log": [],
+        "peer_votes": [],
+        "zk_proof": None,
+        "risk_report": risk_report_row(report),
+        "principal_bdt": float(principal_bdt),
+        "gross_repayment_bdt": 0.0,
+        "net_supplier_payout_bdt": 0.0,
+        "capital_stack_bdt": 0.0,
+        "tx_result": None,
+        "ledger": {"facility_id": facility_id, "status": report.status, "collateral_unlocked": False},
+        "intercept_logs": [
+            {
+                "incident_id": f"risk-hold-{report.borrower_id}",
+                "threat_tier": "TIER-2",
+                "reason": report.status,
+                "payload_digest": report.data_root_hex,
+                "action_taken": "BLOCKED_AND_RECORDED",
+            }
+        ],
+    }

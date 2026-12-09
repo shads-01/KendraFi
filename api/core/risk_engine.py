@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
-from api.core.risk_models import UtilityBreakdown
+from api.core.risk_models import RiskReport, UtilityBreakdown
 from api.core.schemas import PeerAgentVote
 
 
@@ -264,25 +264,39 @@ class DeterministicRiskEngine:
             daily_discount = wash_volume / len(net_flows)
             net_flows = net_flows - daily_discount
 
-        # Compute sample statistics (ddof=1 for unbiased sample standard deviation)
-        mu_net = float(np.mean(net_flows))
-        sigma_net = float(np.std(net_flows, ddof=1)) if len(net_flows) > 1 else 0.0
+        gross_repayment = DeterministicRiskEngine.compute_gross_repayment(principal, tenor_days, borrower_apr)
+        return DeterministicRiskEngine.compute_dscr_from_net_flows(
+            net_flows=net_flows,
+            c_sub=c_sub,
+            gross_repayment=gross_repayment,
+            tenor_days=tenor_days,
+        )
 
-        # Downside 95% one-tailed volatility haircut (z_0.95 = 1.645)
+    @staticmethod
+    def compute_dscr_from_net_flows(
+        net_flows: Any,
+        c_sub: float,
+        gross_repayment: float,
+        tenor_days: int,
+    ) -> Tuple[float, float, float]:
+        """
+        Single ACT/365 DSCR formula on already-reconstructed daily net flows:
+        CF_proj = (mu_net - c_sub) * tenor - 1.645 * sigma_net * sqrt(tenor), DSCR = CF_proj / R_i.
+        """
+        arr = np.asarray(net_flows, dtype=np.float64)
+        if arr.size == 0:
+            raise ValueError("net_flows cannot be empty")
+
+        mu_net = float(np.mean(arr))
+        sigma_net = float(np.std(arr, ddof=1)) if arr.size > 1 else 0.0
+
         z_95 = 1.645
         sqrt_tenor = math.sqrt(tenor_days)
-
-        # Projected Net Cash Flow
         projected_cf = (mu_net - c_sub) * tenor_days - z_95 * sigma_net * sqrt_tenor
         projected_cf_rounded = float(round(projected_cf, 2))
 
-        # Gross Repayment Obligation
-        gross_repayment = DeterministicRiskEngine.compute_gross_repayment(principal, tenor_days, borrower_apr)
-
-        # Exact DSCR
         dscr = float(round(projected_cf / gross_repayment, 4))
-
-        return dscr, gross_repayment, projected_cf_rounded
+        return dscr, float(gross_repayment), projected_cf_rounded
 
     @staticmethod
     def compute_continuation_value(
@@ -536,6 +550,19 @@ class DeterministicRiskEngine:
         if mfs_tx_graph:
             _, _, wash_ratio = DeterministicRiskEngine.filter_circular_wash_transfers(mfs_tx_graph)
 
+        # Fail closed: with no counterparty, timing, or supplier evidence there is nothing to
+        # assess. A merchant is not "healthy" by default (R2).
+        if not mfs_tx_graph and not inflow_series_dict and not supplier_invoices:
+            zero_metrics = {
+                "h_st": 0.0,
+                "h_sup": 0.0,
+                "h_time": 0.0,
+                "h_sender": 0.0,
+                "rho_max": 0.0,
+                "circular_wash_ratio": 0.0,
+            }
+            return False, "INSUFFICIENT_EVIDENCE", zero_metrics
+
         if wash_ratio > RECONCILED_BENCHMARK_CONSTANTS["circular_wash_ratio_max"]:
             metrics = {
                 "h_st": float(round(max(0.15, 0.95 - wash_ratio), 2)),
@@ -725,3 +752,163 @@ class DeterministicRiskEngine:
             "entropy_alert": alert_reason,
             "entropy_metrics": entropy_metrics,
         }
+
+
+# ==============================================================================
+# RISK REPORT: EVIDENCE GATING + PER-BORROWER CASH-FLOW RECONSTRUCTION (R2)
+# ==============================================================================
+
+RISK_MODEL_VERSION = "risk/1.0"
+_SECONDS_PER_DAY = 86400
+
+
+def _evidence_root(flows: List[Dict[str, Any]], graph: List[Dict[str, Any]], invoices: List[Dict[str, Any]]) -> str:
+    """Commitment to the exact evidence used; keccak of sorted-key compact JSON."""
+    from web3 import Web3
+
+    payload = {
+        "flows": [
+            [int(f.get("day_index", i + 1)), float(f.get("net_flow_bdt", 0.0))]
+            for i, f in enumerate(flows)
+        ],
+        "transfers": sorted(
+            [
+                str(t.get("tx_id", "")),
+                str(t.get("receiver_hash", "")).lower(),
+                float(t.get("amount_bdt", 0.0)),
+                int(t.get("timestamp_sec", 0)),
+            ]
+            for t in graph
+        ),
+        "suppliers": sorted([(str(i.get("supplier_id", "")), float(i.get("amount_bdt", 0.0))) for i in invoices]),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "0x" + Web3.keccak(text=canonical).hex().removeprefix("0x")
+
+
+def _touches(tx: Dict[str, Any], wallet: Optional[str]) -> bool:
+    if not wallet:
+        return False
+    w = wallet.lower()
+    return str(tx.get("sender_hash", "")).lower() == w or str(tx.get("receiver_hash", "")).lower() == w
+
+
+def build_risk_report(
+    cashflows: List[Dict[str, Any]],
+    mfs_graph: Optional[List[Dict[str, Any]]] = None,
+    supplier_invoices: Optional[List[Dict[str, Any]]] = None,
+    *,
+    borrower_id: str = "AGT-01",
+    borrower_wallet: Optional[str] = None,
+    principal_bdt: float = 45000.0,
+    tenor_days: int = 30,
+    borrower_apr: float = 0.1250,
+    c_sub: float = 2200.0,
+    now: Optional[int] = None,
+) -> RiskReport:
+    """
+    Builds a RiskReport from explicit evidence (R2).
+
+    Fails closed: missing cash flows, transfers, supplier invoices, borrower wallet, or
+    timestamps returns ``INSUFFICIENT_EVIDENCE`` with ``dscr = None`` — never a healthy default.
+    Wash transfers are attributed per sender/receiver and per day, so another agent's ring
+    cannot discount this borrower's projection. A borrower whose own circular wash exceeds 5%
+    of their transfer volume gets ``SYBIL_WASH_COLLUSION_HOLD`` and no DSCR.
+
+    Entropy is an anomaly flag, not proof of fraud: it can hold a facility, never convict.
+    """
+    flows = [f for f in (cashflows or []) if f.get("net_flow_bdt") is not None]
+    graph = list(mfs_graph or [])
+    invoices = list(supplier_invoices or [])
+    data_root = _evidence_root(flows, graph, invoices)
+
+    flow_ts = [int(f["timestamp_sec"]) for f in flows if f.get("timestamp_sec") is not None]
+    graph_ts = [int(t["timestamp_sec"]) for t in graph if t.get("timestamp_sec") is not None]
+    evidence_ts = int(now if now is not None else max(flow_ts + graph_ts) if (flow_ts or graph_ts) else 0)
+    start_ts = min(flow_ts) if flow_ts else None
+
+    def insufficient() -> RiskReport:
+        return RiskReport(
+            borrower_id=borrower_id,
+            status="INSUFFICIENT_EVIDENCE",
+            dscr=None,
+            gross_repayment_bdt=None,
+            projected_net_cashflow_bdt=None,
+            entropy_metrics={},
+            data_root_hex=data_root,
+            model_version=RISK_MODEL_VERSION,
+            evidence_timestamp=evidence_ts,
+        )
+
+    if not flows or not graph or not invoices or start_ts is None or not borrower_wallet:
+        return insufficient()
+    if any(t.get("timestamp_sec") is None for t in graph):
+        return insufficient()
+
+    # 1. Circular wash filter, then attribute only the borrower's own wash transfers.
+    clean_txs, _, _ = DeterministicRiskEngine.filter_circular_wash_transfers(graph)
+    clean_ids = {id(t) for t in clean_txs}
+    borrower_txs = [t for t in graph if _touches(t, borrower_wallet)]
+    if not borrower_txs:
+        return insufficient()
+    borrower_volume = sum(float(t.get("amount_bdt", 0.0)) for t in borrower_txs)
+    borrower_wash = [t for t in borrower_txs if id(t) not in clean_ids]
+    wash_volume = sum(float(t.get("amount_bdt", 0.0)) for t in borrower_wash)
+    wash_ratio = float(round(wash_volume / borrower_volume, 4)) if borrower_volume > 0 else 0.0
+
+    # 2. Borrower-attributable fake inflows are removed on their own day; anything that
+    # cannot be placed in the observed window fails closed rather than being spread evenly.
+    day_wash: Dict[int, float] = {}
+    for tx in borrower_wash:
+        if str(tx.get("receiver_hash", "")).lower() != borrower_wallet.lower():
+            continue
+        day = (int(tx["timestamp_sec"]) - start_ts) // _SECONDS_PER_DAY + 1
+        if day < 1 or day > len(flows):
+            return insufficient()
+        day_wash[day] = day_wash.get(day, 0.0) + float(tx.get("amount_bdt", 0.0))
+
+    net_flows = []
+    for idx, flow in enumerate(flows):
+        day = int(flow.get("day_index", idx + 1))
+        net_flows.append(float(flow["net_flow_bdt"]) - day_wash.get(day, 0.0))
+
+    gross_repayment = DeterministicRiskEngine.compute_gross_repayment(principal_bdt, tenor_days, borrower_apr)
+    dscr, _, projected = DeterministicRiskEngine.compute_dscr_from_net_flows(
+        net_flows=net_flows,
+        c_sub=c_sub,
+        gross_repayment=gross_repayment,
+        tenor_days=tenor_days,
+    )
+
+    entropy_pass, alert_reason, entropy_metrics = DeterministicRiskEngine.compute_collusion_entropy(
+        mfs_tx_graph=borrower_txs,
+        inflow_series_dict={borrower_id: [float(f.get("inflow_bdt", 0.0)) for f in flows]},
+        supplier_invoices=invoices,
+    )
+
+    if wash_ratio > RECONCILED_BENCHMARK_CONSTANTS["circular_wash_ratio_max"] or alert_reason == "SYBIL_WASH_COLLUSION_HOLD":
+        return RiskReport(
+            borrower_id=borrower_id,
+            status="SYBIL_WASH_COLLUSION_HOLD",
+            dscr=None,
+            gross_repayment_bdt=None,
+            projected_net_cashflow_bdt=None,
+            entropy_metrics={**entropy_metrics, "circular_wash_ratio": max(wash_ratio, entropy_metrics.get("circular_wash_ratio", 0.0))},
+            data_root_hex=data_root,
+            model_version=RISK_MODEL_VERSION,
+            evidence_timestamp=evidence_ts,
+        )
+    if not entropy_pass:
+        return insufficient()
+
+    return RiskReport(
+        borrower_id=borrower_id,
+        status="VERIFIED",
+        dscr=dscr,
+        gross_repayment_bdt=gross_repayment,
+        projected_net_cashflow_bdt=projected,
+        entropy_metrics=entropy_metrics,
+        data_root_hex=data_root,
+        model_version=RISK_MODEL_VERSION,
+        evidence_timestamp=evidence_ts,
+    )

@@ -25,7 +25,9 @@ from ecdsa.ellipticcurve import PointJacobi
 from web3 import Web3
 
 from api.core.perception_sandbox import KNOWN_KYB_SUPPLIERS
+from api.core.risk_models import InsufficientEvidenceError
 from api.core.schemas import BitRangeProof, ZKCommitmentProof
+from api.core.zk_models import ContextBoundZKProof, ZKContext
 
 
 # ==============================================================================
@@ -164,9 +166,13 @@ class Secp256k1PedersenRangeProver:
         projected_cf_v: int,
         solvency_floor_t: int,
         blinding_factor_r: int,
+        transcript_tag: str = "",
     ) -> Tuple[PointJacobi, PointJacobi, List[BitRangeProof]]:
         """
         Generates 16-bit CDS94 Disjunctive OR-Sigma range proof for Delta_v = v - T in [0, 65535].
+
+        ``transcript_tag`` is hashed into every Fiat–Shamir challenge, binding the proof to the
+        facility/data/model/unit context it was created for.
 
         Returns:
             Tuple of (C_i, C_excess, list_of_16_BitRangeProof_models)
@@ -219,7 +225,7 @@ class Secp256k1PedersenRangeProver:
                 r1_pt = sub_points(fast_scalar_mult_h(z1), e1 * p1_pt)
 
                 # Fiat-Shamir challenge hash
-                msg = f"CDS94_BIT_{k}_{c_bk_hex}_{compress_point(r0_pt)}_{compress_point(r1_pt)}".encode("utf-8")
+                msg = f"CDS94_BIT_{transcript_tag}_{k}_{c_bk_hex}_{compress_point(r0_pt)}_{compress_point(r1_pt)}".encode("utf-8")
                 c_hash = hashlib.sha256(msg).digest()
                 e1_bytes = e1.to_bytes(32, "big")
                 e0_bytes = xor_bytes(c_hash, e1_bytes)
@@ -247,7 +253,7 @@ class Secp256k1PedersenRangeProver:
                 r0_pt = sub_points(fast_scalar_mult_h(z0), e0 * c_bk)
 
                 # Fiat-Shamir challenge hash
-                msg = f"CDS94_BIT_{k}_{c_bk_hex}_{compress_point(r0_pt)}_{compress_point(r1_pt)}".encode("utf-8")
+                msg = f"CDS94_BIT_{transcript_tag}_{k}_{c_bk_hex}_{compress_point(r0_pt)}_{compress_point(r1_pt)}".encode("utf-8")
                 c_hash = hashlib.sha256(msg).digest()
                 e0_bytes = e0.to_bytes(32, "big")
                 e1_bytes = xor_bytes(c_hash, e0_bytes)
@@ -273,6 +279,7 @@ class Secp256k1PedersenRangeProver:
         solvency_floor_t: int,
         excess_commitment: PointJacobi,
         bit_proofs: List[BitRangeProof],
+        transcript_tag: str = "",
     ) -> bool:
         """
         Cryptographic verification executed by each peer agent (AGT-02..05):
@@ -315,7 +322,7 @@ class Secp256k1PedersenRangeProver:
             r1_pt = sub_points(fast_scalar_mult_h(z1), e1 * p1_pt)
 
             # Recompute Fiat-Shamir challenge hash
-            msg = f"CDS94_BIT_{k}_{bp.commitment_point_hex}_{compress_point(r0_pt)}_{compress_point(r1_pt)}".encode("utf-8")
+            msg = f"CDS94_BIT_{transcript_tag}_{k}_{bp.commitment_point_hex}_{compress_point(r0_pt)}_{compress_point(r1_pt)}".encode("utf-8")
             c_hash = hashlib.sha256(msg).digest()
 
             # Verify XOR consistency: e0 XOR e1 == SHA256(...)
@@ -454,7 +461,11 @@ def create_zk_solvency_proof(
     collusion_entropy_pass: bool = True,
 ) -> ZKCommitmentProof:
     """
-    Constructs a complete cryptographically verified ZKCommitmentProof Pydantic model.
+    Constructs a ZKCommitmentProof. ``dscr_verified_ge_125`` is set from an actual independent
+    range verification of the generated proof, never asserted by the caller.
+
+    This unbound form is kept for callers that verify with an explicit floor; use
+    ``attest_zk_solvency_proof`` when the proof must be bound to a facility/context.
     """
     if blinding_factor_r is None:
         blinding_factor_r = int.from_bytes(os.urandom(32), "big") % CURVE_ORDER
@@ -480,32 +491,144 @@ def create_zk_solvency_proof(
     psi_token = compute_psi_supplier_token(supplier_wallet)
     is_supplier_kyb = verify_psi_supplier_token(psi_token, supplier_wallet)
 
-    # 3. Assemble ZKCommitmentProof model
-    proof = ZKCommitmentProof(
+    # 3. Independent verification decides the DSCR flag (RULE 1: never asserted)
+    range_verified = Secp256k1PedersenRangeProver.verify_non_negative_16bit(
+        commitment_c=c_i,
+        solvency_floor_t=solvency_floor_t,
+        excess_commitment=c_excess,
+        bit_proofs=bit_proofs,
+    )
+
+    return ZKCommitmentProof(
         commitment_hex=c_i_hex,
         display_short_hex=short_display,
         excess_commitment_hex=c_excess_hex,
         bit_range_proofs=bit_proofs,
         psi_supplier_hmac_hex=psi_token,
-        dscr_verified_ge_125=True,
+        dscr_verified_ge_125=range_verified,
         supplier_kyb_verified=is_supplier_kyb,
         collusion_entropy_pass=collusion_entropy_pass,
         fate_survival_prob_p=fate_survival_prob,
     )
 
-    return proof
+
+def attest_zk_solvency_proof(
+    risk_report: Any,
+    facility_id: str,
+    supplier_wallet: str,
+    unit_scale: int = 1,
+    blinding_factor_r: Optional[int] = None,
+) -> ContextBoundZKProof:
+    """
+    Creates a solvency proof bound to one facility, data root, model version, floor, unit
+    scale, and evidence timestamp (R3).
+
+    The context hash is hashed into every Fiat–Shamir challenge, so the proof only verifies
+    for exactly that context. Raw cash flows stay off-chain: only commitments leave the engine.
+    A report that is not VERIFIED cannot be attested; an excess outside [0, 2^16) is rejected
+    before any proof is created.
+    """
+    if getattr(risk_report, "status", None) != "VERIFIED" or (
+        risk_report.projected_net_cashflow_bdt is None or risk_report.gross_repayment_bdt is None
+    ):
+        raise InsufficientEvidenceError(
+            f"Cannot attest a ZK solvency proof from a {getattr(risk_report, 'status', 'UNKNOWN')} risk report"
+        )
+
+    scale = int(unit_scale)
+    if scale < 1:
+        raise ValueError("unit_scale must be >= 1")
+
+    projected = int(risk_report.projected_net_cashflow_bdt / scale)
+    floor_t = int(round(1.25 * risk_report.gross_repayment_bdt / scale))
+    delta_v = projected - floor_t
+    if delta_v < 0:
+        raise ValueError(
+            f"SOLVENCY_VIOLATION: Projected cash flow {projected} < Required solvency floor {floor_t}"
+        )
+    if delta_v >= (1 << 16):
+        raise ValueError(
+            f"SOLVENCY_RANGE_VIOLATION: Excess cash flow delta_v={delta_v} is not in [0, 65535]; increase unit_scale"
+        )
+
+    context = ZKContext(
+        facility_id=facility_id,
+        borrower_id=risk_report.borrower_id,
+        data_root_hex=risk_report.data_root_hex,
+        model_version=risk_report.model_version,
+        solvency_floor_t=floor_t,
+        unit_scale=scale,
+        evidence_timestamp=risk_report.evidence_timestamp,
+    )
+    tag = context.context_hash()
+
+    if blinding_factor_r is None:
+        blinding_factor_r = int.from_bytes(os.urandom(32), "big") % CURVE_ORDER
+
+    c_i, c_excess, bit_proofs = Secp256k1PedersenRangeProver.prove_non_negative_16bit(
+        projected_cf_v=projected,
+        solvency_floor_t=floor_t,
+        blinding_factor_r=blinding_factor_r,
+        transcript_tag=tag,
+    )
+
+    c_i_hex = compress_point(c_i)
+    psi_token = compute_psi_supplier_token(supplier_wallet)
+    supplier_kyb = verify_psi_supplier_token(psi_token, supplier_wallet)
+
+    # Independent verification of the artifact we just built decides the flags.
+    range_verified = Secp256k1PedersenRangeProver.verify_non_negative_16bit(
+        commitment_c=c_i,
+        solvency_floor_t=floor_t,
+        excess_commitment=c_excess,
+        bit_proofs=bit_proofs,
+        transcript_tag=tag,
+    )
+
+    return ContextBoundZKProof(
+        commitment_hex=c_i_hex,
+        display_short_hex=f"0x{c_i_hex[:8]}...{c_i_hex[-6:]}",
+        excess_commitment_hex=compress_point(c_excess),
+        bit_range_proofs=bit_proofs,
+        psi_supplier_hmac_hex=psi_token,
+        dscr_verified_ge_125=range_verified,
+        supplier_kyb_verified=supplier_kyb,
+        collusion_entropy_pass=risk_report.status == "VERIFIED",
+        fate_survival_prob_p=0.9850,  # CONTEXT.md locked p_1; replaced when a real FATE model lands
+        context_hash_hex=tag,
+        context=context,
+    )
 
 
 def verify_zk_solvency_proof(
-    proof: ZKCommitmentProof,
+    proof: Any,
+    expected_context: Optional[ZKContext] = None,
+    *,
     solvency_floor_t: int = 56828,
     supplier_wallet: Optional[str] = None,
 ) -> bool:
     """
-    Independent cryptographic verification of ZKCommitmentProof by peer agents.
-    Sets verifications strictly from mathematical checks, NEVER blindly trusting asserted booleans.
+    Independent cryptographic verification of a solvency proof.
+
+    With ``expected_context`` the proof must be context-bound, its stored context must hash to
+    the transcript tag, and it must equal the expected context exactly (facility, borrower,
+    data root, model, floor, unit scale, evidence time). Without it, the legacy explicit-floor
+    path is used. Verification flags are recomputed, never read from the proof.
     """
     try:
+        if expected_context is not None:
+            bound = getattr(proof, "context", None)
+            stored_tag = getattr(proof, "context_hash_hex", None)
+            if bound is None or stored_tag is None:
+                return False
+            if bound.context_hash() != stored_tag or bound != expected_context:
+                return False
+            floor_t = expected_context.solvency_floor_t
+            tag = stored_tag
+        else:
+            floor_t = solvency_floor_t
+            tag = ""
+
         # 1. Point decompression
         c_i = decompress_point(proof.commitment_hex)
         c_excess = decompress_point(proof.excess_commitment_hex)
@@ -513,9 +636,10 @@ def verify_zk_solvency_proof(
         # 2. 16-Bit CDS94 range verification and homomorphic curve sum check
         range_valid = Secp256k1PedersenRangeProver.verify_non_negative_16bit(
             commitment_c=c_i,
-            solvency_floor_t=solvency_floor_t,
+            solvency_floor_t=floor_t,
             excess_commitment=c_excess,
             bit_proofs=proof.bit_range_proofs,
+            transcript_tag=tag,
         )
         if not range_valid:
             return False

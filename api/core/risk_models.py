@@ -9,6 +9,10 @@ from typing import Dict, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class InsufficientEvidenceError(Exception):
+    """Raised when a risk/ZK step is asked to act on evidence it cannot trust (fail closed)."""
+
+
 class UtilityBreakdown(BaseModel):
     """Cash economics of one guarantee stake. Mirrors interface-v1.json#UtilityBreakdown."""
 

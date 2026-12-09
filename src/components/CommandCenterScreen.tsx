@@ -2,11 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-    CNP_MESSAGES,
-    EIP712_SIGNERS,
     KENDRA_AGENTS,
     SCENARIOS,
-    ZK_PROOF_SUMMARY,
     type CustomLoanPayload,
     type LiveAppealResult,
     type LiveChainReceipt,
@@ -16,7 +13,8 @@ import {
 } from "../data/kendraData";
 import { Icon } from "./Icons";
 import { SigningMark } from "./SigningMark";
-import { StackedBarChart, type BarRow, type LegendItem } from "./StackedBarChart";
+import { ExecutionEvidencePanel } from "./ExecutionEvidencePanel";
+import { ScenarioStatus, chainModeLabel } from "./ScenarioStatus";
 
 interface CommandCenterScreenProps {
     scenario: ScenarioId;
@@ -78,29 +76,10 @@ export function CommandCenterScreen({
           currentReceipt?.status === "INSUFFICIENT_EVIDENCE" ||
           currentReceipt?.txMode === "ONCHAIN_ERROR"
         : scenario === "blocked";
-    const effectiveTone = isCustomActive
-        ? isLiveBlocked
-            ? "danger"
-            : currentReceipt?.status === "GRACE_EXTENDED"
-                ? "warn"
-                : "valid"
-        : active.tone;
-    const effectiveBadgeLabel = isCustomActive
-        ? isLiveBlocked
-            ? isBn
-                ? "বাতিল (নিরাপত্তা)"
-                : "BLOCKED LIVE"
-            : currentReceipt?.status === "GRACE_EXTENDED"
-                ? "WASH / RELIEF"
-                : isBn
-                    ? "লাইভ অনুমোদিত"
-                    : "LIVE CLEARED"
-        : active.fsmLabel;
-
     const isExecuting = executionStep > 0;
-    const txMode = currentReceipt?.txMode ?? active.settlement.txMode ?? "PREVIEW";
-    const txHash = currentReceipt?.txHash ?? active.settlement.txHash;
-    const explorerUrl = currentReceipt?.explorerUrl ?? active.settlement.explorerUrl;
+    const txMode = currentReceipt?.txMode ?? "PREVIEW";
+    const txHash = currentReceipt?.txHash ?? "";
+    const explorerUrl = currentReceipt?.explorerUrl ?? "";
     const displayedPrincipal = currentReceipt?.principalBdt ?? active.merchant.invoice.principalBdt;
     const displayedTenor = currentReceipt?.tenorDays ?? active.merchant.invoice.tenorDays;
     const displayedSupplier = currentReceipt?.supplierName
@@ -109,36 +88,28 @@ export function CommandCenterScreen({
     const displayedDscrLabel =
         typeof currentReceipt?.dscr === "number"
             ? `${currentReceipt.dscr.toFixed(4)}× (${currentReceipt.dscr >= 1.25 ? "Pass >= 1.25" : "Fail < 1.25"})`
-            : active.merchant.dscrLabel;
+            : "NOT_PRODUCED";
     const displayedRawOcr = currentReceipt?.rawOcrText ?? active.merchant.invoice.rawOcr;
-    const netSupplierPayout =
-        currentReceipt?.netSupplierPayoutBdt ??
-        (isLiveBlocked ? 0 : active.settlement.netSupplierPayoutBdt);
-    const grossRepayment =
-        currentReceipt?.grossRepaymentBdt ??
-        (isLiveBlocked ? 0 : active.settlement.grossRepaymentBdt);
-    const mdrRebate =
-        currentReceipt?.mdrFeeBdt ?? (isLiveBlocked ? 0 : active.settlement.mdrRebateBdt);
-    const displayedSigners =
-        currentReceipt && currentReceipt.signers.length === 4
-            ? currentReceipt.signers.map((s) => ({
-                agentId: s.agentId,
-                name: s.name,
-                stake: s.stake ?? s.role,
-                signature: s.signature,
-            }))
-            : EIP712_SIGNERS;
+    // Money only from the active execution; a pending or failed run shows ৳0.00.
+    const netSupplierPayout = currentReceipt?.netSupplierPayoutBdt ?? 0;
+    const grossRepayment = currentReceipt?.grossRepaymentBdt ?? 0;
+    const mdrRebate = currentReceipt?.mdrFeeBdt ?? 0;
+
+    const voteFor = (agentId: string) =>
+        currentReceipt?.peerVotes.find((vote) => vote.agentId === agentId);
+    const backedPct = currentReceipt
+        ? currentReceipt.peerVotes.reduce((sum, vote) => sum + vote.alphaStar, 0)
+        : null;
+    const signedCount = currentReceipt?.signers.length ?? 0;
 
     // Progressive disclosure & interactive tester states
     const [arenaTab, setArenaTab] = useState<"pentagon" | "cnp" | "zk">("pentagon");
     const [selectedAgentId, setSelectedAgentId] = useState<string>(
         scenario === "blocked" ? "AGT-05" : "AGT-04",
     );
-    const [cnpFilter, setCnpFilter] = useState<"all" | 1 | 2 | 3>("all");
     const [showRawOcr, setShowRawOcr] = useState(false);
     const [showFirewallDetails, setShowFirewallDetails] = useState(false);
     const [showCollateralDetails, setShowCollateralDetails] = useState(false);
-    const [showZkHex, setShowZkHex] = useState(false);
     const [showSigners, setShowSigners] = useState(false);
     const [receiptView, setReceiptView] = useState<"audit" | "shopkeeper">("audit");
     const [customText, setCustomText] = useState(
@@ -157,6 +128,7 @@ export function CommandCenterScreen({
     const activeAppeal = appealsByFacility[activeFacilityId];
     const dailyInstallmentBdt = Number((grossRepayment / Math.max(1, displayedTenor)).toFixed(2));
     const activeLedger = currentReceipt?.ledger;
+    const ledgerTenorDays = activeLedger?.tenor_days ?? displayedTenor;
 
     const downloadShopkeeperVoucher = () => {
         const lines = [
@@ -356,20 +328,35 @@ export function CommandCenterScreen({
             index: 2 as const,
             num: "02",
             title: "Cash-flow check",
-            sub: scenario === "blocked" ? "Stopped · Tampered receipt" : "1.68× coverage verified",
+            sub:
+                currentReceipt && currentReceipt.dscr === null
+                    ? "NOT_PRODUCED"
+                    : currentReceipt
+                        ? `${currentReceipt.dscr!.toFixed(2)}× coverage verified`
+                        : scenario === "blocked"
+                            ? "Stopped · Tampered receipt"
+                            : "1.68× coverage verified",
         },
         {
             index: 3 as const,
             num: "03",
             title: "Peer backing",
-            sub: scenario === "blocked" ? "Not requested (0%)" : "3 shops · 40 / 35 / 25%",
+            sub:
+                currentReceipt
+                    ? `${(backedPct! * 100).toFixed(1)}% covered · ${signedCount} of 4 signed`
+                    : scenario === "blocked"
+                        ? "Not requested (0%)"
+                        : "3 shops · 40 / 35 / 25%",
         },
         {
             index: 4 as const,
             num: "04",
             title: "Supplier payment",
-            sub:
-                scenario === "blocked"
+            sub: currentReceipt
+                ? netSupplierPayout > 0
+                    ? `৳${netSupplierPayout.toLocaleString("en-US", { minimumFractionDigits: 2 })} sent to supplier`
+                    : "NOT_PRODUCED"
+                : scenario === "blocked"
                     ? "Locked · ৳0 paid"
                     : scenario === "bailout"
                         ? "Flood reserve active"
@@ -380,104 +367,7 @@ export function CommandCenterScreen({
     ];
 
     const selectedAgent = KENDRA_AGENTS.find((a) => a.id === selectedAgentId) ?? KENDRA_AGENTS[1];
-
-    const visibleCnp =
-        cnpFilter === "all" ? CNP_MESSAGES : CNP_MESSAGES.filter((msg) => msg.round === cnpFilter);
-
-    const cnpLegend: LegendItem[] = [
-        { label: "Nasrin 40%", color: "#3653A5" },
-        { label: "Fatema", color: "#5271C2" },
-        { label: "Kamal", color: "#7B96D9" },
-        { label: "11.6% Deficit", color: "#C0502B", pattern: "hatch", hatchColor: "#C0502B" },
-    ];
-
-    const cnpRows: BarRow[] = [
-        {
-            id: "cnp-r1",
-            label: "Round 1",
-            totalValueFormatted: "88.4%",
-            segments: [
-                {
-                    id: "r1-nasrin",
-                    label: "Nasrin (40% Cap)",
-                    sharePct: 40.0,
-                    formattedValue: "৳18,184.93 (40%)",
-                    color: "#3653A5",
-                    pattern: "solid",
-                    description: "Initial 51.6% bid bounded to 40.0% session key limit.",
-                },
-                {
-                    id: "r1-fatema",
-                    label: "Fatema (28.2%)",
-                    sharePct: 28.2,
-                    formattedValue: "৳12,820.38 (28.2%)",
-                    color: "#5271C2",
-                    pattern: "solid",
-                    description: "Assortative buffer bid at 0.95% APR reservation yield.",
-                },
-                {
-                    id: "r1-kamal",
-                    label: "Kamal (20.2%)",
-                    sharePct: 20.2,
-                    formattedValue: "৳9,183.39 (20.2%)",
-                    color: "#7B96D9",
-                    pattern: "solid",
-                    description: "Assortative buffer bid at 1.05% APR reservation yield.",
-                },
-                {
-                    id: "r1-deficit",
-                    label: "Uncovered Deficit",
-                    sharePct: 11.6,
-                    formattedValue: "৳5,273.63 (11.6%)",
-                    color: "#C0502B",
-                    pattern: "hatch",
-                    hatchColor: "#C0502B",
-                    description: "11.6% deficit stepped up in round 2 via 100 bps incentive.",
-                },
-            ],
-        },
-        {
-            id: "cnp-r2",
-            label: "Round 2",
-            totalValueFormatted: "100.0%",
-            segments: [
-                {
-                    id: "r2-nasrin",
-                    label: "Nasrin (40.0%)",
-                    sharePct: 40.0,
-                    formattedValue: "৳18,184.93 (40%)",
-                    color: "#3653A5",
-                    pattern: "solid",
-                    description: "Locked at 40.0% max session limit. Expected surplus: +৳169.85.",
-                },
-                {
-                    id: "r2-fatema",
-                    label: "Fatema (35.0%)",
-                    sharePct: 35.0,
-                    formattedValue: "৳15,911.82 (35%)",
-                    color: "#5271C2",
-                    pattern: "solid",
-                    description: "Stepped up from 28.2% to 35.0% to absorb deficit. Expected surplus: +৳64.12.",
-                },
-                {
-                    id: "r2-kamal",
-                    label: "Kamal (25.0%)",
-                    sharePct: 25.0,
-                    formattedValue: "৳11,365.58 (25%)",
-                    color: "#7B96D9",
-                    pattern: "solid",
-                    description: "Stepped up from 20.2% to 25.0% to achieve exact 100% Nash equilibrium. Expected surplus: +৳51.40.",
-                },
-            ],
-        },
-    ];
-
-    const visibleStackedRows =
-        cnpFilter === 1
-            ? [cnpRows[0]]
-            : cnpFilter === 2 || cnpFilter === 3
-                ? [cnpRows[1]]
-                : cnpRows;
+    const selectedVote = voteFor(selectedAgent.id);
 
     return (
         <main className="kf-page" aria-label="Live protocol command center">
@@ -934,7 +824,7 @@ export function CommandCenterScreen({
                             className={arenaTab === "cnp" ? "is-active" : ""}
                             onClick={() => setArenaTab("cnp")}
                         >
-                            Bidding log (9)
+                            Bidding log ({currentReceipt?.cnpLog.length ?? 0})
                         </button>
                         <button
                             type="button"
@@ -1037,15 +927,17 @@ export function CommandCenterScreen({
                                             <span className="kf-pnode-caption">
                                                 <strong>{node.name.split(" ")[0]}</strong>
                                                 <small className="kf-tabular">
-                                                    {scenario === "blocked"
+                                                    {scenario === "blocked" && !currentReceipt
                                                         ? node.id === "AGT-05"
                                                             ? "Blocked"
                                                             : "0%"
-                                                        : node.status === "borrower"
-                                                            ? "Borrower"
-                                                            : node.status === "abstained"
-                                                                ? "Sat out"
-                                                                : `${node.sharePct}%`}
+                                                        : voteFor(node.id)
+                                                            ? `${(voteFor(node.id)!.alphaStar * 100).toFixed(1)}%`
+                                                            : node.status === "borrower"
+                                                                ? "Borrower"
+                                                                : node.status === "abstained"
+                                                                    ? "Sat out"
+                                                                    : `${node.sharePct}%`}
                                                 </small>
                                             </span>
                                         </button>
@@ -1055,8 +947,12 @@ export function CommandCenterScreen({
                                 {/* Central Quorum Hub */}
                                 <div className={`kf-quorum-hub is-${active.tone}`}>
                                     <span className="kf-hub-label">Backed</span>
-                                    <strong className="kf-hub-val kf-tabular">{active.quorum.coveragePct}%</strong>
-                                    <span className="kf-hub-sub">{active.quorum.signedCount}</span>
+                                    <strong className="kf-hub-val kf-tabular">
+                                        {backedPct === null ? `${active.quorum.coveragePct}%` : `${(backedPct * 100).toFixed(1)}%`}
+                                    </strong>
+                                    <span className="kf-hub-sub">
+                                        {currentReceipt ? `${signedCount} of 4 signed` : active.quorum.signedCount}
+                                    </span>
                                 </div>
                             </div>
 
@@ -1070,21 +966,29 @@ export function CommandCenterScreen({
                                         </h3>
                                     </div>
                                     <span
-                                        className={`kf-badge ${selectedAgent.status === "abstained"
-                                            ? "kf-badge--danger"
-                                            : selectedAgent.status === "borrower"
-                                                ? "kf-badge--accent"
-                                                : "kf-badge--valid"
+                                        className={`kf-badge ${selectedVote
+                                            ? selectedVote.stakeBdt === 0
+                                                ? "kf-badge--danger"
+                                                : "kf-badge--accent"
+                                            : selectedAgent.status === "abstained"
+                                                ? "kf-badge--danger"
+                                                : selectedAgent.status === "borrower"
+                                                    ? "kf-badge--accent"
+                                                    : "kf-badge--valid"
                                             }`}
                                     >
-                                        {selectedAgent.status === "borrower"
-                                            ? "Borrower"
-                                            : selectedAgent.status === "abstained"
-                                                ? "Sat out"
-                                                : `${selectedAgent.sharePct}% share`}
+                                        {selectedVote
+                                            ? `${(selectedVote.alphaStar * 100).toFixed(1)}% share`
+                                            : selectedAgent.status === "borrower"
+                                                ? "Borrower"
+                                                : selectedAgent.status === "abstained"
+                                                    ? "Sat out"
+                                                    : `${selectedAgent.sharePct}% share`}
                                     </span>
                                 </div>
-                                <p className="kf-inspector-note">{selectedAgent.note}</p>
+                                <p className="kf-inspector-note">
+                                    {selectedVote?.abstentionReason ?? selectedAgent.note}
+                                </p>
                                 <div className="kf-inspector-metrics">
                                     <div>
                                         <span>Cash reserve</span>
@@ -1095,20 +999,26 @@ export function CommandCenterScreen({
                                     <div>
                                         <span>Amount backed</span>
                                         <strong className="kf-tabular">
-                                            {scenario === "blocked" || selectedAgent.stakeBdt === 0
-                                                ? "৳0.00"
-                                                : `৳${selectedAgent.stakeBdt.toLocaleString()}`}
+                                            {selectedVote
+                                                ? `৳${selectedVote.stakeBdt.toLocaleString("en-US", { minimumFractionDigits: 2 })}`
+                                                : scenario === "blocked" || selectedAgent.stakeBdt === 0
+                                                    ? "৳0.00"
+                                                    : `৳${selectedAgent.stakeBdt.toLocaleString()}`}
                                         </strong>
                                     </div>
                                     <div>
                                         <span>Net return</span>
-                                        <strong
-                                            className={`kf-tabular ${selectedAgent.expectedUtilityBdt < 0 ? "kf-text-danger" : "kf-text-valid"
-                                                }`}
-                                        >
-                                            {selectedAgent.expectedUtilityBdt >= 0 ? "+" : "−"}৳
-                                            {Math.abs(selectedAgent.expectedUtilityBdt).toFixed(2)}
-                                        </strong>
+                                        {selectedVote && selectedVote.expectedCashUtilityBdt === null ? (
+                                            <strong className="kf-tabular">NOT_PRODUCED</strong>
+                                        ) : (
+                                            <strong
+                                                className={`kf-tabular ${(selectedVote?.expectedCashUtilityBdt ?? selectedAgent.expectedUtilityBdt) < 0 ? "kf-text-danger" : "kf-text-valid"
+                                                    }`}
+                                            >
+                                                {(selectedVote?.expectedCashUtilityBdt ?? selectedAgent.expectedUtilityBdt) >= 0 ? "+" : "−"}৳
+                                                {Math.abs(selectedVote?.expectedCashUtilityBdt ?? selectedAgent.expectedUtilityBdt).toFixed(2)}
+                                            </strong>
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -1119,118 +1029,17 @@ export function CommandCenterScreen({
                         <div className="kf-tab-panel">
                             <div className="kf-cnp-toolbar">
                                 <span className="kf-meta-label">3-Round Group Bidding Log</span>
-                                <div className="kf-mini-seg" role="group" aria-label="Filter CNP rounds">
-                                    {(["all", 1, 2, 3] as const).map((r) => (
-                                        <button
-                                            key={r}
-                                            type="button"
-                                            className={cnpFilter === r ? "is-active" : ""}
-                                            onClick={() => setCnpFilter(r)}
-                                        >
-                                            {r === "all" ? "All" : `R${r}`}
-                                        </button>
-                                    ))}
-                                </div>
+                                <span className="kf-badge kf-badge--neutral">
+                                    {currentReceipt?.status ?? (isBn ? "চালু হয়নি" : "Not run")}
+                                </span>
                             </div>
-
-                            {scenario === "blocked" ? (
-                                <div className="kf-empty-callout is-danger">
-                                    <Icon name="shieldAlert" size={18} />
-                                    <div>
-                                        <strong>Stopped before peer bidding</strong>
-                                        <p>
-                                            The tampered receipt was rejected upfront, so neighboring shops were never
-                                            asked to risk their capital.
-                                        </p>
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="kf-cnp-content">
-                                    <div className="kf-cnp-chart-wrap" style={{ marginBottom: "14px" }}>
-                                        <StackedBarChart
-                                            title="Syndicate Clearance"
-                                            subtitle="Contract Net Protocol 3-Round Negotiation"
-                                            legend={cnpLegend}
-                                            rows={visibleStackedRows}
-                                            labelWidth={62}
-                                            compact={true}
-                                        />
-                                    </div>
-                                    <div className="kf-cnp-feed">
-                                        {visibleCnp.map((msg) => (
-                                            <div key={msg.id} className="kf-cnp-item">
-                                                <div className="kf-cnp-item-top">
-                                                    <span className="kf-mono-id">
-                                                        R{msg.round} · {msg.senderName}
-                                                    </span>
-                                                    <span className="kf-tabular kf-cnp-share">{msg.shareLabel}</span>
-                                                </div>
-                                                <p>{msg.summary}</p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
+                            <ExecutionEvidencePanel receipt={currentReceipt} lang={lang} variant="cnp" />
                         </div>
                     )}
 
                     {arenaTab === "zk" && (
                         <div className="kf-tab-panel">
-                            <div className="kf-zk-summary">
-                                <div className="kf-zk-head">
-                                    <span className="kf-meta-label">Private balance verification</span>
-                                    <span className="kf-badge kf-badge--valid">{ZK_PROOF_SUMMARY.provingTimeMs}</span>
-                                </div>
-                                <p className="kf-zk-copy">
-                                    Confirms Rahim Store has{" "}
-                                    <strong className="kf-tabular">
-                                        ৳{ZK_PROOF_SUMMARY.excessDeltaBdt.toLocaleString()}
-                                    </strong>{" "}
-                                    in spare repayment capacity without revealing his private account balance to other
-                                    shopkeepers.
-                                </p>
-
-                                <dl className="kf-kv-list">
-                                    <div>
-                                        <dt>On-time repayment odds</dt>
-                                        <dd className="kf-tabular kf-text-valid">
-                                            {active.quorum.fateSurvivalPct.toFixed(1)}%
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt>Minimum 1.25× cash-flow rule</dt>
-                                        <dd className="kf-tabular">
-                                            {scenario === "blocked" ? "Not run (blocked)" : "Verified"}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt>Proof reference</dt>
-                                        <dd className="kf-tabular">0x0360ff8c...a2f42f</dd>
-                                    </div>
-                                </dl>
-
-                                <button
-                                    type="button"
-                                    className="kf-drawer-toggle"
-                                    aria-expanded={showZkHex}
-                                    onClick={() => setShowZkHex((v) => !v)}
-                                >
-                                    <span>{showZkHex ? "Hide math proof details" : "Show math proof details"}</span>
-                                    <Icon name="chevronDown" size={16} className={showZkHex ? "kf-rot-180" : ""} />
-                                </button>
-
-                                {showZkHex && (
-                                    <div className="kf-bit-list">
-                                        {ZK_PROOF_SUMMARY.sampleBits.map((b) => (
-                                            <div key={b.bit} className="kf-bit-row kf-tabular">
-                                                <span>Bit #{String(b.bit).padStart(2, "0")}</span>
-                                                <code>{b.point}</code>
-                                                <span className="kf-text-valid">Valid</span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
+                            <ExecutionEvidencePanel receipt={currentReceipt} lang={lang} variant="zk" />
                         </div>
                     )}
 
@@ -1318,7 +1127,7 @@ export function CommandCenterScreen({
                                 {isBn ? "যাচাই ও পাইকার পরিশোধ" : "Verification & Supplier Payout"}
                             </h2>
                         </div>
-                        <span className={`kf-badge kf-badge--${effectiveTone}`}>{effectiveBadgeLabel}</span>
+                        <ScenarioStatus receipt={currentReceipt} lang={lang} previewLabel={active.fsmLabel} />
                     </header>
 
                     <div className="kf-segmented kf-segmented--full" role="tablist" aria-label="Receipt detail view">
@@ -1452,24 +1261,17 @@ export function CommandCenterScreen({
                                 <div className="kf-settlement-row">
                                     <span>{isBn ? "চেইন যাচাই মোড" : "Chain verification mode"}</span>
                                     <span
-                                        className={`kf-badge ${txMode === "LIVE_RPC_BROADCAST"
+                                        className={`kf-badge ${txMode === "LIVE_RPC_BROADCAST" || txMode === "LIVE_AA_USEROP"
                                             ? "kf-badge--valid"
                                             : txMode === "ONCHAIN_ERROR"
                                                 ? "kf-badge--danger"
-                                                : txMode === "OFFLINE_SIMULATION"
+                                                : txMode === "OFFLINE_SIMULATION" ||
+                                                    txMode === "REPLAY_OF_VERIFIED_TESTNET_TX"
                                                     ? "kf-badge--warn"
                                                     : "kf-badge--neutral"
                                             }`}
                                     >
-                                        {txMode === "LIVE_RPC_BROADCAST"
-                                            ? "[LIVE RPC BROADCAST]"
-                                            : txMode === "REPLAY_OF_VERIFIED_TESTNET_TX"
-                                                ? "[REPLAY OF VERIFIED TESTNET TX]"
-                                                : txMode === "OFFLINE_SIMULATION"
-                                                    ? "[OFFLINE SIMULATION]"
-                                                    : txMode === "ONCHAIN_ERROR"
-                                                        ? "[ON-CHAIN ERROR]"
-                                                        : "READY"}
+                                        {txMode === "PREVIEW" ? "READY" : chainModeLabel(txMode)}
                                     </span>
                                 </div>
                                 {currentReceipt?.facilityId && (
@@ -1684,12 +1486,12 @@ export function CommandCenterScreen({
                                     {activeLedger.status} · {activeLedger.installments_count} pmt
                                 </span>
                             </div>
-                            {/* 30-Day Repayment Tick Strip */}
+                            {/* Tenor-day Repayment Tick Strip (tenor comes from the facility ledger) */}
                             <div
                                 className="flex items-center gap-[3px] my-2"
-                                aria-label={`${activeLedger.installments_count ?? 0} of 30 daily installments recorded`}
+                                aria-label={`${activeLedger.installments_count ?? 0} of ${ledgerTenorDays} daily installments recorded`}
                             >
-                                {Array.from({ length: 30 }, (_, dayIdx) => {
+                                {Array.from({ length: ledgerTenorDays }, (_, dayIdx) => {
                                     const filled = dayIdx < (activeLedger.installments_count ?? 0);
                                     const isNext = dayIdx === (activeLedger.installments_count ?? 0);
                                     return (
@@ -1880,19 +1682,14 @@ export function CommandCenterScreen({
                                     <button
                                         type="button"
                                         className="kf-btn kf-btn--secondary kf-btn--full kf-btn--ripple"
-                                        disabled={isExecuting || isSweeping || (activeLedger?.remaining_bdt ?? 1) <= 0}
-                                        onClick={() =>
-                                            onRecordMfsInstallment(
-                                                "BKASH",
-                                                dailyInstallmentBdt > 0 ? dailyInstallmentBdt : 1515.41,
-                                            )
-                                        }
+                                        disabled={isExecuting || isSweeping || (activeLedger?.remaining_bdt ?? 0) <= 0}
+                                        onClick={() => onRecordMfsInstallment("BKASH", dailyInstallmentBdt)}
                                     >
                                         <Icon name="bolt" size={15} />
                                         <span>
                                             {isBn
-                                                ? `১ দিনের বিকাশ কিস্তি জমা দিন (৳${(dailyInstallmentBdt || 1515.41).toFixed(2)})`
-                                                : `Record 1 Daily bKash Installment (+৳${(dailyInstallmentBdt || 1515.41).toFixed(2)})`}
+                                                ? `১ দিনের বিকাশ কিস্তি জমা দিন (৳${dailyInstallmentBdt.toFixed(2)})`
+                                                : `Record 1 Daily bKash Installment (+৳${dailyInstallmentBdt.toFixed(2)})`}
                                         </span>
                                     </button>
                                 )}
@@ -2019,45 +1816,33 @@ export function CommandCenterScreen({
                                 <Icon name="lock" size={15} />
                                 <span>
                                     {showSigners ? "Hide" : "Show"} co-signer approvals (
-                                    {isLiveBlocked ? "0 of 5" : "4 of 5"})
+                                    {currentReceipt ? currentReceipt.signers.length : 0} of 4)
                                 </span>
                             </span>
                             <Icon name="chevronDown" size={16} className={showSigners ? "kf-rot-180" : ""} />
                         </button>
                         {showSigners && (
-                            <div className="kf-signer-list">
+                            <>
                                 <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 mb-2">
                                     <SigningMark
                                         variant="tip"
-                                        signed={isLiveBlocked ? 0 : 4}
+                                        signed={currentReceipt?.signers.length ?? 0}
                                         size={135}
                                         label="Tipsahi peer signatures"
                                     />
                                     <SigningMark
                                         variant="tally"
-                                        signed={isLiveBlocked ? 0 : 4}
+                                        signed={currentReceipt?.signers.length ?? 0}
                                         size={46}
                                         label="Khata tally count"
                                     />
                                 </div>
-                                {displayedSigners.map((s) => (
-                                    <div key={s.agentId} className="kf-signer-item">
-                                        <div className="kf-signer-top">
-                                            <strong>
-                                                {s.agentId} · {s.name}
-                                            </strong>
-                                            <span className="kf-tabular">
-                                                {isLiveBlocked ? "Not Signed" : s.stake}
-                                            </span>
-                                        </div>
-                                        <code className="kf-signer-hex">
-                                            {isLiveBlocked
-                                                ? "Halted prior to session-key signing"
-                                                : `${s.signature.slice(0, 26)}…${s.signature.slice(-12)}`}
-                                        </code>
-                                    </div>
-                                ))}
-                            </div>
+                                <ExecutionEvidencePanel
+                                    receipt={currentReceipt}
+                                    lang={lang}
+                                    variant="signatures"
+                                />
+                            </>
                         )}
                     </div>
                 </article>

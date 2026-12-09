@@ -263,6 +263,17 @@ def test_execute_onchain_monsoon_bailout_replay_mode(relayer):
     assert res["bailout_reason"] == "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"
 
 
+def test_monsoon_grace_and_default_offline_modes_never_fake_hashes(relayer):
+    relayer.w3 = Web3(Web3.HTTPProvider("http://127.0.0.1:9999"))
+    grace = relayer.execute_onchain_monsoon_grace("INV-2026-DHAKA-001", Web3.keccak(text="TEST weather attestation"))
+    assert grace["tx_mode"] == "OFFLINE_SIMULATION" and grace["tx_hash"] is None
+    assert grace["extension_days"] == 14
+    default = relayer.execute_onchain_default_liquidation("INV-2026-DHAKA-001")
+    assert default["tx_mode"] == "OFFLINE_SIMULATION" and default["tx_hash"] is None
+    with pytest.raises(ValueError):
+        relayer.execute_onchain_monsoon_grace("INV-2026-DHAKA-001", b"\x00" * 32)
+
+
 def test_execute_onchain_adversarial_log_replay_mode(relayer):
     """Verifies execute_onchain_adversarial_log with checksummed invalid supplier."""
     invoice_id = "INV-2026-DHAKA-001"
@@ -587,7 +598,17 @@ def test_live_anvil_escrow_execution_and_repayment():
         sup_bal = bdtc_contract.functions.balanceOf(supplier).call()
         assert sup_bal == to_bdtc_wei(44325.00)
 
-        # 6. Execute Repayment Sweep Live
+        # 6. Monsoon grace: relayer-only one-shot +14 days on the live facility, collateral stays locked
+        inv_b32 = to_bytes32(invoice_id)
+        due_before = escrow_contract.functions.dueAt(inv_b32).call()
+        res_grace = live_relayer.execute_onchain_monsoon_grace(invoice_id, Web3.keccak(text="TEST-LABELLED weather"))
+        assert res_grace["tx_mode"] == "LIVE_RPC_BROADCAST", res_grace.get("error")
+        assert escrow_contract.functions.dueAt(inv_b32).call() - due_before == 14 * 86400
+        # The removed bailout is never broadcast, even when a live chain is configured.
+        shim = live_relayer.execute_onchain_monsoon_bailout(invoice_id)
+        assert shim["tx_mode"] == "ONCHAIN_ERROR" and shim["tx_hash"] is None
+
+        # 7. Execute Repayment Sweep Live
         res_sweep = live_relayer.execute_onchain_repayment_sweep(
             invoice_id=invoice_id,
             amount_bdt=45462.33,

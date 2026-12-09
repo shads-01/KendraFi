@@ -124,6 +124,7 @@ def evm_env():
 
     return {
         "w3": w3,
+        "tester": tester,
         "deployer": deployer,
         "entrypoint": entrypoint,
         "bdtc": bdtc,
@@ -261,16 +262,61 @@ def test_escrow_reverts_when_guarantor_lacks_real_collateral(evm_env):
         _execute(evm_env, terms, _sign(evm_env, terms, ("AGT-05", "AGT-04", "AGT-02")))
 
 
-def test_bailout_reimburses_funder_from_reserve_and_unlocks_collateral(evm_env):
-    w3, deployer, bdtc, escrow = evm_env["w3"], evm_env["deployer"], evm_env["bdtc"], evm_env["escrow"]
-    escrow.functions.fundBailoutReserve(to_bdtc_wei(100_000)).transact({"from": deployer})
-    terms = _canonical_terms(evm_env, "INV-BAIL-001")
+def _time_travel(env, seconds: int):
+    now = env["w3"].eth.get_block("latest")["timestamp"]
+    env["tester"].time_travel(now + seconds)
+    env["tester"].mine_blocks(1)
+
+
+def test_partial_default_liquidates_outstanding_and_returns_residual(evm_env):
+    deployer, bdtc, escrow = evm_env["deployer"], evm_env["bdtc"], evm_env["escrow"]
+    terms = _canonical_terms(evm_env, "INV-DEFAULT-001")
+    inv, guarantors, stakes = terms["invoiceId"], terms["guarantors"], terms["guarantorStakes"]
     _execute(evm_env, terms, _sign(evm_env, terms))
-    bal_before = bdtc.functions.balanceOf(deployer).call()
-    tx = escrow.functions.triggerBesleyCoateBailout(terms["invoiceId"]).transact({"from": deployer})
-    assert w3.eth.wait_for_transaction_receipt(tx).status == 1
-    assert int(escrow.functions.getFacility(terms["invoiceId"]).call()[7]) == 3
-    assert bdtc.functions.balanceOf(deployer).call() - bal_before == to_bdtc_wei(45000.0)
+    repaid = to_bdtc_wei(15000)
+    escrow.functions.repayFacility(inv, repaid).transact({"from": deployer})
+
+    with pytest.raises(Exception, match="DEFAULT_BEFORE_GRACE_END"):
+        escrow.functions.liquidateDefault(inv).transact({"from": deployer})
+    _time_travel(evm_env, (30 + 3) * 86400 + 10)
+
+    free_before = [escrow.functions.guarantorAvailableCollateral(g).call() for g in guarantors]
+    pool_before = bdtc.functions.balanceOf(deployer).call()
+    escrow.functions.liquidateDefault(inv).transact({"from": deployer})
+
+    gross = terms["grossRepayment"]
+    outstanding = gross - repaid
+    assert bdtc.functions.balanceOf(deployer).call() - pool_before == repaid + outstanding
+    residual = [escrow.functions.guarantorAvailableCollateral(g).call() - f for g, f in zip(guarantors, free_before)]
+    assert sum(residual) == gross - outstanding
+    assert [s_ - r for s_, r in zip(stakes, residual)][:2] == [s_ * outstanding // gross for s_ in stakes[:2]]
+    assert int(escrow.functions.getFacility(inv).call()[7]) == 5  # DEFAULTED
+    with pytest.raises(Exception, match="FACILITY_NOT_ACTIVE"):
+        escrow.functions.liquidateDefault(inv).transact({"from": deployer})
+
+
+def test_monsoon_grace_extends_due_date_once_and_keeps_collateral_locked(evm_env):
+    deployer, escrow = evm_env["deployer"], evm_env["escrow"]
+    terms = _canonical_terms(evm_env, "INV-MONSOON-001")
+    inv = terms["invoiceId"]
+    _execute(evm_env, terms, _sign(evm_env, terms))
+    due = escrow.functions.dueAt(inv).call()
+    attestation = Web3.keccak(text="TEST-LABELLED weather attestation")
+
+    with pytest.raises(Exception, match="ONLY_RELAYER"):
+        escrow.functions.extendMonsoonGrace(inv, attestation).transact({"from": evm_env["entrypoint"]})
+    escrow.functions.extendMonsoonGrace(inv, attestation).transact({"from": deployer})
+    assert escrow.functions.dueAt(inv).call() - due == 14 * 86400
+    assert escrow.functions.weatherAttestationHash(inv).call() == attestation
+    assert sum(escrow.functions.collateralLockedAmounts(inv, i).call() for i in range(3)) == terms["grossRepayment"]
+    with pytest.raises(Exception, match="GRACE_ALREADY_EXTENDED"):
+        escrow.functions.extendMonsoonGrace(inv, attestation).transact({"from": deployer})
+
+
+def test_legacy_bailout_is_not_in_the_abi(evm_env):
+    names = {f.get("name") for f in evm_env["escrow"].abi}
+    assert "triggerBesleyCoateBailout" not in names
+    assert "fundBailoutReserve" not in names
 
 
 # ------------------------------------------------------------------ account and permit

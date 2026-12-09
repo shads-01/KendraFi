@@ -73,6 +73,10 @@ abstract contract ReentrancyGuard {
  *    from whoever submits, so a borrower UserOperation cannot make the borrower the lender.
  * 5. Direct 98.5% B2B settlement to whitelisted supplier (isKYBSupplier), deducting 1.50% Wholesale MDR.
  * 6. Borrower-funded repayment with the signed peer-yield APR paid to guarantors on full settlement.
+ * 7. Ordinary default after dueAt + signed graceDays: pro-rata liquidation of locked collateral for the
+ *    outstanding exposure only, residual collateral released, no peer yield, no second liquidation.
+ * 8. Monsoon relief is a relayer-only, attested, one-shot 14-day extension; collateral stays locked.
+ *    The legacy uncapped reserve bailout is removed (BAILED_OUT is kept only for ABI/storage compatibility).
  */
 contract KendraEscrow is ReentrancyGuard {
     using ECDSA for bytes32;
@@ -81,8 +85,9 @@ contract KendraEscrow is ReentrancyGuard {
         NONE,
         ACTIVE,
         REPAID,
-        BAILED_OUT,
-        INTERCEPTED
+        BAILED_OUT, // legacy value, never written (bailout removed in contract pack v1.1)
+        INTERCEPTED,
+        DEFAULTED
     }
 
     struct Facility {
@@ -98,8 +103,11 @@ contract KendraEscrow is ReentrancyGuard {
         uint32 graceDays;
         uint32 peerYieldAprBps;
         uint64 startTime;
+        uint64 dueAt;
         FacilityStatus status;
+        bool graceExtended;
         bytes32 termsHash;
+        bytes32 weatherAttestationHash;
         address[3] guarantors;
         uint256[3] guarantorStakes;
     }
@@ -126,12 +134,13 @@ contract KendraEscrow is ReentrancyGuard {
     uint256 public constant MAX_STAKE_CAP_BPS = 4000; // 40.0% single-agent liability cap
     uint256 public constant WHOLESALER_MDR_BPS = 150; // 1.50% supplier early-settlement discount
     uint256 public constant MAX_GRACE_DAYS = 14;
+    uint256 public constant MONSOON_EXTENSION = 14 days;
 
     uint256 public bailoutReserveBalance;
     mapping(address => bool) public isKYBSupplier;
     mapping(address => address) public agentSessionSigner;
     mapping(address => bool) public isKendraAgent;
-    mapping(bytes32 => Facility) public facilities;
+    mapping(bytes32 => Facility) internal facilities; // read via getFacility, dueAt, facilityFunder, ... views
     mapping(address => uint256) public guarantorAvailableCollateral;
     mapping(bytes32 => uint256[3]) public collateralLockedAmounts;
     mapping(address => uint256) public syndicateCreditMultiplierBps;
@@ -153,14 +162,14 @@ contract KendraEscrow is ReentrancyGuard {
 
     event CollateralDeposited(address indexed guarantor, uint256 amount, uint256 newAvailableBalance);
     event CollateralWithdrawn(address indexed guarantor, uint256 amount, uint256 remainingBalance);
-    event BailoutReserveFunded(address indexed funder, uint256 amount, uint256 newReserveBalance);
     event CapitalReturnedToFunder(bytes32 indexed invoiceId, address indexed funder, uint256 amount);
-    event ReserveReimbursementPaid(bytes32 indexed invoiceId, address indexed funder, uint256 amount);
     event CollateralLocked(bytes32 indexed invoiceId, address indexed guarantor, uint256 stakeAmount);
     event CollateralUnlocked(bytes32 indexed invoiceId, address indexed guarantor, uint256 stakeAmount, uint256 yieldPaid);
     event RepaymentReceived(bytes32 indexed invoiceId, address indexed payer, uint256 amount, uint256 totalRepaid);
     event FacilitySettled(bytes32 indexed invoiceId, address indexed borrower, uint256 totalAmountRepaid);
-    event BesleyCoateBailoutTriggered(bytes32 indexed invoiceId, address indexed borrower, string reason);
+    event CollateralLiquidated(bytes32 indexed invoiceId, address indexed guarantor, uint256 liquidated, uint256 residualReleased);
+    event FacilityDefaulted(bytes32 indexed invoiceId, uint256 outstanding, uint256 collateralLiquidated, uint256 funderRecovery);
+    event MonsoonGraceExtended(bytes32 indexed invoiceId, bytes32 weatherAttestationHash, uint256 newDueAt);
     event AdversarialInterceptRecorded(bytes32 indexed invoiceId, address indexed invalidSupplier, string reason);
     event KYBSupplierUpdated(address indexed supplier, bool whitelisted);
     event AgentSessionSignerRegistered(address indexed agentWallet, address indexed sessionKey);
@@ -254,16 +263,6 @@ contract KendraEscrow is ReentrancyGuard {
         emit CollateralWithdrawn(msg.sender, amount, guarantorAvailableCollateral[msg.sender]);
     }
 
-    function fundBailoutReserve(uint256 amount) external nonReentrant {
-        require(amount > 0, "KendraEscrow: ZERO_AMOUNT");
-        require(
-            bdtcToken.transferFrom(msg.sender, address(this), amount),
-            "KendraEscrow: RESERVE_FUND_FAILED"
-        );
-        bailoutReserveBalance += amount;
-        emit BailoutReserveFunded(msg.sender, amount, bailoutReserveBalance);
-    }
-
     // ==============================================================================
     // CORE ESCROW SETTLEMENT WITH ON-CHAIN EIP-712 SIGNATURE VERIFICATION
     // ==============================================================================
@@ -345,6 +344,7 @@ contract KendraEscrow is ReentrancyGuard {
         fac.graceDays = uint32(t.graceDays); // <= MAX_GRACE_DAYS
         fac.peerYieldAprBps = uint32(t.peerYieldAprBps); // YIELD_EXCEEDS_INTEREST bounds it below 10000 * 365
         fac.startTime = uint64(block.timestamp);
+        fac.dueAt = uint64(block.timestamp + t.tenorDays * 1 days);
         fac.status = FacilityStatus.ACTIVE;
         fac.termsHash = termsHash;
         fac.guarantors = t.guarantors;
@@ -502,41 +502,64 @@ contract KendraEscrow is ReentrancyGuard {
     }
 
     // ==============================================================================
-    // EMERGENCY AUTONOMOUS MONSOON FLASH BAILOUT & INTERCEPT LOGGING
+    // ORDINARY DEFAULT & MONSOON GRACE (contract pack v1.1 waterfall, docs/research/contract-accounting.md)
     // ==============================================================================
 
     /**
-     * @notice Triggers emergency flash bailout for exogenous weather shocks (e.g. Dhaka monsoon flooding).
-     * Unlocks 100% of peer collateral without slashing and reimburses the funder from the bailout reserve.
+     * @notice Liquidates an ACTIVE facility strictly after dueAt + graceDays. Anyone may call; proceeds go only
+     * to the stored funder. Collateral is taken pro rata up to the outstanding exposure (last guarantor absorbs
+     * rounding, clamped to its own lock); the residual is released; no peer yield is paid on default.
      */
-    function triggerBesleyCoateBailout(bytes32 invoiceId) external nonReentrant onlyRelayer {
+    function liquidateDefault(bytes32 invoiceId) external nonReentrant {
         Facility storage fac = facilities[invoiceId];
         require(fac.status == FacilityStatus.ACTIVE, "KendraEscrow: FACILITY_NOT_ACTIVE");
+        require(block.timestamp > uint256(fac.dueAt) + uint256(fac.graceDays) * 1 days, "DEFAULT_BEFORE_GRACE_END");
+        fac.status = FacilityStatus.DEFAULTED;
 
-        fac.status = FacilityStatus.BAILED_OUT;
+        uint256 outstanding = fac.grossRepayment - fac.amountRepaid;
+        uint256 totalLocked;
+        for (uint256 i = 0; i < 3; i++) {
+            totalLocked += collateralLockedAmounts[invoiceId][i];
+        }
+        uint256 toLiquidate = outstanding < totalLocked ? outstanding : totalLocked;
 
-        // Unlock peer collateral intact without slashing
+        uint256 liquidated;
         for (uint256 i = 0; i < 3; i++) {
             uint256 locked = collateralLockedAmounts[invoiceId][i];
-            if (locked > 0) {
-                collateralLockedAmounts[invoiceId][i] = 0;
-                guarantorAvailableCollateral[fac.guarantors[i]] += locked;
+            uint256 take = i < 2 ? (locked * toLiquidate) / totalLocked : toLiquidate - liquidated;
+            if (take > locked) take = locked;
+            liquidated += take;
+            collateralLockedAmounts[invoiceId][i] = 0;
+            uint256 residual = locked - take;
+            if (residual > 0) {
+                guarantorAvailableCollateral[fac.guarantors[i]] += residual;
             }
-            emit CollateralUnlocked(invoiceId, fac.guarantors[i], fac.guarantorStakes[i], 0);
+            emit CollateralLiquidated(invoiceId, fac.guarantors[i], take, residual);
         }
 
-        // Reimburse funder from collected repayments + funded on-chain bailout reserve
-        uint256 principalShortfall = fac.principal > fac.amountRepaid ? fac.principal - fac.amountRepaid : 0;
-        uint256 reserveCover = principalShortfall <= bailoutReserveBalance ? principalShortfall : bailoutReserveBalance;
-        bailoutReserveBalance -= reserveCover;
-
-        uint256 funderPayout = fac.amountRepaid + reserveCover;
-        if (funderPayout > 0) {
-            require(bdtcToken.transfer(fac.funder, funderPayout), "KendraEscrow: BAILOUT_PAYOUT_FAILED");
-            emit ReserveReimbursementPaid(invoiceId, fac.funder, reserveCover);
+        // Funder recovers collected repayments (held in escrow until settlement) plus liquidated collateral.
+        uint256 recovery = fac.amountRepaid + liquidated;
+        if (recovery > 0) {
+            require(bdtcToken.transfer(fac.funder, recovery), "KendraEscrow: DEFAULT_RECOVERY_FAILED");
         }
+        emit FacilityDefaulted(invoiceId, outstanding, liquidated, recovery);
+    }
 
-        emit BesleyCoateBailoutTriggered(invoiceId, fac.borrower, "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK");
+    /**
+     * @notice One-shot 14-day extension for an ACTIVE facility still inside dueAt + graceDays, bound to a
+     * weather attestation verified off-chain before the relayer submits. Never creates a facility, releases
+     * collateral, or pays anyone.
+     */
+    function extendMonsoonGrace(bytes32 invoiceId, bytes32 attestationHash) external onlyRelayer {
+        Facility storage fac = facilities[invoiceId];
+        require(fac.status == FacilityStatus.ACTIVE, "KendraEscrow: FACILITY_NOT_ACTIVE");
+        require(block.timestamp <= uint256(fac.dueAt) + uint256(fac.graceDays) * 1 days, "GRACE_WINDOW_CLOSED");
+        require(attestationHash != bytes32(0), "ZERO_ATTESTATION_HASH");
+        require(!fac.graceExtended, "GRACE_ALREADY_EXTENDED");
+        fac.graceExtended = true;
+        fac.weatherAttestationHash = attestationHash;
+        fac.dueAt += uint64(MONSOON_EXTENSION);
+        emit MonsoonGraceExtended(invoiceId, attestationHash, fac.dueAt);
     }
 
     /**
@@ -569,6 +592,14 @@ contract KendraEscrow is ReentrancyGuard {
     function setRelayer(address _relayer) external onlyGovernance {
         require(_relayer != address(0), "KendraEscrow: ZERO_ADDRESS");
         relayer = _relayer;
+    }
+
+    function dueAt(bytes32 invoiceId) external view returns (uint256) {
+        return facilities[invoiceId].dueAt;
+    }
+
+    function weatherAttestationHash(bytes32 invoiceId) external view returns (bytes32) {
+        return facilities[invoiceId].weatherAttestationHash;
     }
 
     function facilityFunder(bytes32 invoiceId) external view returns (address) {

@@ -467,10 +467,166 @@ contract KendraEscrowTest is Test {
         escrow.registerAgentSessionSigner(address(1), address(1));
     }
 
-    function test_triggerBesleyCoateBailout() public {
+    // ------------------------------------------------------------------ C3: default and monsoon grace
+
+    bytes32 internal constant TEST_WEATHER_HASH = keccak256("TEST-LABELLED BMD flood attestation 2026-07-14");
+
+    event MonsoonGraceExtended(bytes32 indexed invoiceId, bytes32 weatherAttestationHash, uint256 newDueAt);
+
+    function lockedCollateralTotal() internal view returns (uint256 total) {
+        for (uint256 i = 0; i < 3; i++) total += escrow.collateralLockedAmounts(canonicalInvoice(), i);
+    }
+
+    function advancePastDueAndGrace() internal {
+        vm.warp(escrow.dueAt(canonicalInvoice()) + 3 days + 1);
+    }
+
+    function test_dueAtIsStartPlusTenor() public {
         executeCanonicalEscrow();
+        assertEq(escrow.dueAt(canonicalInvoice()), block.timestamp + 30 days);
+    }
+
+    function test_partialDefaultUsesOutstandingAndReturnsResidual() public {
+        executeCanonicalEscrow();
+        repayCanonical(15000 ether);
+        advancePastDueAndGrace();
+
+        uint256 poolBefore = bdtc.balanceOf(relayer);
+        uint256[3] memory freeBefore;
+        uint256[3] memory walletBefore;
+        for (uint256 i = 0; i < 3; i++) {
+            freeBefore[i] = escrow.guarantorAvailableCollateral(address(accts[i + 1]));
+            walletBefore[i] = bdtc.balanceOf(address(accts[i + 1]));
+        }
+
+        escrow.liquidateDefault(canonicalInvoice());
+
+        uint256 outstanding = GROSS - 15000 ether;
+        // Funder recovers collected repayments plus exactly the outstanding exposure from collateral.
+        assertEq(bdtc.balanceOf(relayer) - poolBefore, 15000 ether + outstanding);
+        uint256[3] memory st = canonicalTerms().guarantorStakes;
+        uint256 residualTotal;
+        uint256 liquidatedTotal;
+        for (uint256 i = 0; i < 3; i++) {
+            uint256 residual = escrow.guarantorAvailableCollateral(address(accts[i + 1])) - freeBefore[i];
+            residualTotal += residual;
+            liquidatedTotal += st[i] - residual;
+            assertEq(bdtc.balanceOf(address(accts[i + 1])), walletBefore[i]); // no peer yield on default
+            if (i < 2) assertEq(st[i] - residual, st[i] * outstanding / GROSS); // pro rata
+        }
+        assertEq(liquidatedTotal, outstanding);
+        assertEq(residualTotal, GROSS - outstanding);
+        assertEq(lockedCollateralTotal(), 0);
+        assertTrue(_status(canonicalInvoice()) == KendraEscrow.FacilityStatus.DEFAULTED);
+
+        vm.expectRevert("KendraEscrow: FACILITY_NOT_ACTIVE");
+        escrow.liquidateDefault(canonicalInvoice());
+        vm.expectRevert("KendraEscrow: FACILITY_NOT_ACTIVE");
+        repayCanonicalDirect(1 ether);
+    }
+
+    function repayCanonicalDirect(uint256 amount) internal {
+        vm.prank(address(accts[0]));
+        escrow.repayFacility(canonicalInvoice(), amount);
+    }
+
+    function test_fullDefaultLiquidatesAllCollateral() public {
+        executeCanonicalEscrow();
+        advancePastDueAndGrace();
+        uint256 poolBefore = bdtc.balanceOf(relayer);
+        escrow.liquidateDefault(canonicalInvoice());
+        assertEq(bdtc.balanceOf(relayer) - poolBefore, GROSS);
+        assertEq(escrow.guarantorAvailableCollateral(address(accts[1])), COLLATERAL_EACH - 18184.93 ether);
+    }
+
+    function test_revertOnEarlyDefault() public {
+        executeCanonicalEscrow();
+        vm.warp(escrow.dueAt(canonicalInvoice()) + 3 days); // still inside the signed grace window
+        vm.expectRevert("DEFAULT_BEFORE_GRACE_END");
+        escrow.liquidateDefault(canonicalInvoice());
+    }
+
+    function test_zeroGraceOneDayFacilityDefaultsAfterMaturity() public {
+        FacilityTerms memory t = canonicalTerms();
+        t.tenorDays = 1;
+        t.graceDays = 0;
+        t.peerYieldAprBps = 0;
+        bytes[4] memory sigs = signTerms(t);
         vm.prank(relayer);
-        escrow.triggerBesleyCoateBailout(canonicalInvoice());
-        assertTrue(_status(canonicalInvoice()) == KendraEscrow.FacilityStatus.BAILED_OUT);
+        escrow.executeSyndicateEscrow(t, sigs);
+        vm.warp(block.timestamp + 1 days);
+        vm.expectRevert("DEFAULT_BEFORE_GRACE_END");
+        escrow.liquidateDefault(t.invoiceId);
+        vm.warp(block.timestamp + 1);
+        escrow.liquidateDefault(t.invoiceId);
+        assertTrue(_status(t.invoiceId) == KendraEscrow.FacilityStatus.DEFAULTED);
+    }
+
+    function test_monsoonExtendsFourteenDaysAndKeepsCollateralLocked() public {
+        executeCanonicalEscrow();
+        uint256 before = escrow.dueAt(canonicalInvoice());
+        vm.expectEmit(true, false, false, true, address(escrow));
+        emit MonsoonGraceExtended(canonicalInvoice(), TEST_WEATHER_HASH, before + 14 days);
+        vm.prank(relayer);
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+        assertEq(escrow.dueAt(canonicalInvoice()), before + 14 days);
+        assertEq(lockedCollateralTotal(), GROSS);
+        assertEq(escrow.weatherAttestationHash(canonicalInvoice()), TEST_WEATHER_HASH);
+        assertTrue(_status(canonicalInvoice()) == KendraEscrow.FacilityStatus.ACTIVE);
+
+        // The old default time no longer applies; the extended one does.
+        vm.warp(before + 3 days + 1);
+        vm.expectRevert("DEFAULT_BEFORE_GRACE_END");
+        escrow.liquidateDefault(canonicalInvoice());
+        vm.warp(before + 14 days + 3 days + 1);
+        escrow.liquidateDefault(canonicalInvoice());
+    }
+
+    function test_monsoonIsRelayerOnlyOneShotAndAttested() public {
+        executeCanonicalEscrow();
+        vm.prank(makeAddr("ANYONE"));
+        vm.expectRevert("KendraEscrow: ONLY_RELAYER");
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+        vm.startPrank(relayer);
+        vm.expectRevert("ZERO_ATTESTATION_HASH");
+        escrow.extendMonsoonGrace(canonicalInvoice(), bytes32(0));
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+        vm.expectRevert("GRACE_ALREADY_EXTENDED");
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+        vm.stopPrank();
+    }
+
+    function test_revertOnMonsoonAfterDefaultOrRepay() public {
+        // Unknown facility: monsoon never creates one.
+        vm.prank(relayer);
+        vm.expectRevert("KendraEscrow: FACILITY_NOT_ACTIVE");
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+
+        executeCanonicalEscrow();
+        advancePastDueAndGrace();
+        vm.prank(relayer);
+        vm.expectRevert("GRACE_WINDOW_CLOSED");
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+
+        escrow.liquidateDefault(canonicalInvoice());
+        vm.prank(relayer);
+        vm.expectRevert("KendraEscrow: FACILITY_NOT_ACTIVE");
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+    }
+
+    function test_revertOnMonsoonAfterRepay() public {
+        executeCanonicalEscrow();
+        repayCanonical(GROSS);
+        vm.prank(relayer);
+        vm.expectRevert("KendraEscrow: FACILITY_NOT_ACTIVE");
+        escrow.extendMonsoonGrace(canonicalInvoice(), TEST_WEATHER_HASH);
+    }
+
+    function test_legacyBailoutIsRemoved() public {
+        executeCanonicalEscrow();
+        (bool ok,) = address(escrow).call(abi.encodeWithSignature("triggerBesleyCoateBailout(bytes32)", canonicalInvoice()));
+        assertFalse(ok);
+        (ok,) = address(escrow).call(abi.encodeWithSignature("fundBailoutReserve(uint256)", 1 ether));
+        assertFalse(ok);
     }
 }

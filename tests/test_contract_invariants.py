@@ -69,7 +69,6 @@ def chain_env():
 
     # Fund deployer + approve + reserve
     bdtc.functions.approve(escrow_addr, 2**256 - 1).transact({"from": deployer})
-    escrow.functions.fundBailoutReserve(to_bdtc_wei(100_000)).transact({"from": deployer})
 
     # Fund agents
     agents = {}
@@ -96,6 +95,7 @@ def chain_env():
 
     return {
         "w3": w3,
+        "tester": tester,
         "deployer": deployer,
         "bdtc": bdtc,
         "escrow": escrow,
@@ -227,43 +227,44 @@ class TestZeroTrappedCapitalInvariant:
 
         balance_after = bdtc.functions.balanceOf(escrow.address).call()
 
-        # The only funds that should remain in escrow are the bailout reserve
+        # The only funds that should remain in escrow are the retained 1.5% MDR
         # (the repayment returns capital to funder and yield to guarantors)
         fac = escrow.functions.getFacility(inv).call()
         assert fac[7] == 2  # FacilityStatus.REPAID
 
 
-class TestBailoutNoSlashingInvariant:
-    """∀ facility (BAILED_OUT): collateral returned intact (no slashing)."""
+def _past_due_and_grace(env, inv):
+    due = env["escrow"].functions.dueAt(inv).call()
+    env["tester"].time_travel(due + 3 * 86400 + 1)
+    env["tester"].mine_blocks(1)
 
-    def test_bailout_returns_collateral_unslashed(self, chain_env):
-        inv, receipt = _execute_escrow(chain_env, "INV-BAILOUT-INV-001")
+
+class TestDefaultNeverOverLiquidatesInvariant:
+    """∀ facility (DEFAULTED): liquidated collateral == outstanding exposure, never more; no peer yield."""
+
+    @pytest.mark.parametrize("repaid_bdt", [0.0, 0.01, 15000.0, 45462.32])
+    def test_liquidation_equals_outstanding(self, chain_env, repaid_bdt):
+        inv, receipt = _execute_escrow(chain_env, f"INV-DEFAULT-INV-{repaid_bdt}")
         assert receipt.status == 1
+        escrow, bdtc, deployer, agents = chain_env["escrow"], chain_env["bdtc"], chain_env["deployer"], chain_env["agents"]
+        if repaid_bdt:
+            escrow.functions.repayFacility(inv, to_bdtc_wei(repaid_bdt)).transact({"from": deployer})
+        _past_due_and_grace(chain_env, inv)
 
-        escrow = chain_env["escrow"]
-        agents = chain_env["agents"]
-        deployer = chain_env["deployer"]
+        guarantors = [agents[a].address for a in ("AGT-04", "AGT-02", "AGT-03")]
+        locked_before = sum(escrow.functions.collateralLockedAmounts(inv, i).call() for i in range(3))
+        free_before = sum(escrow.functions.guarantorAvailableCollateral(g).call() for g in guarantors)
+        wallets_before = [bdtc.functions.balanceOf(g).call() for g in guarantors]
+        pool_before = bdtc.functions.balanceOf(deployer).call()
 
-        # Record collateral before bailout
-        g4_before = escrow.functions.guarantorAvailableCollateral(agents["AGT-04"].address).call()
-        g2_before = escrow.functions.guarantorAvailableCollateral(agents["AGT-02"].address).call()
-        g3_before = escrow.functions.guarantorAvailableCollateral(agents["AGT-03"].address).call()
+        escrow.functions.liquidateDefault(inv).transact({"from": deployer})
 
-        # Trigger bailout
-        escrow.functions.triggerBesleyCoateBailout(inv).transact({"from": deployer})
-
-        # Verify collateral returned
-        g4_after = escrow.functions.guarantorAvailableCollateral(agents["AGT-04"].address).call()
-        g2_after = escrow.functions.guarantorAvailableCollateral(agents["AGT-02"].address).call()
-        g3_after = escrow.functions.guarantorAvailableCollateral(agents["AGT-03"].address).call()
-
-        # Collateral should increase (locked amounts returned)
-        assert g4_after > g4_before, "AGT-04 collateral should increase after bailout"
-        assert g2_after > g2_before, "AGT-02 collateral should increase after bailout"
-        assert g3_after > g3_before, "AGT-03 collateral should increase after bailout"
-
-        fac = escrow.functions.getFacility(inv).call()
-        assert fac[7] == 3  # FacilityStatus.BAILED_OUT
+        outstanding = to_bdtc_wei(45462.33) - to_bdtc_wei(repaid_bdt)
+        released = sum(escrow.functions.guarantorAvailableCollateral(g).call() for g in guarantors) - free_before
+        assert locked_before - released == outstanding
+        assert bdtc.functions.balanceOf(deployer).call() - pool_before == to_bdtc_wei(45462.33)
+        assert [bdtc.functions.balanceOf(g).call() for g in guarantors] == wallets_before
+        assert escrow.functions.getFacility(inv).call()[7] == 5  # DEFAULTED
 
 
 class TestGasBenchmarks:
@@ -284,11 +285,9 @@ class TestGasBenchmarks:
         gas_used = receipt.gasUsed
         assert gas_used < 300_000, f"repayFacility used {gas_used} gas (> 300k limit)"
 
-    def test_bailout_gas_under_250k(self, chain_env):
-        inv, _ = _execute_escrow(chain_env, "INV-GAS-BAIL-001")
-        tx_hash = chain_env["escrow"].functions.triggerBesleyCoateBailout(inv).transact(
-            {"from": chain_env["deployer"]}
-        )
-        receipt = chain_env["w3"].eth.wait_for_transaction_receipt(tx_hash)
-        gas_used = receipt.gasUsed
-        assert gas_used < 250_000, f"triggerBesleyCoateBailout used {gas_used} gas (> 250k limit)"
+    def test_default_liquidation_gas_under_250k(self, chain_env):
+        inv, _ = _execute_escrow(chain_env, "INV-GAS-DEFAULT-001")
+        _past_due_and_grace(chain_env, inv)
+        tx_hash = chain_env["escrow"].functions.liquidateDefault(inv).transact({"from": chain_env["deployer"]})
+        gas_used = chain_env["w3"].eth.wait_for_transaction_receipt(tx_hash).gasUsed
+        assert gas_used < 250_000, f"liquidateDefault used {gas_used} gas (> 250k limit)"

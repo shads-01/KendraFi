@@ -98,6 +98,7 @@ GUARANTEE_STAKE_TYPEHASH = Web3.keccak(text="GuaranteeStake(bytes32 termsHash,ad
 ZERO_BYTES32 = b"\x00" * 32
 DEFAULT_MODEL_VERSION = "kendrafi-risk-v1"
 DEFAULT_TERMS_TTL_SECONDS = 3600
+FACILITY_STATUS_NAMES = {0: "NONE", 1: "ACTIVE", 2: "REPAID", 3: "BAILED_OUT", 4: "INTERCEPTED", 5: "DEFAULTED"}
 
 FACILITY_TERMS_ABI_COMPONENTS: List[Dict[str, str]] = [
     {"name": n, "type": t}
@@ -514,11 +515,28 @@ class KendraChainRelayer:
                     "outputs": [],
                 },
                 {
-                    "name": "triggerBesleyCoateBailout",
+                    "name": "liquidateDefault",
                     "type": "function",
                     "stateMutability": "nonpayable",
                     "inputs": [{"name": "invoiceId", "type": "bytes32"}],
                     "outputs": [],
+                },
+                {
+                    "name": "extendMonsoonGrace",
+                    "type": "function",
+                    "stateMutability": "nonpayable",
+                    "inputs": [
+                        {"name": "invoiceId", "type": "bytes32"},
+                        {"name": "attestationHash", "type": "bytes32"},
+                    ],
+                    "outputs": [],
+                },
+                {
+                    "name": "dueAt",
+                    "type": "function",
+                    "stateMutability": "view",
+                    "inputs": [{"name": "invoiceId", "type": "bytes32"}],
+                    "outputs": [{"name": "", "type": "uint256"}],
                 },
                 {
                     "name": "recordAdversarialIntercept",
@@ -888,7 +906,7 @@ class KendraChainRelayer:
                 fac = self.escrow_contract.functions.getFacility(inv_bytes).call()
                 fac_status = int(fac[7])
                 if fac_status != 1:
-                    status_names = {0: "NONE", 1: "ACTIVE", 2: "REPAID", 3: "BAILED_OUT", 4: "INTERCEPTED"}
+                    status_names = FACILITY_STATUS_NAMES
                     raise RuntimeError(
                         f"Cannot repay facility {base_payload['facility_id']}: on-chain status is {status_names.get(fac_status, fac_status)}"
                     )
@@ -910,55 +928,76 @@ class KendraChainRelayer:
 
         return self._build_offline_result("repay", base_payload)
 
+    def _send_facility_action(self, action: str, base_payload: Dict[str, Any], fn_name: str, *args: Any) -> Dict[str, Any]:
+        """Sends one escrow call for an existing facility with honest live/offline/error badging."""
+        if not self.can_broadcast_live():
+            return self._build_offline_result(action, base_payload)
+        try:
+            fn_call = getattr(self.escrow_contract.functions, fn_name)(*args)
+            tx_hex, tx_receipt = self._send_contract_tx(fn_call, min_gas=150_000)
+            return {
+                **base_payload,
+                "tx_hash": tx_hex,
+                "tx_mode": "LIVE_RPC_BROADCAST",
+                "status": "SUCCESS",
+                "block_number": tx_receipt.blockNumber,
+                "gas_used": tx_receipt.gasUsed,
+                "explorer_url": f"{self.explorer_base_url}{tx_hex}",
+                "badge": "[LIVE RPC BROADCAST]",
+            }
+        except Exception as exc:
+            logger.error("Live %s failed: %s", fn_name, exc)
+            return self._build_offline_result(action, base_payload, error_msg=str(exc))
+
+    def execute_onchain_monsoon_grace(
+        self,
+        invoice_id: Union[str, bytes],
+        weather_attestation_hash: Union[str, bytes],
+    ) -> Dict[str, Any]:
+        """extendMonsoonGrace: relayer-only, one-shot +14 days on an ACTIVE facility; collateral stays locked.
+        The caller must verify the weather attestation off-chain first (Lead 3 attestations.verify_attestation)."""
+        inv_bytes = to_bytes32(invoice_id)
+        att = to_bytes32(weather_attestation_hash)
+        if att == ZERO_BYTES32:
+            raise ValueError("weather_attestation_hash must be nonzero")
+        base_payload = {
+            "facility_id": invoice_id if isinstance(invoice_id, str) else "0x" + inv_bytes.hex(),
+            "invoice_id": "0x" + inv_bytes.hex(),
+            "contract_address": self.escrow_address,
+            "weather_attestation_hash": "0x" + att.hex(),
+            "extension_days": 14,
+        }
+        return self._send_facility_action("monsoon_grace", base_payload, "extendMonsoonGrace", inv_bytes, att)
+
+    def execute_onchain_default_liquidation(self, invoice_id: Union[str, bytes]) -> Dict[str, Any]:
+        """liquidateDefault: only after dueAt + graceDays; recovers outstanding exposure for the stored funder."""
+        inv_bytes = to_bytes32(invoice_id)
+        base_payload = {
+            "facility_id": invoice_id if isinstance(invoice_id, str) else "0x" + inv_bytes.hex(),
+            "invoice_id": "0x" + inv_bytes.hex(),
+            "contract_address": self.escrow_address,
+        }
+        return self._send_facility_action("default", base_payload, "liquidateDefault", inv_bytes)
+
     def execute_onchain_monsoon_bailout(
         self,
         invoice_id: Union[str, bytes],
     ) -> Dict[str, Any]:
+        """DEPRECATED shim kept so the current FSM call site still loads. The on-chain bailout was removed in
+        contract pack v1.1, so this never broadcasts: it returns an offline simulation, or ONCHAIN_ERROR when a
+        live chain is configured. Use execute_onchain_monsoon_grace. Retiring the call site is Lead 2's work."""
         inv_bytes = to_bytes32(invoice_id)
-        inv_hex = "0x" + inv_bytes.hex()
         base_payload = {
-            "facility_id": invoice_id if isinstance(invoice_id, str) else inv_hex,
-            "invoice_id": inv_hex,
+            "facility_id": invoice_id if isinstance(invoice_id, str) else "0x" + inv_bytes.hex(),
+            "invoice_id": "0x" + inv_bytes.hex(),
             "contract_address": self.escrow_address,
             "bailout_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
         }
-
         if self.can_broadcast_live():
-            try:
-                fac = self.escrow_contract.functions.getFacility(inv_bytes).call()
-                fac_status = int(fac[7])
-                anchor_tx_hash = None
-                if fac_status == 0:
-                    # Anchor an active facility on-chain first so triggerBesleyCoateBailout operates on real state
-                    anchor = self.execute_onchain_escrow(
-                        invoice_id=inv_bytes,
-                        borrower=self.signer.agent_wallets["AGT-01"],
-                        supplier=KNOWN_KYB_SUPPLIERS["SQUARE-04"],
-                        principal_bdt=45000.00,
-                        gross_repayment_bdt=45462.33,
-                        tenor_days=30,
-                    )
-                    if anchor.get("status") != "SUCCESS":
-                        raise RuntimeError(anchor.get("error", "Failed to anchor active facility before bailout"))
-                    anchor_tx_hash = anchor.get("tx_hash")
-
-                fn_call = self.escrow_contract.functions.triggerBesleyCoateBailout(inv_bytes)
-                tx_hex, tx_receipt = self._send_contract_tx(fn_call, min_gas=180_000)
-                return {
-                    **base_payload,
-                    "tx_hash": tx_hex,
-                    "anchor_tx_hash": anchor_tx_hash,
-                    "tx_mode": "LIVE_RPC_BROADCAST",
-                    "status": "SUCCESS",
-                    "block_number": tx_receipt.blockNumber,
-                    "gas_used": tx_receipt.gasUsed,
-                    "explorer_url": f"{self.explorer_base_url}{tx_hex}",
-                    "badge": "[LIVE RPC BROADCAST]",
-                }
-            except Exception as exc:
-                logger.error("Live triggerBesleyCoateBailout failed: %s", exc)
-                return self._build_offline_result("bailout", base_payload, error_msg=str(exc))
-
+            return self._build_offline_result(
+                "bailout", base_payload,
+                error_msg="LEGACY_BAILOUT_REMOVED: use execute_onchain_monsoon_grace (contract pack v1.1)",
+            )
         return self._build_offline_result("bailout", base_payload)
 
     def execute_onchain_adversarial_log(

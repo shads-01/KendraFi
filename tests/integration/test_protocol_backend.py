@@ -371,3 +371,22 @@ def test_api_selects_aa_gateway_only_when_worker_is_configured(monkeypatch):
     monkeypatch.setenv("AA_WORKER_URL", "http://worker.test")
     monkeypatch.setenv("WORKER_HMAC_SECRET", "configured")
     assert isinstance(select_chain_gateway(), AAWorkerGateway)
+
+
+def test_integrated_ledger_row_binds_to_public_evidence_except_the_aa_userop(evm):
+    from scripts.verify_testnet_protocol import validate_integration
+
+    result = SyndicateFSMRunner(chain_gateway=EvmEscrowGateway(evm)).run_scenario(
+        "CUSTOM_LIVE", custom_payload=_custom("AGT-01", 45000, 30))
+    ledger = get_facility_ledger(result["facility_id"])
+    terms = FacilityTerms(**ledger["terms"])
+    evidence = {"accounts": {"AGT-01": terms.borrower}, "origination": {
+        "termsHash": result["terms_hash"], "sender": terms.borrower, "userOpHash": None,
+        "risk_report": result["risk_report"], "risk_report_hash": terms.risk_report_hash,
+        "peer_votes": [{"guarantor": g, "stake": s} for g, s in zip(terms.guarantors, terms.guarantor_stakes)],
+        "backend_facility": ledger,
+    }}
+    # Terms, risk report, votes and borrower all bind; a plain RPC broadcast is still not an AA UserOp.
+    assert validate_integration(evidence) == ["origination.backend_facility.tx_result: not the live UserOp recorded on-chain"]
+    evidence["origination"]["risk_report"] = {**result["risk_report"], "dscr": 9.99}
+    assert "origination.risk_report: missing or does not hash to the terms riskReportHash" in validate_integration(evidence)

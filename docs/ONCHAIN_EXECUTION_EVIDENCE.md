@@ -1,6 +1,6 @@
 # KendraFi — On-Chain Execution Evidence
 
-**Owner:** Lead 1 (contracts/AA) · **Updated:** 2026-12-09 · **Protocol:** ADR-0006 bounded autonomy, contract pack v1.1
+**Owner:** Lead 1 (contracts/AA) · **Updated:** 2026-12-10 · **Protocol:** ADR-0006 bounded autonomy, contract pack v1.1
 
 ## Status: PENDING — no public testnet evidence exists
 
@@ -9,6 +9,11 @@ been sent. This environment has no ERC-4337 bundler URL and no funded keys (see
 `docs/research/aa-provider.md`). So `contracts/deployment_receipt.json` does not exist, and
 `python scripts/verify_testnet_protocol.py` exits 1 with `NO_EVIDENCE`. Until this section says
 otherwise, any screen, deck or message that claims live Base Sepolia execution is false.
+
+**Integration Task I4 (2026-12-10): not run, still PENDING.** Every protected key in the env files
+(`RELAYER_PRIVATE_KEY`, `AGT_0N_SESSION_PRIVATE_KEY`) is empty, and no `BUNDLER_RPC_URL` or deployed escrow
+address is set. The I4 gate `tests/integration/test_public_protocol_evidence.py` therefore fails with
+`PENDING (I4 not run): NO_EVIDENCE`. It is not skipped.
 
 Earlier versions of this page described the pre-ADR-0006 contracts (flat-argument escrow,
 Besley-Coate bailout). Those contracts and claims are retired.
@@ -64,9 +69,15 @@ as `keccak256(abi.encode(arr))`. Cross-runtime fixture: `0xbaab8c3fb01b5b7b7f305
    - **monsoon**: `extendMonsoonGrace` on an active facility, with a real weather-attestation hash
      (`dueAt` moves by exactly 14 days);
    - **replay**: resubmit the origination terms and record the rejection.
+   The origination must come from the integrated backend (`POST /api/kendra/execute` with
+   `AA_WORKER_URL` set), not a hand-built facility.
 4. Append each result (userOpHash, containing tx hash, invoiceId, termsHash, sender or payer) to
    `contracts/deployment_receipt.json`. Copy every value from a receipt; never type one in.
-5. Run `python scripts/verify_testnet_protocol.py && REQUIRE_TESTNET_EVIDENCE=1 python -m pytest tests/test_onchain_evidence.py`.
+   The origination also records the integrated backend's own output: `backend_facility` (the
+   `GET /api/kendra/ledger` facility, exported right after the run), `risk_report` (the Lead 3 report),
+   `risk_report_hash`, and `peer_votes` (`[{guarantor, stake}]`). `validate_integration` recomputes the
+   termsHash and riskReportHash from them, and it rejects Lead 1 fixture-only evidence.
+5. Run `python scripts/verify_testnet_protocol.py && REQUIRE_TESTNET_EVIDENCE=1 python -m pytest tests/test_onchain_evidence.py tests/integration/test_public_protocol_evidence.py`.
    The script re-reads every transaction from the chain and checks the EntryPoint
    `UserOperationEvent` for each recorded userOpHash and sender. It also compares escrow
    post-state: the originated facility is REPAID, the one-day facility is DEFAULTED, and the

@@ -120,6 +120,40 @@ def validate_structure(e: dict) -> list[str]:
     return errors
 
 
+def validate_integration(e: dict) -> list[str]:
+    """I4: the origination must be the integrated backend's run (ledger row, Lead 3 report, Lead 2 votes)."""
+    from api.agents.chain_gateway import chain_terms
+    from api.core.chain_executor import hash_facility_terms
+    from api.core.risk_integration import risk_report_hash
+    from api.core.schemas import FacilityTerms
+
+    o = e.get("origination") or {}
+    backend = o.get("backend_facility")
+    if not isinstance(backend, dict) or not isinstance(backend.get("terms"), dict):
+        return ["origination.backend_facility: missing integrated backend ledger row (fixture-only evidence)"]
+    errors: list[str] = []
+    try:
+        terms = FacilityTerms(**backend["terms"])
+    except Exception as exc:  # noqa: BLE001 - any invalid terms is a finding, not a crash
+        return [f"origination.backend_facility.terms: invalid FacilityTerms ({exc})"]
+    if "0x" + hash_facility_terms(chain_terms(terms)).hex() != str(o.get("termsHash", "")).lower():
+        errors.append("origination.termsHash: does not hash the backend ledger terms")
+    report = o.get("risk_report")
+    if not isinstance(report, dict) or risk_report_hash(report) != terms.risk_report_hash:
+        errors.append("origination.risk_report: missing or does not hash to the terms riskReportHash")
+    if o.get("risk_report_hash") != terms.risk_report_hash:
+        errors.append("origination.risk_report_hash: differs from the backend terms")
+    votes = [{"guarantor": g, "stake": s} for g, s in zip(terms.guarantors, terms.guarantor_stakes)]
+    if o.get("peer_votes") != votes:
+        errors.append("origination.peer_votes: differ from the backend guarantor allocation")
+    tx = backend.get("tx_result") or {}
+    if tx.get("tx_mode") != "LIVE_AA_USEROP" or tx.get("userOpHash") != o.get("userOpHash"):
+        errors.append("origination.backend_facility.tx_result: not the live UserOp recorded on-chain")
+    if (e.get("accounts") or {}).get(backend.get("borrower_agent_id")) != o.get("sender"):
+        errors.append("origination.sender: is not the backend borrower agent's account")
+    return errors
+
+
 def verify_onchain(e: dict, rpc_url: str) -> list[str]:
     from web3 import Web3
 
@@ -184,7 +218,7 @@ def main(argv: list[str]) -> int:
     except EvidenceMissing as exc:
         print(f"FAIL {exc}")
         return 1
-    errors = validate_structure(evidence)
+    errors = validate_structure(evidence) + validate_integration(evidence)
     if not errors and "--offline" not in argv:
         errors = verify_onchain(evidence, os.getenv("BASE_SEPOLIA_RPC_URL") or "https://sepolia.base.org")
     for err in errors:

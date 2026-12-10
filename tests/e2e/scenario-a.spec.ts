@@ -1,136 +1,20 @@
 // Policy: never modify code under test to make a test pass — stop and report instead.
 // Policy: never skip or delete failing tests quietly — fix the test or report it blocked.
-// Policy: external APIs are mocked (page.route fulfill); own contract data is the locked fixture below.
+// Policy: external APIs are mocked (page.route fulfill); the mock is the locked
+// v1.1 contract-pack fixture, never a hand-derived payload.
+import fs from "node:fs";
+import path from "node:path";
 import { test, expect } from "@playwright/test";
 
-// Length-safe hex builders for cryptographic-looking fixture blobs.
-const hex = (seed: string, len: number) => `0x${(seed + "0".repeat(len)).slice(0, len)}`;
+// Canonical Scenario A evidence (contract pack v1.1 — do not re-derive).
+const SCENARIO_A_RESULT = JSON.parse(
+  fs.readFileSync(
+    path.resolve(__dirname, "../../docs/superpowers/contracts/canonical-result-v1.json"),
+    "utf8",
+  ),
+);
 
-// Locked Scenario A numbers (CONTEXT.md §1/§4 — do not re-derive).
-const SCENARIO_A_RESULT = {
-  fsm_trace: [
-    "IDLE_MONITORING",
-    "INTENT_PERCEPTION",
-    "DETERMINISTIC_AUDIT",
-    "SYNDICATE_P2P_NEGOTIATION",
-    "ESCROW_COSIGN_AND_SETTLE",
-  ],
-  cnp_negotiation_log: [
-    {
-      round_num: 1,
-      sender_agent: "AGT-01",
-      message_type: "CFP_BROADCAST",
-      proposed_alpha: 0,
-      proposed_yield_apr_bps: 0,
-      expected_utility_bdt: 0,
-      detail:
-        "CreditGuaranteeRequest: principal 45,000.00 BDT, gross repayment R1 = 45,462.33 BDT (12.50% APR ACT/365, 30 days).",
-    },
-    {
-      round_num: 1,
-      sender_agent: "AGT-04",
-      message_type: "PROVISIONAL_BID",
-      proposed_alpha: 0.4,
-      proposed_yield_apr_bps: 85,
-      expected_utility_bdt: 169.85,
-      detail: "Raw bid 51.6% capped to 40.0% by maxAlphaBps=4000 session-key bound; reservation yield 0.85% APR.",
-    },
-    {
-      round_num: 2,
-      sender_agent: "AGT-02",
-      message_type: "DEFICIT_REALLOCATION",
-      proposed_alpha: 0.35,
-      proposed_yield_apr_bps: 100,
-      expected_utility_bdt: 64.12,
-      detail: "Steps up 28.2% -> 35.0% at clearing yield phi* = 1.00% APR (100 bps) to absorb the 11.6% deficit.",
-    },
-    {
-      round_num: 2,
-      sender_agent: "AGT-03",
-      message_type: "DEFICIT_REALLOCATION",
-      proposed_alpha: 0.25,
-      proposed_yield_apr_bps: 100,
-      expected_utility_bdt: 51.4,
-      detail: "Steps up 20.2% -> 25.0%; 7:5 assortative ratio with AGT-02 preserved (E[U]=+51.40 BDT).",
-    },
-    {
-      round_num: 3,
-      sender_agent: "AGT-01",
-      message_type: "NASH_EQUILIBRIUM_CLEARED",
-      proposed_alpha: 1,
-      proposed_yield_apr_bps: 100,
-      expected_utility_bdt: 0,
-      detail: "Nash quorum lock: 40/35/25 = 100.0% of R1 = 45,462.33 BDT; 4-of-5 EIP-712 signatures verified.",
-    },
-  ],
-  peer_votes: [
-    {
-      agent_id: "AGT-04",
-      alpha_star: 0.4,
-      stake_bdt: 18184.93,
-      expected_utility_bdt: 169.85,
-      decision: "SIGNED_EIP712",
-      abstention_reason: null,
-    },
-    {
-      agent_id: "AGT-02",
-      alpha_star: 0.35,
-      stake_bdt: 15911.82,
-      expected_utility_bdt: 64.12,
-      decision: "SIGNED_EIP712",
-      abstention_reason: null,
-    },
-    {
-      agent_id: "AGT-03",
-      alpha_star: 0.25,
-      stake_bdt: 11365.58,
-      expected_utility_bdt: 51.4,
-      decision: "SIGNED_EIP712",
-      abstention_reason: null,
-    },
-    {
-      agent_id: "AGT-05",
-      alpha_star: 0,
-      stake_bdt: 0,
-      expected_utility_bdt: -142.6,
-      decision: "ABSTAINED_CV_EXCEEDED",
-      abstention_reason: "CV=0.634 > 0.55 liquidity stress threshold",
-    },
-  ],
-  zk_proof: {
-    commitment_hex: hex("029f8a7e3d1c4b8a2e5f6d0c9b8a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e", 66),
-    display_short_hex: "0x029f8a...",
-    excess_commitment_hex: hex("0245c3ea3a5a9186fde2eaced509efe564d612618fa29915462be54fd7b6b4af5e", 66),
-    bit_range_proofs: [],
-    psi_supplier_hmac_hex: hex("7c49b6b8b0e457f59d57a9f886f4cf91d7ad19fa5183dbfa048037dc9a9cfb01", 64),
-    dscr_verified_ge_125: true,
-    supplier_kyb_verified: true,
-    collusion_entropy_pass: true,
-    fate_survival_prob_p: 0.985,
-  },
-  dscr: 1.68,
-  gross_repayment_bdt: 45462.33,
-  net_supplier_payout_bdt: 44325.0,
-  tx_mode: "LIVE_RPC_BROADCAST",
-  tx_hash: hex("9c1a4d02b7e6f35a81c0d9a4e2b1f7c35d8a06e9b4c2f1d3e5a7b9c0d2f4e6a8", 64),
-  blockscout_url: `https://base-sepolia.blockscout.com/tx/${hex("9c1a4d02b7e6f35a81c0d9a4e2b1f7c35d8a06e9b4c2f1d3e5a7b9c0d2f4e6a8", 64)}`,
-  quorum_signatures: [
-    hex("7c49b6b8b0e457f59d57a9f886f4cf91d7ad19fa5183dbfa048037dc9a9cfb01", 130),
-    hex("3e18a452db1698fba0e0984dafc126b47c093a129ef387bc018a7c645398dbe2", 130),
-    hex("892a0957dc162fb49021ebc87023da4091bc2e8471c26b485901d8ab439ef127", 130),
-    hex("4a01c89db1548e23901caef470129bc83901ba238ce10984b5c70189de32091c", 130),
-  ],
-  // page.tsx consumes the nested tx_result for the settlement feed + tx-mode badge
-  tx_result: {
-    tx_mode: "LIVE_RPC_BROADCAST",
-    tx_hash: hex("9c1a4d02b7e6f35a81c0d9a4e2b1f7c35d8a06e9b4c2f1d3e5a7b9c0d2f4e6a8", 64),
-    explorer_url: `https://base-sepolia.blockscout.com/tx/${hex("9c1a4d02b7e6f35a81c0d9a4e2b1f7c35d8a06e9b4c2f1d3e5a7b9c0d2f4e6a8", 64)}`,
-    net_supplier_payout_bdt: 44325.0,
-    mdr_fee_bdt: 675.0,
-  },
-};
-
-test("Scenario A renders locked CNP negotiation, ZK solvency and settlement from mocked execute API", async ({
+test("Scenario A renders locked CNP negotiation, settlement and signers from mocked execute API", async ({
   page,
 }) => {
   // Route-mock ONLY the execute endpoint; everything else stays real.
@@ -148,23 +32,32 @@ test("Scenario A renders locked CNP negotiation, ZK solvency and settlement from
   await page.getByRole("button", { name: "EN", exact: true }).click();
 
   // Switch to the 3-panel Workspace via the header tab.
-  await page.getByRole("button", { name: "Workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Workspace", exact: true }).first().click();
 
-  // Scenario A ("01 Rice Restock") executes cleanly and populates live receipt state.
-  await expect(page.getByText("45,462.33").first()).toBeVisible();
+  // Scenario A executes cleanly and populates the receipt from the fixture only.
+  await expect(page.getByText("45,462.33").first()).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("44,325.00").first()).toBeVisible();
-  await expect(page.getByText("4 of 5 signed").first()).toBeVisible();
+  await expect(page.getByText("4 of 4 signed").first()).toBeVisible();
+  await expect(page.getByText("INV-FIXTURE-A-001").first()).toBeVisible();
 
-  // Tx-mode badge: header pill + settlement panel badge for LIVE_RPC_BROADCAST.
-  await expect(page.getByText("LIVE TESTNET")).toBeVisible();
-  await expect(page.getByText("[LIVE RPC BROADCAST]").first()).toBeVisible();
+  // Durable state badge: v1.1 never reports a transient SUCCESS.
+  await expect(page.getByTestId("scenario-status")).toHaveAttribute("data-state", "ACTIVE");
 
-  // Co-signer drawer renders all 4 live EIP-712 signers when expanded.
+  // Tx-mode badge for the fixture's OFFLINE_SIMULATION mode.
+  await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible();
+
+  // Bidding log renders only the fixture's negotiation messages.
+  await page.getByRole("tab", { name: /Bidding log/i }).click();
+  const evidence = page.getByTestId("execution-evidence-panel");
+  await expect(evidence.getByText(/R3 · AGT-01 · QUORUM_LOCKED/)).toBeVisible();
+  await expect(evidence.getByText("18,184.93").first()).toBeVisible();
+
+  // Co-signer drawer renders the fixture's four signer proofs.
   await page.getByRole("button", { name: /Show co-signer approvals/ }).click();
-  await expect(page.getByText("AGT-04 · Nasrin Pharmacy")).toBeVisible();
-  await expect(page.getByText("AGT-02 · Fatema Textiles")).toBeVisible();
-  await expect(page.getByText("AGT-03 · Kamal Agro")).toBeVisible();
+  await expect(page.getByText(/AGT-04 · AGT-04 Fixture/)).toBeVisible();
+  await expect(page.getByText(/AGT-02 · AGT-02 Fixture/)).toBeVisible();
+  await expect(page.getByText(/AGT-03 · AGT-03 Fixture/)).toBeVisible();
 
-  // The error banner must NOT appear — mock returns 200.
+  // The error banner must NOT appear — the mock returns a valid result.
   await expect(page.getByText("Scenario Execution Failed")).toHaveCount(0);
 });

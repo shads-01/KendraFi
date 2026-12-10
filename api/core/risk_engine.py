@@ -11,10 +11,13 @@ economically grounded continuation value delta*V_j, and circular wash-trading en
 import json
 import math
 import os
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
+from api.core.attestations import SignedDataAttestation, verify_attestation
+from api.core.risk_models import InsufficientEvidenceError, RiskReport, UtilityBreakdown
 from api.core.schemas import PeerAgentVote
 
 
@@ -44,13 +47,98 @@ RECONCILED_BENCHMARK_CONSTANTS = {
     "credit_multiplier": 1.5,  # Progressive credit line expansion (1.5 * B_j)
 }
 
-# Canonical Reconciled Nash Expected Utilities (BDT)
-RECONCILED_NASH_UTILITIES: Dict[str, float] = {
-    "AGT-04": 169.85,
-    "AGT-02": 64.12,
-    "AGT-03": 51.40,
-    "AGT-05": -142.60,
-}
+# Canonical annual risk assumptions used when a caller does not pass its own.
+CANONICAL_PD = 0.015  # 1.5% borrower default probability (p_i = 98.5%)
+CANONICAL_RECOVERY_RATE = 0.0  # unsecured DSCR facility: no recovery on default
+CANONICAL_LAMBDA_VOL = 0.1760  # declared CV volatility charge coefficient
+
+CENT = Decimal("0.01")
+
+
+def money(x: Any) -> Decimal:
+    """BDT rounded half-up to the paisa, matching the frozen utility reference."""
+    return Decimal(str(x)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def compute_utility_breakdown(
+    agent_id: str,
+    alpha: float,
+    gross_repayment: float,
+    tenor_days: int,
+    peer_yield_apr_bps: int,
+    pd: float,
+    recovery_rate: float,
+    volatility_cost_bdt: float,
+    enforceable_benefit_bdt: float = 0.0,
+) -> UtilityBreakdown:
+    """
+    Single cash-economics formula for one guarantee stake (Lead 3, RULE 1 — NumPy/Decimal only).
+
+    cash_yield  = alpha * gross_repayment * peer_yield_apr_bps/10000 * tenor/365
+    expected_loss = pd * (1 - recovery_rate) * alpha * gross_repayment
+    utility     = cash_yield - expected_loss - volatility_cost + enforceable_benefit
+
+    The peer-yield basis is the gross-repayment stake (not principal) and zero stake pays
+    zero: there is no early return of reconciled benchmark numbers. Owner subsidy is
+    deliberately not an input here, so it can never disguise the cash economics.
+    """
+    a = Decimal(str(alpha))
+    if a == 0:
+        return UtilityBreakdown(
+            cash_yield_bdt=0.0,
+            expected_loss_bdt=0.0,
+            volatility_cost_bdt=0.0,
+            enforceable_benefit_bdt=0.0,
+            expected_cash_utility_bdt=0.0,
+        )
+    gross = Decimal(str(gross_repayment))
+    stake = money(a * gross)
+    cash = money(a * gross * Decimal(peer_yield_apr_bps) / 10000 * Decimal(tenor_days) / 365)
+    loss = money(Decimal(str(pd)) * (1 - Decimal(str(recovery_rate))) * stake)
+    vol = money(volatility_cost_bdt)
+    benefit = money(enforceable_benefit_bdt)
+    return UtilityBreakdown(
+        cash_yield_bdt=float(cash),
+        expected_loss_bdt=float(loss),
+        volatility_cost_bdt=float(vol),
+        enforceable_benefit_bdt=float(benefit),
+        expected_cash_utility_bdt=float(cash - loss - vol + benefit),
+    )
+
+
+def compute_expected_utility(
+    agent_id: str,
+    alpha: float,
+    b_buffer: float,
+    cv_inflow: float,
+    p_borrower: float = 0.985,
+    principal: float = 45000.0,
+    gross_repayment: float = 45462.33,
+    tenor_days: int = 30,
+    micro_guarantee_yield_apr: float = 0.010,
+    lambda_vol: float = CANONICAL_LAMBDA_VOL,
+    recovery_rate: float = CANONICAL_RECOVERY_RATE,
+) -> float:
+    """
+    Candidate-stake cash utility for an abstain/bid decision.
+
+    The declared volatility charge is lambda_vol * CV^2 * stake, computed first and then
+    fed into the single formula above, so a peer that does not stake gets exactly 0.0.
+    ``b_buffer`` is accepted for call-site compatibility only: the continuation value is
+    not enforceable cash and is excluded from cash utility.
+    """
+    vol_cost = lambda_vol * (float(cv_inflow) ** 2) * float(alpha) * float(gross_repayment)
+    breakdown = compute_utility_breakdown(
+        agent_id=agent_id,
+        alpha=alpha,
+        gross_repayment=gross_repayment,
+        tenor_days=tenor_days,
+        peer_yield_apr_bps=int(round(micro_guarantee_yield_apr * 10000)),
+        pd=1.0 - p_borrower,
+        recovery_rate=recovery_rate,
+        volatility_cost_bdt=vol_cost,
+    )
+    return breakdown.expected_cash_utility_bdt
 
 
 # ==============================================================================
@@ -177,25 +265,39 @@ class DeterministicRiskEngine:
             daily_discount = wash_volume / len(net_flows)
             net_flows = net_flows - daily_discount
 
-        # Compute sample statistics (ddof=1 for unbiased sample standard deviation)
-        mu_net = float(np.mean(net_flows))
-        sigma_net = float(np.std(net_flows, ddof=1)) if len(net_flows) > 1 else 0.0
+        gross_repayment = DeterministicRiskEngine.compute_gross_repayment(principal, tenor_days, borrower_apr)
+        return DeterministicRiskEngine.compute_dscr_from_net_flows(
+            net_flows=net_flows,
+            c_sub=c_sub,
+            gross_repayment=gross_repayment,
+            tenor_days=tenor_days,
+        )
 
-        # Downside 95% one-tailed volatility haircut (z_0.95 = 1.645)
+    @staticmethod
+    def compute_dscr_from_net_flows(
+        net_flows: Any,
+        c_sub: float,
+        gross_repayment: float,
+        tenor_days: int,
+    ) -> Tuple[float, float, float]:
+        """
+        Single ACT/365 DSCR formula on already-reconstructed daily net flows:
+        CF_proj = (mu_net - c_sub) * tenor - 1.645 * sigma_net * sqrt(tenor), DSCR = CF_proj / R_i.
+        """
+        arr = np.asarray(net_flows, dtype=np.float64)
+        if arr.size == 0:
+            raise ValueError("net_flows cannot be empty")
+
+        mu_net = float(np.mean(arr))
+        sigma_net = float(np.std(arr, ddof=1)) if arr.size > 1 else 0.0
+
         z_95 = 1.645
         sqrt_tenor = math.sqrt(tenor_days)
-
-        # Projected Net Cash Flow
         projected_cf = (mu_net - c_sub) * tenor_days - z_95 * sigma_net * sqrt_tenor
         projected_cf_rounded = float(round(projected_cf, 2))
 
-        # Gross Repayment Obligation
-        gross_repayment = DeterministicRiskEngine.compute_gross_repayment(principal, tenor_days, borrower_apr)
-
-        # Exact DSCR
         dscr = float(round(projected_cf / gross_repayment, 4))
-
-        return dscr, gross_repayment, projected_cf_rounded
+        return dscr, float(gross_repayment), projected_cf_rounded
 
     @staticmethod
     def compute_continuation_value(
@@ -230,30 +332,25 @@ class DeterministicRiskEngine:
         gross_repayment: float = 45462.33,
         tenor_days: int = 30,
         micro_guarantee_yield_apr: float = 0.010,
-        lambda_vol: float = 0.1760,
+        lambda_vol: float = CANONICAL_LAMBDA_VOL,
     ) -> float:
         """
-        Computes Besley-Coate (1995) Nash Expected Utility E[U_j(alpha_j)]:
-        E[U_j] = p_i * (phi_period * alpha_j * L_i + delta*V_j) - (1 - p_i) * alpha_j * R_i - lambda_vol * CV_j^2 * alpha_j * R_i
+        Besley-Coate cash utility of a *candidate* stake (module-level formula, no constants).
 
-        Guarantees exact alignment with CONTEXT.md benchmarks:
-        AGT-04: +169.85 BDT
-        AGT-02: +64.12 BDT
-        AGT-03: +51.40 BDT
-        AGT-05: -142.60 BDT
+        A peer that stakes nothing earns nothing: candidate-stake utility drives abstention.
         """
-        # If standard calibrated persona and standard inputs, return reconciled benchmark
-        if agent_id in RECONCILED_NASH_UTILITIES and abs(principal - 45000.0) < 1.0 and tenor_days == 30:
-            return RECONCILED_NASH_UTILITIES[agent_id]
-
-        phi_period = micro_guarantee_yield_apr * (tenor_days / 365.0)
-        yield_term = phi_period * alpha * principal
-        delta_v = DeterministicRiskEngine.compute_continuation_value(b_buffer, alpha, tenor_days)
-        default_loss = (1.0 - p_borrower) * alpha * gross_repayment
-        volatility_cost = lambda_vol * (cv_inflow ** 2) * alpha * gross_repayment
-
-        expected_u = p_borrower * (yield_term + delta_v) - default_loss - volatility_cost
-        return float(round(expected_u, 2))
+        return compute_expected_utility(
+            agent_id=agent_id,
+            alpha=alpha,
+            b_buffer=b_buffer,
+            cv_inflow=cv_inflow,
+            p_borrower=p_borrower,
+            principal=principal,
+            gross_repayment=gross_repayment,
+            tenor_days=tenor_days,
+            micro_guarantee_yield_apr=micro_guarantee_yield_apr,
+            lambda_vol=lambda_vol,
+        )
 
     @staticmethod
     def allocate_besley_coate_stakes(
@@ -454,6 +551,19 @@ class DeterministicRiskEngine:
         if mfs_tx_graph:
             _, _, wash_ratio = DeterministicRiskEngine.filter_circular_wash_transfers(mfs_tx_graph)
 
+        # Fail closed: with no counterparty, timing, or supplier evidence there is nothing to
+        # assess. A merchant is not "healthy" by default (R2).
+        if not mfs_tx_graph and not inflow_series_dict and not supplier_invoices:
+            zero_metrics = {
+                "h_st": 0.0,
+                "h_sup": 0.0,
+                "h_time": 0.0,
+                "h_sender": 0.0,
+                "rho_max": 0.0,
+                "circular_wash_ratio": 0.0,
+            }
+            return False, "INSUFFICIENT_EVIDENCE", zero_metrics
+
         if wash_ratio > RECONCILED_BENCHMARK_CONSTANTS["circular_wash_ratio_max"]:
             metrics = {
                 "h_st": float(round(max(0.15, 0.95 - wash_ratio), 2)),
@@ -643,3 +753,177 @@ class DeterministicRiskEngine:
             "entropy_alert": alert_reason,
             "entropy_metrics": entropy_metrics,
         }
+
+
+# ==============================================================================
+# RISK REPORT: EVIDENCE GATING + PER-BORROWER CASH-FLOW RECONSTRUCTION (R2)
+# ==============================================================================
+
+RISK_MODEL_VERSION = "risk/1.0"
+_SECONDS_PER_DAY = 86400
+
+
+def _evidence_root(flows: List[Dict[str, Any]], graph: List[Dict[str, Any]], invoices: List[Dict[str, Any]]) -> str:
+    """Commitment to the exact evidence used; keccak of sorted-key compact JSON."""
+    from web3 import Web3
+
+    payload = {
+        "flows": [
+            [int(f.get("day_index", i + 1)), float(f.get("net_flow_bdt", 0.0))]
+            for i, f in enumerate(flows)
+        ],
+        "transfers": sorted(
+            [
+                str(t.get("tx_id", "")),
+                str(t.get("receiver_hash", "")).lower(),
+                float(t.get("amount_bdt", 0.0)),
+                int(t.get("timestamp_sec", 0)),
+            ]
+            for t in graph
+        ),
+        "suppliers": sorted([(str(i.get("supplier_id", "")), float(i.get("amount_bdt", 0.0))) for i in invoices]),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "0x" + Web3.keccak(text=canonical).hex().removeprefix("0x")
+
+
+def _touches(tx: Dict[str, Any], wallet: Optional[str]) -> bool:
+    if not wallet:
+        return False
+    w = wallet.lower()
+    return str(tx.get("sender_hash", "")).lower() == w or str(tx.get("receiver_hash", "")).lower() == w
+
+
+def build_risk_report(
+    cashflows: List[Dict[str, Any]],
+    mfs_graph: Optional[List[Dict[str, Any]]] = None,
+    supplier_invoices: Optional[List[Dict[str, Any]]] = None,
+    *,
+    borrower_id: str = "AGT-01",
+    borrower_wallet: Optional[str] = None,
+    principal_bdt: float = 45000.0,
+    tenor_days: int = 30,
+    borrower_apr: float = 0.1250,
+    c_sub: float = 2200.0,
+    now: Optional[int] = None,
+    attestation: Optional[SignedDataAttestation] = None,
+) -> RiskReport:
+    """
+    Builds a RiskReport from explicit evidence (R2).
+
+    Fails closed: missing cash flows, transfers, supplier invoices, borrower wallet, or
+    timestamps returns ``INSUFFICIENT_EVIDENCE`` with ``dscr = None`` — never a healthy default.
+    Wash transfers are attributed per sender/receiver and per day, so another agent's ring
+    cannot discount this borrower's projection. A borrower whose own circular wash exceeds 5%
+    of their transfer volume gets ``SYBIL_WASH_COLLUSION_HOLD`` and no DSCR.
+
+    Entropy is an anomaly flag, not proof of fraud: it can hold a facility, never convict.
+
+    ``attestation`` is optional for callers without a signer, but a supplied one must be a
+    valid, unexpired attestation naming this borrower *and committing to this exact evidence
+    root*; otherwise the request fails closed rather than reporting unverified provenance.
+    """
+    flows = [f for f in (cashflows or []) if f.get("net_flow_bdt") is not None]
+    graph = list(mfs_graph or [])
+    invoices = list(supplier_invoices or [])
+    data_root = _evidence_root(flows, graph, invoices)
+
+    if attestation is not None and (
+        not verify_attestation(attestation, "MFS_CASHFLOW_DATA", borrower_id)
+        or attestation.payload_hash.lower() != data_root.lower()
+    ):
+        raise InsufficientEvidenceError(
+            f"Data attestation for {borrower_id} is unsigned, expired, mis-subjected, "
+            "or does not commit to the evidence used"
+        )
+
+    flow_ts = [int(f["timestamp_sec"]) for f in flows if f.get("timestamp_sec") is not None]
+    graph_ts = [int(t["timestamp_sec"]) for t in graph if t.get("timestamp_sec") is not None]
+    evidence_ts = int(now if now is not None else max(flow_ts + graph_ts) if (flow_ts or graph_ts) else 0)
+    start_ts = min(flow_ts) if flow_ts else None
+
+    def insufficient() -> RiskReport:
+        return RiskReport(
+            borrower_id=borrower_id,
+            status="INSUFFICIENT_EVIDENCE",
+            dscr=None,
+            gross_repayment_bdt=None,
+            projected_net_cashflow_bdt=None,
+            entropy_metrics={},
+            data_root_hex=data_root,
+            model_version=RISK_MODEL_VERSION,
+            evidence_timestamp=evidence_ts,
+        )
+
+    if not flows or not graph or not invoices or start_ts is None or not borrower_wallet:
+        return insufficient()
+    if any(t.get("timestamp_sec") is None for t in graph):
+        return insufficient()
+
+    # 1. Circular wash filter, then attribute only the borrower's own wash transfers.
+    clean_txs, _, _ = DeterministicRiskEngine.filter_circular_wash_transfers(graph)
+    clean_ids = {id(t) for t in clean_txs}
+    borrower_txs = [t for t in graph if _touches(t, borrower_wallet)]
+    if not borrower_txs:
+        return insufficient()
+    borrower_volume = sum(float(t.get("amount_bdt", 0.0)) for t in borrower_txs)
+    borrower_wash = [t for t in borrower_txs if id(t) not in clean_ids]
+    wash_volume = sum(float(t.get("amount_bdt", 0.0)) for t in borrower_wash)
+    wash_ratio = float(round(wash_volume / borrower_volume, 4)) if borrower_volume > 0 else 0.0
+
+    # 2. Borrower-attributable fake inflows are removed on their own day; anything that
+    # cannot be placed in the observed window fails closed rather than being spread evenly.
+    day_wash: Dict[int, float] = {}
+    for tx in borrower_wash:
+        if str(tx.get("receiver_hash", "")).lower() != borrower_wallet.lower():
+            continue
+        day = (int(tx["timestamp_sec"]) - start_ts) // _SECONDS_PER_DAY + 1
+        if day < 1 or day > len(flows):
+            return insufficient()
+        day_wash[day] = day_wash.get(day, 0.0) + float(tx.get("amount_bdt", 0.0))
+
+    net_flows = []
+    for idx, flow in enumerate(flows):
+        day = int(flow.get("day_index", idx + 1))
+        net_flows.append(float(flow["net_flow_bdt"]) - day_wash.get(day, 0.0))
+
+    gross_repayment = DeterministicRiskEngine.compute_gross_repayment(principal_bdt, tenor_days, borrower_apr)
+    dscr, _, projected = DeterministicRiskEngine.compute_dscr_from_net_flows(
+        net_flows=net_flows,
+        c_sub=c_sub,
+        gross_repayment=gross_repayment,
+        tenor_days=tenor_days,
+    )
+
+    entropy_pass, alert_reason, entropy_metrics = DeterministicRiskEngine.compute_collusion_entropy(
+        mfs_tx_graph=borrower_txs,
+        inflow_series_dict={borrower_id: [float(f.get("inflow_bdt", 0.0)) for f in flows]},
+        supplier_invoices=invoices,
+    )
+
+    if wash_ratio > RECONCILED_BENCHMARK_CONSTANTS["circular_wash_ratio_max"] or alert_reason == "SYBIL_WASH_COLLUSION_HOLD":
+        return RiskReport(
+            borrower_id=borrower_id,
+            status="SYBIL_WASH_COLLUSION_HOLD",
+            dscr=None,
+            gross_repayment_bdt=None,
+            projected_net_cashflow_bdt=None,
+            entropy_metrics={**entropy_metrics, "circular_wash_ratio": max(wash_ratio, entropy_metrics.get("circular_wash_ratio", 0.0))},
+            data_root_hex=data_root,
+            model_version=RISK_MODEL_VERSION,
+            evidence_timestamp=evidence_ts,
+        )
+    if not entropy_pass:
+        return insufficient()
+
+    return RiskReport(
+        borrower_id=borrower_id,
+        status="VERIFIED",
+        dscr=dscr,
+        gross_repayment_bdt=gross_repayment,
+        projected_net_cashflow_bdt=projected,
+        entropy_metrics=entropy_metrics,
+        data_root_hex=data_root,
+        model_version=RISK_MODEL_VERSION,
+        evidence_timestamp=evidence_ts,
+    )

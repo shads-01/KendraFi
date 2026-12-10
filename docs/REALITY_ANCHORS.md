@@ -21,12 +21,14 @@
 ## 2. How to use in the pitch (3 lines)
 
 - **Impact segment:** cite rows 1, 3, 7 — "the problem is real and *officially measured* — IFC, MRA, Bangladesh Bank — our simulation sits on top of published data, not invented inputs."
-- **Business segment:** cite rows 5, 6, 8 — disbursement flow exists (market), concessional BB capital exists (our 20/80 tranche story), and a live bKash 50k merchant loan is exactly the solo-MFS baseline our backtest beats (AUC 0.8769 vs 0.7190).
+- **Business segment:** cite rows 5, 6, 8 — disbursement flow exists (market), concessional BB capital exists (our 20/80 tranche story), and a live bKash 50k merchant loan is exactly the product class our *synthetic* baseline models (AUC 0.8769 vs 0.7190 within one simulated world).
 - **One-liner for slides:** "Every number we simulate stands on Bangladesh Bank, MRA, IFC, and bKash published figures. Sources on screen."
+
+> **Scope warning for every slide:** model results come from a **synthetic mechanism simulation**, not field evidence. The generator feeds the tested mechanisms (peer stake share, H_st gating, monsoon buffer) into default propensity, so the measured gap is partly structural — `docs/backtest_results.json` discloses this as `dataset_parameters.structural_circularity_disclosed`. Never present the AUC or NPL figures as causal, observed, or field-validated outcomes.
 
 ## 3. Honesty ladder (state on slide, in this order)
 
-1. Synthetic Monte Carlo backtest — **done**, numbers locked and reproducible (AUC 0.8769, NPL −60.76%).
+1. Synthetic mechanism simulation — **done**, numbers locked and reproducible (AUC 0.8769, NPL −60.76%), scope disclosed: designed mechanism, not field evidence.
 2. Official public anchors — **done** (this doc).
 3. 90-day shadow pilot with an MRA-licensed MFI — **designed** (see `docs/plans/2026-10-26-demand-evidence-validation-plan.md` Workstream B), execution Q1 2027.
 

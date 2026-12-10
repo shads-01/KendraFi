@@ -327,8 +327,8 @@ export function CommandCenterScreen({
             if (stageIndex === 2) return "blocked";
             return "pending";
         }
-        if (scenario === "bailout" && stageIndex >= 3) {
-            return "warn";
+        if (scenario === "wash" && stageIndex >= 3) {
+            return "blocked";
         }
         return "complete";
     };
@@ -374,8 +374,8 @@ export function CommandCenterScreen({
                     : "NOT_PRODUCED"
                 : scenario === "blocked"
                     ? "Locked · ৳0 paid"
-                    : scenario === "bailout"
-                        ? "Flood reserve active"
+                    : scenario === "wash"
+                        ? "Held · ৳0 paid"
                         : repaidSweep
                             ? "30-day loan repaid"
                             : "৳44,325 sent to supplier",
@@ -391,7 +391,7 @@ export function CommandCenterScreen({
             <section className="kf-command-deck">
                 <div className="kf-deck-top">
                     <div className="kf-scenario-tabs" role="group" aria-label="Select protocol scenario">
-                        {(["valid", "blocked", "bailout"] as ScenarioId[]).map((id) => {
+                        {(["valid", "blocked", "wash"] as ScenarioId[]).map((id) => {
                             const item = SCENARIOS[id];
                             const isCurrent = scenario === id;
                             return (
@@ -1328,10 +1328,10 @@ export function CommandCenterScreen({
                                                 ? isBn
                                                     ? "অনিবন্ধিত ওয়ালেটে পরিশোধ"
                                                     : "Paid to unregistered wallet"
-                                                : scenario === "bailout" && !isCustomActive
+                                                : scenario === "wash" && !isCustomActive
                                                     ? isBn
-                                                        ? "সুরক্ষিত পাইকার পরিশোধ"
-                                                        : "Protected supplier payout"
+                                                        ? "হোল্ড · কোনো পরিশোধ নেই"
+                                                        : "Held · no supplier payout"
                                                     : isBn
                                                         ? "সরাসরি পাইকারকে পরিশোধ"
                                                         : "Paid directly to supplier"}

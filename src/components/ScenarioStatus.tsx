@@ -43,7 +43,11 @@ export function ScenarioStatus({ receipt, lang = "en", previewLabel }: ScenarioS
     );
   }
 
-  const known = LABELS[receipt.status];
+  // INSUFFICIENT_EVIDENCE with a risk report is Lead 3's evidence hold; without one, nothing was produced.
+  const known =
+    receipt.status === "INSUFFICIENT_EVIDENCE" && receipt.riskReport
+      ? { en: "Held · insufficient risk evidence", bn: "হোল্ড · ঝুঁকির প্রমাণ অপর্যাপ্ত", tone: "danger" as Tone }
+      : LABELS[receipt.status];
   const concentrated =
     receipt.status === "CHAIN_SETTLEMENT_FAILED" || receipt.txMode === "ONCHAIN_ERROR";
 

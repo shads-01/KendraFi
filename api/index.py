@@ -41,6 +41,7 @@ from api.core.mfs_security import (
     get_mfs_provider_secret,
 )
 from api.core.persistence import (
+    FacilityNotFoundError,
     PersistenceError,
     process_mfs_payment_atomic,
     create_or_update_appeal,
@@ -415,6 +416,23 @@ async def ingest_mfs_repayment_webhook(
         "facility_id": payload.facility_id,
         "ledger": ledger_row,
     }
+
+
+@app.get("/api/kendra/ledger", dependencies=[Depends(rate_limit("ledger", limit=60, per_seconds=60))])
+async def get_credit_ledger(
+    request: Request,
+    facility_id: Optional[str] = None,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Durable facility state for reload rehydration (removed in 8138683; the BFF and UI depend on it)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if facility_id:
+        row = get_facility_ledger(facility_id)
+        if row is None:
+            raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
+        return {"facility": row, "appeals": list_appeals(facility_id=facility_id)}
+    return {"facilities": list_facility_ledgers(limit=25), "appeals": list_appeals(limit=25)}
 
 
 @app.post("/api/kendra/appeal", dependencies=[Depends(rate_limit("appeal", limit=20, per_seconds=60))])

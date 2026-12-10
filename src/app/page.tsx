@@ -258,7 +258,7 @@ export default function HomePage() {
     const scenarioApiMap: Record<ScenarioId, string> = {
       valid: "SCENARIO_A_VALID",
       blocked: "SCENARIO_B_REDTEAM",
-      bailout: "SCENARIO_C_SYBIL_WASH",
+      wash: "SCENARIO_C_SYBIL_WASH",
     };
 
     // Start stage progression cleanly while waiting for backend + Base Sepolia RPC
@@ -706,7 +706,7 @@ export default function HomePage() {
               ? "Approved · 4 of 5 signed"
               : scenario === "blocked"
                 ? "Blocked · Unregistered seller"
-                : "Flood relief active";
+                : "Held · circular transfers";
 
   return (
     <div className="kf-shell" data-lang-switching={langSwitching ? "true" : "false"}>
@@ -851,7 +851,7 @@ export default function HomePage() {
               const isLiveRpc = activeMode === "LIVE_RPC_BROADCAST";
               return (
                 <span className="kf-net-badge">
-                  <span className={`kf-dot ${isLiveRpc ? "kf-dot--valid" : "kf-dot--bailout"}`} />
+                  <span className={`kf-dot ${isLiveRpc ? "kf-dot--valid" : "kf-dot--warn"}`} />
                   <span>
                     {isLiveRpc
                       ? "LIVE TESTNET"

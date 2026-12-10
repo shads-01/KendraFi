@@ -56,7 +56,7 @@ test("blocked and chain-error runs show no downstream proof or approval", async 
   });
 
   await openWorkspace(page);
-  await page.getByRole("button", { name: /Monsoon Relief/i }).click();
+  await page.getByRole("button", { name: /Wash-Ring Hold/i }).click(); // scenario 03 is the wash hold (I3)
 
   await expect(page.getByText("SYBIL_WASH_COLLUSION_HOLD").first()).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(/CDS94 Range Proof VERIFIED/)).toHaveCount(0);

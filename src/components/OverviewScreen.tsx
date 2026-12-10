@@ -116,21 +116,22 @@ export function OverviewScreen({
           ],
         },
       ]
-      : heroScenario === "bailout"
+      : heroScenario === "wash"
         ? [
           {
-            id: "bailout-row",
-            label: "Relief Pool",
-            totalValueFormatted: "100%",
+            id: "wash-row",
+            label: "Held",
+            totalValueFormatted: "0%",
             segments: [
               {
-                id: "bailout-seg",
-                label: "Monsoon Cushion",
+                id: "wash-seg",
+                label: "No facility created",
                 sharePct: 100,
-                formattedValue: `${taka(45462.33, lang, 2)} Co-Staked`,
-                color: "var(--kf-peer)",
-                pattern: "solid",
-                description: "Automated monsoon relief protocol redistributing repayment obligations.",
+                formattedValue: `${taka(0, lang, 2)} Co-Staked`,
+                color: "var(--kf-accent)",
+                pattern: "hatch",
+                hatchColor: "var(--kf-accent)",
+                description: "Circular transfers in the borrower's own evidence held the request before any backer pledged.",
               },
             ],
           },
@@ -176,7 +177,7 @@ export function OverviewScreen({
         ];
 
   const heroToneAttr =
-    heroScenario === "blocked" ? "bad" : heroScenario === "bailout" ? "peer" : "good";
+    heroScenario === "blocked" ? "bad" : heroScenario === "wash" ? "peer" : "good";
   const heroSignedCount = heroScenario === "blocked" ? 0 : 4;
 
   return (
@@ -303,10 +304,10 @@ export function OverviewScreen({
                       ? isBn
                         ? "বাতিল"
                         : "Blocked"
-                      : heroScenario === "bailout"
+                      : heroScenario === "wash"
                         ? isBn
-                          ? "সহায়তা"
-                          : "Relief Active"
+                          ? "হোল্ড"
+                          : "Held"
                         : isBn
                           ? "অনুমোদিত"
                           : "Approved"}
@@ -321,7 +322,7 @@ export function OverviewScreen({
                       [
                         { id: "valid", label: isBn ? "অনুমোদিত" : "Approved" },
                         { id: "blocked", label: isBn ? "বাতিল" : "Blocked" },
-                        { id: "bailout", label: isBn ? "সহায়তা" : "Relief" },
+                        { id: "wash", label: isBn ? "হোল্ড" : "Held" },
                       ] as const
                     ).map((tab) => (
                       <button
@@ -522,8 +523,8 @@ export function OverviewScreen({
           <div>
             <h2 className={`kf-section-title kf-display ${isBn ? "kf-bn" : ""}`} lang={lang}>
               {isBn
-                ? "অনুমোদন, জাল রসিদ প্রতিরোধ ও বন্যাকালীন সুরক্ষা সরাসরি দেখুন।"
-                : "Walk through an approval, a blocked scam receipt, and flood relief."}
+                ? "অনুমোদন, জাল রসিদ প্রতিরোধ ও চক্রাকার লেনদেনের হোল্ড সরাসরি দেখুন।"
+                : "Walk through an approval, a blocked scam receipt, and a circular-transfer hold."}
             </h2>
           </div>
           <p className="kf-section-desc">
@@ -534,13 +535,13 @@ export function OverviewScreen({
         </div>
 
         <div className="kf-scenario-cards">
-          {(["valid", "blocked", "bailout"] as ScenarioId[]).map((key) => {
+          {(["valid", "blocked", "wash"] as ScenarioId[]).map((key) => {
             const item = SCENARIOS[key];
             const caseStatus =
-              key === "valid" ? "approved" : key === "blocked" ? "blocked" : "relief";
+              key === "valid" ? "approved" : key === "blocked" ? "blocked" : "held";
             const statusSeal =
-              key === "valid" ? "st-approved" : key === "blocked" ? "st-blocked" : "st-relief";
-            const stampWord = key === "valid" ? "Paid" : key === "blocked" ? "Blocked" : "Relief";
+              key === "valid" ? "st-approved" : key === "blocked" ? "st-blocked" : "st-held";
+            const stampWord = key === "valid" ? "Paid" : key === "blocked" ? "Blocked" : "Held";
             return (
               <article
                 key={item.id}

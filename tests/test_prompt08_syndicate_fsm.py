@@ -264,6 +264,16 @@ def test_fastapi_bailout_endpoint_is_monsoon_grace(api_client):
     assert api_client.post("/api/kendra/bailout", json=attested).status_code == 409
 
 
+def test_fastapi_ledger_endpoint_rehydrates_a_facility(api_client):
+    """Regression (I3): the UI rehydrates after reload from /api/kendra/ledger; 8138683 had removed it."""
+    facility_id = _active_facility(api_client)
+    resp = api_client.get("/api/kendra/ledger", params={"facility_id": facility_id})
+    assert resp.status_code == 200
+    assert resp.json()["facility"]["facility_id"] == facility_id and resp.json()["facility"]["status"] == "ACTIVE"
+    assert api_client.get("/api/kendra/ledger", params={"facility_id": "INV-DOES-NOT-EXIST"}).status_code == 404
+    assert facility_id in {f["facility_id"] for f in api_client.get("/api/kendra/ledger").json()["facilities"]}
+
+
 def test_fastapi_state_endpoint(api_client):
     empty = api_client.get("/api/kendra/state").json()  # no fixture facility is presented as live state
     assert empty["current_facility"] is None and empty["guarantor_quorum"] == []

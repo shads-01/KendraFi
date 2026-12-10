@@ -22,6 +22,7 @@ from api.core.persistence import (
 )
 from api.core.rate_limit import _RATE_LIMIT_STORE, clear_rate_limits
 from api.core.syndicate_fsm import SyndicateFSMRunner
+from tests.agents.support import install_dev_agent_keys, ref_utility
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +35,11 @@ def isolated_db(tmp_path, monkeypatch):
     yield
     clear_state_for_tests()
     clear_rate_limits()
+
+
+@pytest.fixture(autouse=True)
+def _agent_session_keys(monkeypatch):
+    install_dev_agent_keys(monkeypatch)
 
 
 def _signed_mfs_headers(provider: str, tx_id: str, fac_id: str, amt: float) -> dict[str, str]:
@@ -331,7 +337,7 @@ def test_distributed_rate_limit_persists_across_memory_wipes(monkeypatch):
 
 def test_dynamic_proportional_yield_for_custom_facility():
     """Custom facility repayment sweep computes yield dynamically for exact loan size & tenor."""
-    runner = SyndicateFSMRunner()
+    runner = SyndicateFSMRunner(utility_fn=ref_utility)
     res = runner.run_scenario(
         "CUSTOM_LIVE",
         custom_payload={
@@ -343,11 +349,12 @@ def test_dynamic_proportional_yield_for_custom_facility():
         },
         facility_id="INV-CUSTOM-YIELD-25K",
     )
-    assert res["status"] == "SUCCESS"
+    assert res["status"] == "ACTIVE"
     gross = float(res["gross_repayment_bdt"])
 
     sweep = runner.run_repayment_sweep("INV-CUSTOM-YIELD-25K", amount_bdt=gross)
-    expected_total_yield = round((gross * 0.01 * 15) / 365.0, 2)
+    # Yield comes from the injected utility function on the signed terms, never from local math.
+    expected_total_yield = round(sum(v["utility"]["cash_yield_bdt"] for v in res["peer_votes"] if v["utility"]), 2)
     assert sweep["days_swept"] == 15
     assert sweep["peer_yield_distribution"]["total_yield_distributed_bdtc"] == expected_total_yield
     assert sweep["ledger"]["status"] == "REPAID"

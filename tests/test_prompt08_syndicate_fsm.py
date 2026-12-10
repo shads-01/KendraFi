@@ -5,15 +5,17 @@ JSON Trace Exporter, Next.js BFF Routes, and Post-Lending Repayment Sweep.
 """
 
 import json
+import math
 import os
 import pytest
 from fastapi.testclient import TestClient
 
 from api.index import app
+from api.core import syndicate_fsm
 from api.core.syndicate_fsm import SyndicateFSMRunner
 from api.core.persistence import clear_state_for_tests
 from api.core.schemas import FSMState
-from tests.agents.support import install_dev_agent_keys, ref_utility
+from tests.agents.support import install_dev_agent_keys, ref_utility, signed_weather
 
 
 ATTESTATION = "0x" + "5e" * 32
@@ -131,10 +133,10 @@ def test_quorum_signatures_are_independent_full_terms_signatures(fsm_runner):
     assert {v["decision"] for v in res["peer_votes"] if v["alpha_star"]} == {"SIGNED_EIP712"}
 
 
-def test_missing_utility_function_fails_closed():
+def test_missing_utility_function_fails_closed(monkeypatch):
+    monkeypatch.setattr(syndicate_fsm, "resolve_production_utility_fn", lambda: None)  # no utility available
     res = SyndicateFSMRunner(utility_fn=None).run_scenario("SCENARIO_A_VALID")
-    if res["status"] != "NO_DEAL":
-        pytest.skip("risk_engine.compute_utility_breakdown is integrated; fail-closed path not reachable")
+    assert res["status"] == "NO_DEAL"
     assert res["no_deal_reason"] == "UTILITY_FUNCTION_UNAVAILABLE"
     assert res["tx_result"] is None
 
@@ -250,23 +252,31 @@ def test_fastapi_bailout_endpoint_is_monsoon_grace(api_client):
     payload = {"facility_id": facility_id, "trigger_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"}
     assert api_client.post("/api/kendra/bailout", json=payload).status_code == 400  # attestation required
 
-    resp = api_client.post("/api/kendra/bailout", json={**payload, "weather_attestation_hash": ATTESTATION})
+    bare_hash = {**payload, "weather_attestation_hash": ATTESTATION}  # no signed provenance
+    assert api_client.post("/api/kendra/bailout", json=bare_hash).status_code == 400
+    attested = {**payload, "weather_attestation": signed_weather(facility_id)}
+    resp = api_client.post("/api/kendra/bailout", json=attested)
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "GRACE_EXTENDED"
     assert data["collateral_status"] == "LOCKED"
     assert data["grace_extension_days"] == 14
-    assert api_client.post("/api/kendra/bailout", json={**payload, "weather_attestation_hash": ATTESTATION}).status_code == 409
+    assert api_client.post("/api/kendra/bailout", json=attested).status_code == 409
 
 
 def test_fastapi_state_endpoint(api_client):
+    empty = api_client.get("/api/kendra/state").json()  # no fixture facility is presented as live state
+    assert empty["current_facility"] is None and empty["guarantor_quorum"] == []
+    assert len(empty["agent_mandates"]) == 5
+
+    facility_id = _active_facility(api_client)
     resp = api_client.get("/api/kendra/state")
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "OPERATIONAL"
-    assert "current_facility" in data
-    assert "guarantor_quorum" in data
-    assert len(data["guarantor_quorum"]) >= 4
+    assert data["current_facility"]["facility_id"] == facility_id
+    quorum = data["guarantor_quorum"]
+    assert len(quorum) == 3 and math.isclose(sum(g["stake_bdt"] for g in quorum), data["current_facility"]["gross_repayment_bdt"], abs_tol=0.01)
 
 
 # ==============================================================================

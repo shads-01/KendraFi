@@ -11,7 +11,7 @@ computed here: agents call the injected UtilityFn.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -171,7 +171,7 @@ def run_cnp(request: GuaranteeRequest, agents: Mapping[str, AgentPolicy], utilit
         draft,
         guarantors=tuple(pool[a].account_address for a in order),
         guarantor_stakes=tuple(guarantor_stakes_minor(alphas, draft.gross_repayment)),
-        risk_report_hash=keccak_canonical_json(asdict(risk)),
+        risk_report_hash=keccak_canonical_json(risk.model_dump()),  # == risk_integration.risk_report_hash
         model_version=keccak_text(risk.model_version),
     )
     accepts = [pool[a].evaluate(final_terms, risk, alpha, offered, utility_fn, round_num=3, now=now)

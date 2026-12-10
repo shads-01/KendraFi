@@ -132,3 +132,23 @@ class ScriptedChainGateway:
     def get_transaction(self, handle):
         self.calls.append(("get_transaction", handle))
         return self._next("lookup")
+
+
+def signed_weather(facility_id: str) -> dict:
+    """Test-issuer weather attestation naming one facility (TEST_WEATHER_ATTESTATION, never a live oracle)."""
+    import time
+
+    from api.core.attestations import sign_attestation
+
+    now = int(time.time())
+    return sign_attestation(
+        attestation_id=f"ATT-WEATHER-{facility_id}", subject_id=facility_id, kind="TEST_WEATHER_ATTESTATION",
+        payload_hash="0x" + "41" * 32, issuer="TEST-WEATHER-ORACLE", issued_at=now - 60, expires_at=now + 3600,
+    ).model_dump()
+
+
+def weather_hash(attestation: dict) -> str:
+    """The bytes32 the relayer receives: keccak256 of the attestation's canonical JSON."""
+    from api.core.risk_integration import risk_report_hash
+
+    return risk_report_hash(attestation)

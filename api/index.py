@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
 from api.core.schemas import (
+    minor_to_bdt,
     ExecuteScenarioRequest,
     RepaymentSweepRequest,
     FlashBailoutRequest,
@@ -56,6 +57,7 @@ from api.core.zerotrust_guard import (
     get_supabase_client,
     is_production_runtime,
 )
+from api.agents.chain_gateway import select_chain_gateway
 from api.core.syndicate_fsm import SyndicateFSMRunner
 from api.core.rate_limit import rate_limit
 from api.core.logging_mw import StructuredLoggingMiddleware
@@ -163,7 +165,8 @@ async def persistence_exception_handler(request: Request, exc: PersistenceError)
         content={"error": {"code": exc.status_code, "reason": exc.code, "message": str(exc)}},
     )
 
-runner = SyndicateFSMRunner()
+# AA worker + relayer when AA_WORKER_URL / WORKER_HMAC_SECRET are set; otherwise labelled offline simulation.
+runner = SyndicateFSMRunner(chain_gateway=select_chain_gateway())
 mfs_provider = SimulatedMFSProvider()  # explicitly simulated until real provider credentials exist
 
 
@@ -494,13 +497,13 @@ async def execute_flash_bailout(
     x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
 ):
     """
-    Deprecated route name: requests the one-shot 14-day monsoon grace extension on an ACTIVE facility,
-    gated on a weather attestation hash. Collateral stays locked; there is no bailout.
+    Deprecated route name: requests the one-shot 14-day monsoon grace extension on an ACTIVE facility.
+    The signed weather attestation is verified off-chain before the relayer call. Collateral stays locked.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
     result = runner.run_monsoon_grace(
         facility_id=payload.facility_id,
-        weather_attestation_hash=payload.weather_attestation_hash,
+        weather_attestation=payload.weather_attestation,
         reason=payload.trigger_reason,
     )
     return result
@@ -512,25 +515,23 @@ async def get_system_state(
     x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
     x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
 ):
-    """Returns current syndicate system state, agents, and contract parameters."""
+    """Current state from the durable ledger: the latest facility and its signed quorum (none before any run)."""
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    latest = (list_facility_ledgers(limit=1) or [None])[0]
+    terms = (latest or {}).get("terms") or {}
+    stakes = {g.lower(): int(st) for g, st in zip(terms.get("guarantors") or [], terms.get("guarantor_stakes") or [])}
     return {
         "status": "OPERATIONAL",
-        "current_facility": {
-            "invoice_id": "INV-2026-DHAKA-001",
-            "borrower": "AGT-01 (Rahim Store)",
-            "supplier": "Meghna Group Wholesale (0x71c...a91)",
-            "principal_bdt": 45000.00,
-            "gross_repayment_bdt": 45462.33,
-            "dscr": 1.6800,
-            "tenor_days": 30,
-            "status": "ACTIVE",
-        },
+        "current_facility": latest,
         "guarantor_quorum": [
-            {"agent_id": "AGT-04", "name": "Nasrin Pharmacy", "stake_pct": 40.0, "stake_bdt": 18184.93},
-            {"agent_id": "AGT-02", "name": "Fatema Textiles", "stake_pct": 35.0, "stake_bdt": 15911.82},
-            {"agent_id": "AGT-03", "name": "Kamal Agro", "stake_pct": 25.0, "stake_bdt": 11365.58},
-            {"agent_id": "AGT-05", "name": "Sohel Electronics", "stake_pct": 0.0, "stake_bdt": 0.00, "status": "ABSTAINED_CV_EXCEEDED"},
+            {"agent_id": aid, "alpha_star": alpha,
+             "stake_bdt": minor_to_bdt(stakes[runner.policies[aid].account_address.lower()])}
+            for aid, alpha in (terms.get("allocations") or {}).items()
+        ],
+        "agent_mandates": [
+            {"agent_id": p.agent_id, "max_alpha_bps": p.max_alpha_bps, "min_yield_apr_bps": p.min_yield_apr_bps,
+             "max_cv": p.max_cv}
+            for p in runner.policies.values()
         ],
         "macro_parameters": {
             "apr": 12.50,

@@ -25,7 +25,9 @@ from tests.agents.support import (
     failed_receipt,
     install_dev_agent_keys,
     ref_utility,
+    signed_weather,
     timeout_receipt,
+    weather_hash,
 )
 
 ATTESTATION = "0x" + "5e" * 32
@@ -64,7 +66,7 @@ def test_wash_hold_never_calls_escrow_or_bailout(runner, mock_relayer):
     ledger = get_facility_ledger(state["facility_id"])
     assert ledger["status"] == "SYBIL_WASH_COLLUSION_HOLD" and ledger["collateral_unlocked"] is False
     with pytest.raises(FacilityConflictError):
-        runner.run_monsoon_grace(state["facility_id"], ATTESTATION)
+        runner.run_monsoon_grace(state["facility_id"], signed_weather(state["facility_id"]))
     assert mock_relayer.calls == []
 
 
@@ -101,7 +103,7 @@ def test_failed_escrow_is_not_active(runner, mock_relayer):
     ledger = get_facility_ledger(res["facility_id"])
     assert ledger["status"] == "CHAIN_SETTLEMENT_FAILED" and ledger["tx_result"]["error"] == "EXECUTION_REVERTED"
     with pytest.raises(FacilityConflictError):
-        runner.run_monsoon_grace(res["facility_id"], ATTESTATION)
+        runner.run_monsoon_grace(res["facility_id"], signed_weather(res["facility_id"]))
 
 
 def test_confirmed_escrow_is_active_with_full_terms_and_signatures(runner, mock_relayer):
@@ -127,22 +129,28 @@ def test_offline_simulation_is_labelled_and_never_a_live_claim():
 
 def test_monsoon_requires_existing_active_facility(runner, mock_relayer):
     with pytest.raises(FacilityNotFoundError):
-        runner.run_flash_bailout("UNKNOWN-FACILITY", weather_attestation_hash=ATTESTATION)
+        runner.run_monsoon_grace("UNKNOWN-FACILITY", signed_weather("UNKNOWN-FACILITY"))
     res = runner.run_scenario("SCENARIO_A_VALID")
     fid = res["facility_id"]
     with pytest.raises(FacilityValidationError):
         runner.run_monsoon_grace(fid, None)
     with pytest.raises(FacilityValidationError):
         runner.run_monsoon_grace(fid, "0x" + "00" * 32)
+    with pytest.raises(FacilityValidationError):
+        runner.run_monsoon_grace(fid, ATTESTATION)  # a bare hash carries no verifiable provenance
+    with pytest.raises(FacilityValidationError):
+        runner.run_monsoon_grace(fid, signed_weather("ANOTHER-FACILITY"))  # replay for another facility
+    assert mock_relayer.grace_calls == 0
 
-    out = runner.run_flash_bailout(fid, weather_attestation_hash=ATTESTATION)  # deprecated alias
+    attestation = signed_weather(fid)
+    out = runner.run_monsoon_grace(fid, attestation)
     assert out["status"] == "GRACE_EXTENDED"
     assert out["ledger"]["status"] == "GRACE_EXTENDED"
     assert out["ledger"]["collateral_unlocked"] is False
     assert out["collateral_status"] == "LOCKED"
-    assert mock_relayer.grace_calls == 1 and mock_relayer.calls[-1] == ("extend_monsoon_grace", fid, ATTESTATION)
+    assert mock_relayer.grace_calls == 1 and mock_relayer.calls[-1] == ("extend_monsoon_grace", fid, weather_hash(attestation))
     with pytest.raises(FacilityConflictError):
-        runner.run_monsoon_grace(fid, ATTESTATION)  # one-shot
+        runner.run_monsoon_grace(fid, attestation)  # one-shot
     assert mock_relayer.grace_calls == 1
 
 

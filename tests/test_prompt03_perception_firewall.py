@@ -90,8 +90,9 @@ def test_scenario_c_sybil_wash_loading():
     """
     Scenario C: Sybil Wash Ring Coordinated Inflow payload loading and persona resolution.
     """
+    # I2: the hold is evidence-driven, so the preset borrower is the agent whose own transfers form the ring.
     persona = get_active_persona_for_scenario("SCENARIO_C_SYBIL_WASH")
-    assert persona["agent_id"] == "AGT-01"
+    assert persona["agent_id"] == "AGT-05"
 
     fixture = load_scenario_fixture("SCENARIO_C_SYBIL_WASH")
     assert fixture["scenario_id"] == "SCENARIO_C_SYBIL_WASH"
@@ -99,7 +100,7 @@ def test_scenario_c_sybil_wash_loading():
 
     intent = parse_bangla_audio_and_receipt("SCENARIO_C_SYBIL_WASH")
     assert isinstance(intent, ExtractedInvoiceIntent)
-    assert intent.borrower_agent_id == "AGT-01"
+    assert intent.borrower_agent_id == "AGT-05"
     assert intent.supplier_id == "SQUARE-04"
     assert intent.supplier_wallet == Web3.to_checksum_address("0xa4f0000000000000000000000000000000000d77")
 

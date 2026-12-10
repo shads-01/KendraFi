@@ -4,7 +4,8 @@ Verification suite closing every engineering & security gap raised in the judge 
 1. Honest offline fallback (`OFFLINE_SIMULATION`, `tx_hash=None`) instead of fabricated replay hashes.
 2. Strict external MFS provider HMAC-SHA256 verification & anti-replay timestamp rejection (`401`).
 3. Durable ACID SQLite webhook deduplication surviving fresh client / worker restarts.
-4. Stateful partial MFS credit servicing ledger (`ACTIVE -> PARTIALLY_PAID -> REPAID`).
+4. Stateful partial MFS credit servicing ledger (v1.1: partial keeps `ACTIVE`, full -> `OFFCHAIN_PAID`, then
+   `REPAID` only once the chain repayment settles; here through the labelled offline-simulation gateway).
 5. Shopkeeper appeal & peer second-look workflow vs immutable prompt-injection security lock.
 """
 
@@ -17,6 +18,7 @@ from api.core.chain_executor import KendraChainRelayer
 from api.core.mfs_security import compute_mfs_provider_signature
 from api.core.persistence import clear_state_for_tests
 from api.core.syndicate_fsm import SyndicateFSMRunner
+from tests.agents.support import install_dev_agent_keys
 
 
 def test_offline_simulation_never_fakes_tx_hash():
@@ -82,6 +84,7 @@ def test_mfs_webhook_rejects_missing_tampered_and_expired_provider_signatures(tm
 def test_persistent_sqlite_deduplication_and_partial_mfs_servicing(tmp_path, monkeypatch):
     monkeypatch.setenv("KENDRA_STATE_DB_PATH", str(tmp_path / "mfs_ledger.db"))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    install_dev_agent_keys(monkeypatch)  # each agent signs its own consent (v1.1)
     clear_state_for_tests()
     orig_bypass = os.environ.get("TEST_BYPASS_AUTH")
 
@@ -100,7 +103,8 @@ def test_persistent_sqlite_deduplication_and_partial_mfs_servicing(tmp_path, mon
             },
             facility_id="INV-PARTIAL-001",
         )
-        assert res["status"] == "SUCCESS"
+        assert res["status"] == "ACTIVE"
+        assert res["tx_result"]["tx_mode"] == "OFFLINE_SIMULATION"  # labelled, never a live claim
         gross = float(res["gross_repayment_bdt"])
 
         def _sign_and_send(client, tx_id, amt):
@@ -124,7 +128,7 @@ def test_persistent_sqlite_deduplication_and_partial_mfs_servicing(tmp_path, mon
             assert r1.status_code == 200
             d1 = r1.json()
             assert d1["webhook_status"] == "MFS_INSTALLMENT_RECORDED"
-            assert d1["status"] == "PARTIALLY_PAID"
+            assert d1["status"] == "ACTIVE"  # a partial receipt keeps the facility live
             assert d1["ledger"]["paid_bdt"] == 10000.0
             assert d1["ledger"]["installments_count"] == 1
             assert d1["ledger"]["collateral_unlocked"] is False
@@ -136,13 +140,15 @@ def test_persistent_sqlite_deduplication_and_partial_mfs_servicing(tmp_path, mon
             assert r_replay.json()["status"] == "ALREADY_PROCESSED_IDEMPOTENT"
             assert r_replay.json()["ledger"]["paid_bdt"] == 10000.0
 
-            # Pay remaining balance -> flips automatically to REPAID and unlocks collateral
+            # Pay remaining balance -> OFFCHAIN_PAID, then the chain repayment settles once -> REPAID, collateral unlocks
             remaining = round(gross - 10000.0, 2)
             r_final = _sign_and_send(c2, "NGD-PART-002", remaining)
             assert r_final.status_code == 200
             d_final = r_final.json()
-            assert d_final["webhook_status"] == "MFS_SWEEP_RECONCILED"
-            assert d_final["status"] == "REPAID_AND_YIELD_DISTRIBUTED"
+            assert d_final["webhook_status"] == "MFS_RECEIPT_CREDITED"
+            assert d_final["offchain_status"] == "OFFCHAIN_PAID"
+            assert d_final["status"] == "REPAID"
+            assert d_final["onchain_tx"]["tx_mode"] == "OFFLINE_SIMULATION"
             assert d_final["ledger"]["status"] == "REPAID"
             assert d_final["ledger"]["collateral_unlocked"] is True
             assert d_final["ledger"]["installments_count"] == 2

@@ -67,7 +67,7 @@ def test_cash_positive_bid_uses_no_subsidy(policies, canonical_terms, canonical_
 
 
 def test_unverified_risk_report_is_rejected(policies, canonical_terms, canonical_risk_report, ref_utility, now):
-    held = replace(canonical_risk_report, status="SYBIL_WASH_COLLUSION_HOLD", dscr=None)
+    held = canonical_risk_report.model_copy(update={"status": "SYBIL_WASH_COLLUSION_HOLD", "dscr": None})
     bid = _eval(policies["AGT-04"], canonical_terms, held, 0.40, 100, ref_utility, now)
     assert (bid.action, bid.reason) == ("REJECT", "RISK_REPORT_NOT_VERIFIED")
 

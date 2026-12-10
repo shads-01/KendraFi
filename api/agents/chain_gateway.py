@@ -1,8 +1,8 @@
 """ChainGateway boundary and receipt-driven reconciliation (B4).
 
-All chain behavior goes through a `ChainGateway`. Lead 1's AA worker implementation is wired at
-integration; this branch ships only `OfflineSimulationGateway` (explicitly labelled OFFLINE_SIMULATION)
-and test doubles. Durable state follows the evidence:
+All chain behavior goes through a `ChainGateway`: `AAWorkerGateway` (Lead 1's ERC-4337 worker for
+ORIGINATE/REPAY UserOps, the single serialized relayer for monsoon grace) when the worker is configured,
+otherwise `OfflineSimulationGateway` (explicitly labelled OFFLINE_SIMULATION). Durable state follows the evidence:
 
   operation       SETTLED / OFFLINE_SIMULATED   PENDING                    FAILED
   ESCROW          ACTIVE                        CHAIN_SETTLEMENT_PENDING   CHAIN_SETTLEMENT_FAILED
@@ -13,6 +13,7 @@ A pending submission keeps its hash; a retry queries by that hash and never resu
 """
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any, Callable, Dict, Literal, Optional, Protocol, Sequence, Union
 
@@ -22,6 +23,8 @@ from api.core.persistence import (
     get_facility_ledger,
     update_facility_chain_state,
 )
+from api.core import aa_worker
+from api.core.chain_executor import build_facility_terms, to_bytes32
 from api.core.schemas import FacilityTerms, TransactionResult
 
 Operation = Literal["ESCROW", "REPAYMENT", "MONSOON_GRACE"]
@@ -62,6 +65,80 @@ class OfflineSimulationGateway:
 
     def get_transaction(self, handle: str) -> TransactionResult:
         raise LookupError("OfflineSimulationGateway produces no chain hashes to look up")
+
+
+def chain_terms(terms: FacilityTerms) -> Dict[str, Any]:
+    """Lead 2 FacilityTerms -> Lead 1's camelCase struct (bytes32 as bytes): exactly what KendraEscrow hashes."""
+    return build_facility_terms(
+        invoice_id=terms.invoice_id, borrower=terms.borrower, supplier=terms.supplier, funder=terms.funder,
+        principal=terms.principal, gross_repayment=terms.gross_repayment, tenor_days=terms.tenor_days,
+        guarantors=list(terms.guarantors), guarantor_stakes=list(terms.guarantor_stakes), grace_days=terms.grace_days,
+        peer_yield_apr_bps=terms.peer_yield_apr_bps, deadline=terms.deadline, risk_report_hash=terms.risk_report_hash,
+        zk_proof_hash=terms.zk_proof_hash, model_version=terms.model_version,
+    )
+
+
+def _failed(error: str) -> TransactionResult:
+    return TransactionResult(tx_mode="ONCHAIN_ERROR", status="CHAIN_SETTLEMENT_FAILED", error=error)
+
+
+class AAWorkerGateway:
+    """Live chain path: agent UserOps through Lead 1's worker, monsoon grace through the serialized relayer.
+
+    The worker holds the agent session keys; this side only sends HMAC-signed requests. There is no offline or
+    replay fallback here: anything short of a live submission is reported as ONCHAIN_ERROR.
+    """
+
+    def __init__(self, policies=None, relayer=None, worker_url: Optional[str] = None, secret: Optional[str] = None,
+                 client=None):
+        from api.agents.policy import load_agent_policies
+
+        self.policies = policies if policies is not None else load_agent_policies()
+        self._relayer = relayer
+        self._worker = {"worker_url": worker_url, "secret": secret, "client": client}
+
+    def _agent_for(self, address: str) -> str:
+        for agent_id, policy in self.policies.items():
+            if policy.account_address.lower() == address.lower():
+                return agent_id
+        raise LookupError(f"UNKNOWN_AGENT_ACCOUNT: {address}")
+
+    def execute_escrow(self, terms: FacilityTerms, quorum_signatures: Sequence[str]) -> TransactionResult:
+        wire = {k: "0x" + v.hex() if isinstance(v, bytes) else v for k, v in chain_terms(terms).items()}
+        return _as_result(aa_worker.submit_userop(  # KendraEscrow requires msg.sender == terms.borrower
+            self._agent_for(terms.borrower), "ORIGINATE", wire, None, list(quorum_signatures), **self._worker))
+
+    def repay_facility(self, facility_id: str, amount_minor: int) -> TransactionResult:
+        ledger = get_facility_ledger(facility_id)
+        if ledger is None:
+            raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
+        invoice = "0x" + to_bytes32(facility_id).hex()
+        return _as_result(aa_worker.submit_userop(
+            ledger["borrower_agent_id"], "REPAY", {"invoiceId": invoice}, int(amount_minor), None, **self._worker))
+
+    def extend_monsoon_grace(self, facility_id: str, weather_attestation_hash: str) -> TransactionResult:
+        relayer = self._relayer
+        if relayer is None:
+            from api.core.chain_executor import KendraChainRelayer
+
+            relayer = self._relayer = KendraChainRelayer(allow_offline_replay=False)
+        if not relayer.can_broadcast_live():
+            return _failed("RELAYER_NOT_LIVE: no deployed escrow, RPC, or relayer key; grace was not submitted")
+        res = relayer.execute_onchain_monsoon_grace(facility_id, weather_attestation_hash)
+        if res.get("tx_mode") == "LIVE_RPC_BROADCAST" and res.get("status") == "SUCCESS":
+            return TransactionResult(tx_mode="LIVE_RPC_BROADCAST", status="CHAIN_SETTLED", tx_hash=res["tx_hash"],
+                                     explorer_url=res.get("explorer_url"))
+        return _failed(str(res.get("error") or "RELAYER_GRACE_FAILED"))
+
+    def get_transaction(self, handle: str) -> TransactionResult:
+        return _as_result(aa_worker.reconcile_userop(handle, **self._worker))
+
+
+def select_chain_gateway(policies=None) -> "ChainGateway":
+    """The worker-backed gateway when AA_WORKER_URL and WORKER_HMAC_SECRET are set; otherwise offline simulation."""
+    if os.getenv("AA_WORKER_URL", "").strip() and os.getenv("WORKER_HMAC_SECRET", "").strip():
+        return AAWorkerGateway(policies=policies)
+    return OfflineSimulationGateway()
 
 
 def _as_result(tx: Union[TransactionResult, Dict[str, Any]]) -> TransactionResult:

@@ -10,9 +10,13 @@ from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
 import re
 from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, field_validator, model_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from web3 import Web3
+
+# Lead 3 models are the single source; re-exported here for API callers (interface-v1.json).
+from api.core.attestations import SignedDataAttestation  # noqa: F401
+from api.core.risk_models import RiskReport, UtilityBreakdown  # noqa: F401
 
 EIP55_WALLET_REGEX = r"^0x[a-fA-F0-9]{40}$"
 AGENT_ID_REGEX = r"^AGT-0[1-5]$"
@@ -64,6 +68,7 @@ class FSMState(str, Enum):
     BLOCKED_ADVERSARIAL = "BLOCKED_ADVERSARIAL"
     SYBIL_WASH_COLLUSION_HOLD = "SYBIL_WASH_COLLUSION_HOLD"
     NO_DEAL = "NO_DEAL"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
 
 
 # interface-v1.json#DurableState. BAILED_OUT only loads legacy rows; no v1.1 path writes it.
@@ -220,17 +225,6 @@ class CNPWallMessage(BaseModel):
     detail: str = Field(..., description="Decision code and plain-language rationale")
 
 
-class UtilityBreakdown(BaseModel):
-    """interface-v1.json#UtilityBreakdown: cash yield and expected loss stay visible."""
-    model_config = ConfigDict(frozen=True)
-
-    cash_yield_bdt: float
-    expected_loss_bdt: float
-    volatility_cost_bdt: float
-    enforceable_benefit_bdt: float
-    expected_cash_utility_bdt: float
-
-
 class PeerAgentVote(BaseModel):
     """
     Guarantor participation decision (contract pack v1.1 peer_votes shape).
@@ -264,7 +258,7 @@ class EscrowExecutionResult(BaseModel):
     fsm_trace: List[FSMState]
     cnp_negotiation_log: List[CNPWallMessage]
     peer_votes: List[PeerAgentVote]
-    zk_proof: Optional[ZKCommitmentProof] = None
+    zk_proof: Optional[SerializeAsAny[ZKCommitmentProof]] = None  # keeps ContextBoundZKProof's context
     risk_report: Optional[Dict[str, Any]] = None
     principal_bdt: float = Field(..., ge=0.0)
     gross_repayment_bdt: float = Field(..., ge=0.0)
@@ -324,8 +318,8 @@ class FlashBailoutRequest(BaseModel):
     """
     facility_id: str = Field(..., min_length=4, description="Unique facility or invoice identifier")
     trigger_reason: str = Field(default="COVARIANT_MONSOON_SHOCK", max_length=120, description="Recorded reason")
-    weather_attestation_hash: Optional[str] = Field(
-        default=None, pattern=BYTES32_HEX_REGEX, description="Off-chain verified weather attestation hash (required)"
+    weather_attestation: Optional[SignedDataAttestation] = Field(
+        default=None, description="Signed weather attestation naming this facility; verified before any relayer call"
     )
 
 
@@ -441,21 +435,6 @@ class FacilityTerms:
 
 
 @pydantic_dataclass(frozen=True)
-class RiskReport:
-    """interface-v1.json#RiskReport. Lead 3's risk_models.RiskReport replaces this binding at integration."""
-
-    borrower_id: Annotated[str, Field(pattern=AGENT_ID_REGEX)]
-    status: Literal["VERIFIED", "INSUFFICIENT_EVIDENCE", "SYBIL_WASH_COLLUSION_HOLD"]
-    dscr: Optional[float]
-    gross_repayment_bdt: Optional[float]
-    projected_net_cashflow_bdt: Optional[float]
-    entropy_metrics: Dict[str, Any]
-    data_root_hex: Annotated[str, Field(pattern=BYTES32_HEX_REGEX)]
-    model_version: Annotated[str, Field(min_length=1)]
-    evidence_timestamp: int
-
-
-@pydantic_dataclass(frozen=True)
 class AgentBid:
     """interface-v1.json#AgentBid. Unsigned until the agent's own signer accepts the complete final terms.
 
@@ -491,3 +470,12 @@ class CNPOutcome(BaseModel):
     no_deal_reason: Optional[str] = None
     final_terms: Optional[FacilityTerms] = None
     bids: List[AgentBid] = Field(default_factory=list)
+
+
+def __getattr__(name: str):
+    """Lazy re-export of Lead 3's ZK binding models: api.core.zk_models imports this module."""
+    if name in ("ZKContext", "ContextBoundZKProof"):
+        from api.core import zk_models
+
+        return getattr(zk_models, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -25,45 +25,43 @@ Implements:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
-import re
 import time
 import uuid
 from dataclasses import asdict
+from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
-from typing import Any, Dict, List, Literal, Mapping, Optional, TypedDict
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Mapping, Optional, TypedDict, Union
 from web3 import Web3
 
 from langgraph.graph import StateGraph, END
 
 from api.agents.chain_gateway import ChainGateway, OfflineSimulationGateway, submit_or_reconcile
-from api.agents.policy import AgentPolicy, UtilityFn, load_agent_policies
+from api.agents.policy import DEFAULT_SANDBOX_PATH, AgentPolicy, UtilityFn, load_agent_policies
 from api.agents.signature_adapter import MissingAgentSignatures, collect_quorum_signatures
-from api.core.cnp_negotiation import GuaranteeRequest, keccak_canonical_json, run_cnp
+from api.core.cnp_negotiation import GuaranteeRequest, run_cnp
+from api.core.attestations import SignedDataAttestation, verify_monsoon_attestation
+from api.core.risk_engine import RECONCILED_BENCHMARK_CONSTANTS, build_risk_report, compute_utility_breakdown
+from api.core.risk_integration import blocked_result, risk_report_hash
 from api.core.schemas import (
     EscrowExecutionResult,
     FSMState,
     FacilityTerms,
     RiskReport,
-    ZERO_BYTES32,
+    ZKContext,
     bdt_to_minor,
     minor_to_bdt,
 )
 from api.core.perception_sandbox import (
     MultimodalPerceptionSandbox,
     PerceptionFirewall,
-    KNOWN_KYB_SUPPLIERS,
     parse_custom_request_with_ai,
 )
-from api.core.risk_engine import DeterministicRiskEngine
-from api.core.zk_fate_privacy import (
-    create_zk_solvency_proof,
-    Secp256k1PedersenRangeProver,
-    WeBankFATEHeteroLRScorer,
-    verify_zk_solvency_proof,
-)
+from api.core.zk_fate_privacy import attest_zk_solvency_proof, verify_zk_solvency_proof
 from api.core.persistence import (
     FacilityConflictError,
     FacilityNotFoundError,
@@ -215,121 +213,132 @@ def node_intent_perception(state: SyndicateFSMGraphState) -> SyndicateFSMGraphSt
     return state
 
 
+def load_borrower_evidence(borrower_id: str, sandbox_path: Union[str, Path] = DEFAULT_SANDBOX_PATH) -> Dict[str, Any]:
+    """The borrower's MFS evidence from the calibrated 90-day sandbox, the demo's only MFS data source.
+
+    Every recorded transfer is passed through: build_risk_report attributes wash per sender/receiver, so another
+    agent's ring cannot discount this borrower. Missing evidence fails closed (INSUFFICIENT_EVIDENCE), never a default.
+    """
+    sandbox = json.loads(Path(sandbox_path).read_text(encoding="utf-8"))
+    agent = (sandbox.get("agents") or {}).get(borrower_id) or {}
+    profile = agent.get("profile") or {}
+    if profile.get("c_sub") is None or not profile.get("agent_wallet"):
+        return {"cashflows": [], "mfs_graph": [], "borrower_wallet": None, "c_sub": 0.0}
+    return {
+        "cashflows": agent.get("daily_cashflows") or [],
+        "mfs_graph": list(sandbox.get("mfs_tx_graph") or []) + list(sandbox.get("wash_trading_tx_graph") or []),
+        "borrower_wallet": profile["agent_wallet"],
+        "c_sub": float(profile["c_sub"]),
+    }
+
+
+def _intercept(threat_tier: str, reason: str, payload_digest: str, **extra: Any) -> Dict[str, Any]:
+    """interface-v1 ZeroTrustInterceptLog for holds and underwriting blocks decided after perception."""
+    return {
+        "incident_id": f"INC-{uuid.uuid4().hex[:12].upper()}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "threat_tier": threat_tier,
+        "reason": reason,
+        "payload_digest": payload_digest,
+        "action_taken": "BLOCKED_AND_RECORDED",
+        **extra,
+    }
+
+
+# Smallest BDT unit per proof step whose solvency excess fits the 16-bit range proof (unit choice, not math).
+ZK_UNIT_SCALES = (1, 10, 100, 1000)
+DSCR_FLOOR = RECONCILED_BENCHMARK_CONSTANTS["dscr_threshold"]
+
+
 def node_deterministic_audit(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
     """
     State 2: DETERMINISTIC_AUDIT
-    Pure NumPy ACT/365 DSCR, wash-trading graph discount, Besley-Coate stakes, and Layer-4 secp256k1 range proof.
+    Lead 3's evidence-bound RiskReport (ACT/365 DSCR, per-borrower wash attribution, data root) and a
+    solvency range proof bound to this facility, data root, and model version.
     """
     trace = list(state.get("fsm_trace", []))
     trace.append(FSMState.DETERMINISTIC_AUDIT.value)
     state["fsm_trace"] = trace
 
-    scenario = state.get("scenario", "SCENARIO_A_VALID")
+    facility_id = str(state["facility_id"])
     intent = state.get("extracted_intent") or {}
-    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
-    principal_req = float(intent.get("amount_bdt") or 45000.0)
-    tenor_days = int(intent.get("tenor_days") or 30)
-    supplier_wallet = str(
-        intent.get("supplier_wallet") or Web3.to_checksum_address("0x71c0000000000000000000000000000000000a91")
-    )
+    borrower_id = str(intent["borrower_agent_id"])
+    principal_req = float(intent["amount_bdt"])
+    tenor_days = int(intent["tenor_days"])
+    supplier_id = intent.get("supplier_id")
 
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.INTENT_PERCEPTION.value,
         FSMState.DETERMINISTIC_AUDIT.value,
-        {"scenario": scenario, "principal_bdt": principal_req, "tenor_days": tenor_days, "timestamp": time.time()},
+        {"scenario": state.get("scenario"), "principal_bdt": principal_req, "tenor_days": tenor_days, "timestamp": time.time()},
+        facility_id=facility_id,
     )
 
-    # 1. Deterministic Risk Engine Evaluation (exact borrower, amount, tenor)
-    audit_res = DeterministicRiskEngine.audit_syndicate_facility(
+    evidence = load_borrower_evidence(borrower_id)
+    report = build_risk_report(
+        evidence["cashflows"],
+        evidence["mfs_graph"],
+        [{"supplier_id": supplier_id, "amount_bdt": principal_req}] if supplier_id else [],
         borrower_id=borrower_id,
-        principal=principal_req,
+        borrower_wallet=evidence["borrower_wallet"],
+        principal_bdt=principal_req,
         tenor_days=tenor_days,
-        scenario_id=scenario,
+        c_sub=evidence["c_sub"],
     )
-
-    dscr = audit_res["dscr"]
-    gross_repayment_bdt = audit_res["gross_repayment_bdt"]
-    principal_bdt = float(audit_res.get("principal_bdt", principal_req))
-    net_supplier_payout_bdt = round(principal_bdt * 0.985, 2)
-    proj_cf = float(audit_res.get("projected_net_cashflow_bdt", 76376.0))
-
-    state["dscr"] = dscr
-    state["principal_bdt"] = principal_bdt
+    state["risk_report"] = report.model_dump()
+    state["principal_bdt"] = principal_req
     state["tenor_days"] = tenor_days
-    state["gross_repayment_bdt"] = gross_repayment_bdt
-    state["net_supplier_payout_bdt"] = net_supplier_payout_bdt
-    state["bdt_liabilities"] = audit_res.get("bdt_liabilities", {})
 
-    # 2. Sybil Wash-Trading / Collusion Check (Scenario C Branch)
-    if scenario == "SCENARIO_C_SYBIL_WASH" or not audit_res.get("entropy_pass", True):
-        metrics = audit_res.get("entropy_metrics", {})
-        state["status"] = "SYBIL_WASH_COLLUSION_HOLD"
-        state["error"] = "SYBIL_CIRCULAR_WASH_SUSPENDED"
-        state["risk_report"] = {
-            "borrower_id": borrower_id,
-            "status": "SYBIL_WASH_COLLUSION_HOLD",
-            "dscr": None,
-            "gross_repayment_bdt": None,
-            "projected_net_cashflow_bdt": None,
-            "entropy_metrics": metrics,
-            "data_root_hex": ZERO_BYTES32,
-            "model_version": PRE_INTEGRATION_MODEL_VERSION,
-            "evidence_timestamp": int(time.time()),
-        }
-        state["intercept_log"] = {
-            "threat_tier": "TIER-2_WASH_DISCOUNTED",
-            "circular_wash_ratio": metrics.get("circular_wash_ratio", 0.6333),
-            "collusion_entropy": metrics.get("h_st", 0.38),
-            "reason": audit_res.get("entropy_alert", "CIRCULAR_WASH_LOOP_DETECTED_A_B_C_A"),
-        }
+    if report.status != "VERIFIED":
+        held = blocked_result(report, facility_id, principal_req)["intercept_logs"][0]
+        state["status"] = report.status
+        state["error"] = "SYBIL_CIRCULAR_WASH_SUSPENDED" if report.status == "SYBIL_WASH_COLLUSION_HOLD" else report.status
+        state["intercept_log"] = _intercept("TIER-2", report.status, report.data_root_hex,
+                                            incident_id=held["incident_id"], **report.entropy_metrics)
         return state
 
-    # 3. Genuine Tier-2 DSCR >= 1.25x underwriting gate
-    if not audit_res.get("dscr_pass", False):
+    dscr = float(report.dscr)
+    gross = float(report.gross_repayment_bdt)
+    state["dscr"] = dscr
+    state["gross_repayment_bdt"] = gross
+    state["net_supplier_payout_bdt"] = round(principal_req * 0.985, 2)
+
+    # Tier-2 DSCR >= 1.25x underwriting gate on the evidence-bound projection.
+    if dscr < DSCR_FLOOR:
         state["status"] = "BLOCKED_ADVERSARIAL"
-        state["error"] = f"TIER2_INSUFFICIENT_DSCR ({dscr:.4f}x < 1.2500x)"
-        state["intercept_log"] = {
-            "threat_tier": "TIER-2_UNDERWRITING_HOLD",
-            "dscr": dscr,
-            "threshold": 1.25,
-            "reason": f"Projected net cash flow (৳{proj_cf:,.2f}) cannot safely service ৳{gross_repayment_bdt:,.2f} at 1.25× coverage.",
-        }
+        state["error"] = f"TIER2_INSUFFICIENT_DSCR ({dscr:.4f}x < {DSCR_FLOOR:.4f}x)"
+        state["intercept_log"] = _intercept(
+            "TIER-2_UNDERWRITING_HOLD",
+            f"Projected net cash flow (৳{report.projected_net_cashflow_bdt:,.2f}) cannot safely service "
+            f"৳{gross:,.2f} at {DSCR_FLOOR:.2f}× coverage.",
+            report.data_root_hex, dscr=dscr, threshold=DSCR_FLOOR,
+        )
         return state
 
-    # 4. Layer-4 secp256k1 Range Proof Generation (scales cleanly by 10 BDT quanta only if excess > 65535)
-    v_int = int(proj_cf)
-    t_floor = int(round(1.25 * gross_repayment_bdt))
-    if (v_int - t_floor) > 65535:
-        v_int = v_int // 10
-        t_floor = t_floor // 10
-    zk_proof = create_zk_solvency_proof(
-        projected_cf_v=v_int,
-        solvency_floor_t=t_floor,
-        supplier_wallet=Web3.to_checksum_address(supplier_wallet),
+    # Layer-4 solvency range proof, bound to this facility / data root / model / floor / unit scale.
+    supplier_wallet = Web3.to_checksum_address(str(intent["supplier_wallet"]))
+    proof = None
+    for scale in ZK_UNIT_SCALES:
+        try:
+            proof = attest_zk_solvency_proof(report, facility_id, supplier_wallet, unit_scale=scale)
+            break
+        except ValueError as exc:
+            if "SOLVENCY_RANGE_VIOLATION" not in str(exc):
+                break
+    expected = proof and ZKContext(
+        facility_id=facility_id, borrower_id=report.borrower_id, data_root_hex=report.data_root_hex,
+        model_version=report.model_version, solvency_floor_t=proof.context.solvency_floor_t,
+        unit_scale=proof.context.unit_scale, evidence_timestamp=report.evidence_timestamp,
     )
-
-    is_valid_proof = verify_zk_solvency_proof(zk_proof, solvency_floor_t=t_floor, supplier_wallet=Web3.to_checksum_address(supplier_wallet))
-    if not is_valid_proof:
+    if proof is None or not verify_zk_solvency_proof(proof, expected, supplier_wallet=supplier_wallet):
         state["status"] = "BLOCKED_ADVERSARIAL"
         state["error"] = "CRYPTO_RANGE_PROOF_INVALID"
+        state["intercept_log"] = _intercept("TIER-4", "CRYPTO_RANGE_PROOF_INVALID", report.data_root_hex)
         return state
 
-    state["zk_proof"] = zk_proof.model_dump()
-    state["zk_proof_hash"] = keccak_canonical_json(state["zk_proof"])
-    # Pre-integration binding of the legacy audit to interface-v1 RiskReport; Lead 3's build_risk_report
-    # replaces it (real data root and model version) at integration.
-    state["risk_report"] = {
-        "borrower_id": borrower_id,
-        "status": "VERIFIED",
-        "dscr": dscr,
-        "gross_repayment_bdt": gross_repayment_bdt,
-        "projected_net_cashflow_bdt": proj_cf,
-        "entropy_metrics": audit_res.get("entropy_metrics", {}),
-        "data_root_hex": ZERO_BYTES32,
-        "model_version": PRE_INTEGRATION_MODEL_VERSION,
-        "evidence_timestamp": int(time.time()),
-    }
+    state["zk_proof"] = proof  # kept as the model so the envelope carries its bound context
+    state["zk_proof_hash"] = risk_report_hash(proof.model_dump())
     state["status"] = "AUDIT_AND_ZK_VERIFIED"
     return state
 
@@ -340,23 +349,25 @@ CANONICAL_GRACE_DAYS = 3
 TERMS_DEADLINE_SECONDS = 86400
 # Public Anvil dev funder (chain 31337 / offline only); integration sets KENDRA_FUNDER_ADDRESS from deployment.
 DEV_FUNDER_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
-PRE_INTEGRATION_MODEL_VERSION = "legacy-risk-engine/pre-integration"
+
+
+def production_utility_fn(*args: Any, **kwargs: Any) -> Dict[str, float]:
+    """Lead 3's compute_utility_breakdown as Lead 2's UtilityFn (the mapping shape agents consume)."""
+    return compute_utility_breakdown(*args, **kwargs).model_dump()
 
 
 def resolve_production_utility_fn() -> Optional[UtilityFn]:
-    """Lead 3's risk_engine.compute_utility_breakdown once integrated; None (fail closed) until then."""
-    from api.core import risk_engine
-
-    return getattr(risk_engine, "compute_utility_breakdown", None)
+    """The injected production utility; tests replace this resolver to prove the fail-closed path."""
+    return production_utility_fn
 
 
 def _draft_terms(state: SyndicateFSMGraphState, policies: Mapping[str, AgentPolicy], now: int) -> FacilityTerms:
     intent = state.get("extracted_intent") or {}
-    borrower_id = str(intent.get("borrower_agent_id") or "AGT-01")
+    borrower_id = str(intent["borrower_agent_id"])
     return FacilityTerms(
         invoice_id=str(state["facility_id"]),
         borrower=policies[borrower_id].account_address,
-        supplier=str(intent.get("supplier_wallet") or "0x71c0000000000000000000000000000000000a91"),
+        supplier=str(intent["supplier_wallet"]),
         funder=os.getenv("KENDRA_FUNDER_ADDRESS", "").strip() or DEV_FUNDER_ADDRESS,
         principal=bdt_to_minor(state["principal_bdt"]),
         gross_repayment=bdt_to_minor(state["gross_repayment_bdt"]),
@@ -364,7 +375,7 @@ def _draft_terms(state: SyndicateFSMGraphState, policies: Mapping[str, AgentPoli
         grace_days=CANONICAL_GRACE_DAYS,
         peer_yield_apr_bps=CFP_PEER_YIELD_APR_BPS,
         deadline=now + TERMS_DEADLINE_SECONDS,
-        zk_proof_hash=str(state.get("zk_proof_hash") or ZERO_BYTES32),
+        zk_proof_hash=str(state["zk_proof_hash"]),  # audit always binds a proof before negotiation
     )
 
 
@@ -528,26 +539,27 @@ def node_blocked_adversarial(state: SyndicateFSMGraphState) -> SyndicateFSMGraph
     return state
 
 
-def node_wash_hold(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
-    """Terminal SYBIL_WASH_COLLUSION_HOLD: no negotiation, facility, escrow, relief or collateral release."""
+def node_risk_hold(state: SyndicateFSMGraphState) -> SyndicateFSMGraphState:
+    """Terminal SYBIL_WASH_COLLUSION_HOLD / INSUFFICIENT_EVIDENCE (Lead 3 blocked_result): no negotiation,
+    facility, proof, escrow, relief, or collateral release."""
+    status = str(state["status"])
     trace = list(state.get("fsm_trace", []))
-    trace.append(FSMState.SYBIL_WASH_COLLUSION_HOLD.value)
+    trace.append(FSMState(status).value)
     state["fsm_trace"] = trace
     invoice_id = str(state["facility_id"])
-    reason = f"SYBIL_WASH_COLLUSION_HOLD:{state.get('error') or 'CIRCULAR_WASH_LOOP_DETECTED'}"
+    reason = f"{status}:{state.get('error') or status}"
     stream_fsm_event(
         "FSM_STATE_TRANSITION",
         FSMState.DETERMINISTIC_AUDIT.value,
-        FSMState.SYBIL_WASH_COLLUSION_HOLD.value,
+        status,
         {"reason": reason, "intercept_log": state.get("intercept_log")},
         facility_id=invoice_id,
     )
-    state["ledger"] = _record_hold(state, "SYBIL_WASH_COLLUSION_HOLD", reason)
+    state["ledger"] = _record_hold(state, status, reason)
     state["cnp_messages"] = []
     state["peer_votes"] = []
     state["zk_proof"] = None
     state["tx_result"] = None
-    state["status"] = "SYBIL_WASH_COLLUSION_HOLD"
     return state
 
 
@@ -591,8 +603,8 @@ def route_after_cnp(state: SyndicateFSMGraphState) -> str:
 
 
 def route_after_audit(state: SyndicateFSMGraphState) -> str:
-    if state.get("status") == "SYBIL_WASH_COLLUSION_HOLD":
-        return "node_wash_hold"
+    if state.get("status") in ("SYBIL_WASH_COLLUSION_HOLD", "INSUFFICIENT_EVIDENCE"):
+        return "node_risk_hold"
     if state.get("status") == "BLOCKED_ADVERSARIAL":
         return "node_blocked_adversarial"
     return "node_cnp_negotiation"
@@ -618,7 +630,7 @@ def build_syndicate_langgraph_fsm(
     builder.add_node("node_no_deal", node_no_deal)
     builder.add_node("node_escrow_settle", partial(node_escrow_settle, chain_gateway=chain_gateway))
     builder.add_node("node_blocked_adversarial", node_blocked_adversarial)
-    builder.add_node("node_wash_hold", node_wash_hold)
+    builder.add_node("node_risk_hold", node_risk_hold)
 
     builder.set_entry_point("node_intent_perception")
     builder.add_conditional_edges(
@@ -630,7 +642,7 @@ def build_syndicate_langgraph_fsm(
         "node_deterministic_audit",
         route_after_audit,
         {
-            "node_wash_hold": "node_wash_hold",
+            "node_risk_hold": "node_risk_hold",
             "node_blocked_adversarial": "node_blocked_adversarial",
             "node_cnp_negotiation": "node_cnp_negotiation",
         },
@@ -640,7 +652,7 @@ def build_syndicate_langgraph_fsm(
         route_after_cnp,
         {"node_no_deal": "node_no_deal", "node_escrow_settle": "node_escrow_settle"},
     )
-    for terminal in ("node_no_deal", "node_escrow_settle", "node_blocked_adversarial", "node_wash_hold"):
+    for terminal in ("node_no_deal", "node_escrow_settle", "node_blocked_adversarial", "node_risk_hold"):
         builder.add_edge(terminal, END)
     return builder.compile()
 
@@ -650,7 +662,6 @@ def build_syndicate_langgraph_fsm(
 # ==============================================================================
 
 _FACILITY_CREATED = ("READY_FOR_CHAIN", "CHAIN_SETTLEMENT_PENDING", "CHAIN_SETTLEMENT_FAILED", "ACTIVE")
-_ATTESTATION_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
 
 def _money(x: Any) -> Decimal:
@@ -728,7 +739,7 @@ class SyndicateFSMRunner:
             }
         else:  # SCENARIO_C_SYBIL_WASH
             payload = {
-                "raw_text": f"Karwan Bazar Agro Spices Invoice #{facility_id}\nBuyer: Rahim Store (Karwan Bazar)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT",
+                "raw_text": f"Karwan Bazar Agro Spices Invoice #{facility_id}\nBuyer: Sohel Electronics (Patuatuli)\nSupplier Wallet: 0x71c0000000000000000000000000000000000a91\nTotal: 45,000 BDT",
             }
 
         initial_state: SyndicateFSMGraphState = {
@@ -851,15 +862,24 @@ class SyndicateFSMRunner:
     def run_monsoon_grace(
         self,
         facility_id: str,
-        weather_attestation_hash: Optional[str],
+        weather_attestation: Union[SignedDataAttestation, Dict[str, Any], None],
         reason: str = "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
     ) -> Dict[str, Any]:
-        """One-shot +14-day grace on an existing ACTIVE facility (MonsoonPolicy). Collateral stays locked."""
-        if not weather_attestation_hash or not _ATTESTATION_RE.match(weather_attestation_hash) or int(weather_attestation_hash, 16) == 0:
+        """One-shot +14-day grace on an existing ACTIVE facility (MonsoonPolicy). Collateral stays locked.
+
+        The signed weather attestation must name this facility and verify (Lead 3 verify_monsoon_attestation)
+        before the relayer is called; the chain receives keccak256 of its canonical JSON.
+        """
+        try:
+            attestation = SignedDataAttestation.model_validate(weather_attestation)
+        except Exception:
+            attestation = None
+        if attestation is None or not verify_monsoon_attestation(attestation, facility_id):
             raise FacilityValidationError(
-                "WEATHER_ATTESTATION_REQUIRED: a nonzero 32-byte weather attestation hash is required.",
-                code="WEATHER_ATTESTATION_REQUIRED",
+                "WEATHER_ATTESTATION_INVALID: a signed, unexpired weather attestation naming this facility is required.",
+                code="WEATHER_ATTESTATION_INVALID",
             )
+        weather_attestation_hash = risk_report_hash(attestation.model_dump())
         ledger = seed_demo_facility_if_allowed(facility_id)
         if ledger is None:
             raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
@@ -895,12 +915,3 @@ class SyndicateFSMRunner:
             "ledger": updated,
             "status": updated["status"],
         }
-
-    def run_flash_bailout(
-        self,
-        facility_id: str = "INV-MONSOON-003",
-        reason: str = "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
-        weather_attestation_hash: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Deprecated alias of run_monsoon_grace kept for existing callers; no bailout exists (remove at integration)."""
-        return self.run_monsoon_grace(facility_id, weather_attestation_hash, reason=reason)

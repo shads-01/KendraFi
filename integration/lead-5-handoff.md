@@ -158,3 +158,40 @@ PENDING"). `python -m pytest tests/test_partner_evidence.py -q` → 5 passed.
 Needed from the team: start Docker and run the commands in `docs/POSTGRES_SECURITY_PROOF.md`; name owners
 for outreach slots S1–S4 in `docs/outreach-log.md`. Integrated adversarial testing, public protocol
 verification and the release freeze belong to the integration/release plan.
+
+
+## Integration coordinator addendum (Task I1, 2026-12-10)
+
+Recorded by the integration coordinator from git; the lead's own text above is unchanged.
+
+### Branch and commit range
+
+`feat/security-delivery`, range `6e7fa3b..3937ce8`:
+
+- `c62b34a docs: approve bounded-autonomy protocol specification`
+- `f9d8324 D1`
+- `7b9307b ci: add reproducible root verification tooling`
+- `f6b0922 ops: harden singleton worker and verify database isolation`
+- `3937ce8 docs: record regulated pilot and MFS feasibility research`
+
+### Deviations: changes outside Lead 5's owned files (undeclared at the time)
+
+- Phase-0 gate (`c62b34a` created the contract pack; `f9d8324` "D1" updated plans and spec) touched these
+  joint files before the pack froze:
+  - `docs/superpowers/contracts/README.md`
+  - `docs/superpowers/contracts/blocked-result-v1.json`
+  - `docs/superpowers/contracts/canonical-result-v1.json`
+  - `docs/superpowers/contracts/custom-result-v1.json`
+  - `docs/superpowers/contracts/interface-v1.json`
+  - `docs/superpowers/contracts/utility_reference_v1.py`
+  - `docs/superpowers/plans/2026-12-08-kendrafi-agents-backend.md`
+  - `docs/superpowers/plans/2026-12-08-kendrafi-contracts-aa.md`
+  - `docs/superpowers/plans/2026-12-08-kendrafi-integration-release.md`
+  - `docs/superpowers/plans/2026-12-08-kendrafi-master-roadmap.md`
+  - `docs/superpowers/plans/2026-12-08-kendrafi-product-ui.md`
+  - `docs/superpowers/plans/2026-12-08-kendrafi-risk-zk.md`
+  - `docs/superpowers/plans/2026-12-08-kendrafi-security-delivery.md`
+  - `docs/superpowers/specs/2026-12-08-kendrafi-bounded-autonomy-protocol-design.md`
+- `f9d8324` also changed two Lead 4-owned files: `src/app/api/auth/login/route.ts` (returns 403
+  `email_not_confirmed` instead of 401) and `src/app/login/page.tsx` (bilingual login error text). Small,
+  reviewed here; Lead 4 should confirm.

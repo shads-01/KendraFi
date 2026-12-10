@@ -110,3 +110,18 @@ Playwright tests, 10 vitest unit tests, lint, and typecheck pass on this branch.
    label so `SYBIL_WASH_COLLUSION_HOLD` etc. are greppable on screen.
 9. **Reload rehydration reads only the server ledger/appeals** for a remembered
    facility id (`localStorage` stores id + mode, never evidence).
+
+
+## Integration coordinator addendum (Task I1, 2026-12-10)
+
+Recorded by the integration coordinator from git; the lead's own text above is unchanged.
+
+### Branch and commit range
+
+`feat/product-ui`, range `0a1a716..38e9c17`:
+
+- `d55f575 feat: parse complete execution evidence with shared types`
+- `f3e42e3 fix: render only evidence produced by the active execution`
+- `b057499 fix: preserve facility identity across custom and persisted workflows`
+- `a9a4ee5 feat: explain mandates capital and simulation limits truthfully`
+- `38e9c17 docs: add consented fixture-backed merchant UI evidence`

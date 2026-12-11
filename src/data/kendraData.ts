@@ -606,8 +606,8 @@ export const BACKTEST_FEATURES = [
   },
   {
     rank: "06",
-    name: "Market-wide flood relief cushion",
-    category: "Emergency reserve",
+    name: "Market-wide monsoon stress exposure",
+    category: "Covariant shock",
     sharePct: 4.0,
     weight: "−0.0820",
   },

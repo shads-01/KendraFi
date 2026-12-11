@@ -1800,9 +1800,7 @@ export function CommandCenterScreen({
                                 onClick={onReplayScenario}
                             >
                                 <Icon name="cloudRain" size={16} />
-                                <span>
-                                    Review <em className="kf-btn-word is-aqua">flood relief protection</em>
-                                </span>
+                                <span>{isBn ? "এই পরিস্থিতি আবার চালান" : "Run this scenario again"}</span>
                             </button>
                         )}
 

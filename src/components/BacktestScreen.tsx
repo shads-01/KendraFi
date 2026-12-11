@@ -642,8 +642,8 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                     ? "All"
                     : status === "SOLVENT"
                       ? "Repaid"
-                      : status === "FLASH_BAILOUT"
-                        ? "Relief"
+                      : status === "FLASH_BAILOUT" // legacy synthetic label, shown as the ADR-0006 grace extension
+                        ? isBn ? "বর্ষা গ্রেস" : "Monsoon grace"
                         : "Blocked"}
                 </button>
               ))}
@@ -683,7 +683,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                         {row.status === "SOLVENT"
                           ? "Repaid"
                           : row.status === "FLASH_BAILOUT"
-                            ? "Flood relief"
+                            ? isBn ? "বর্ষা গ্রেস" : "Monsoon grace"
                             : "Blocked"}
                       </span>
                     </td>

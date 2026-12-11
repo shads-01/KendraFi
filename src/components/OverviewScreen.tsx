@@ -40,7 +40,7 @@ const TRUST_PILLARS = [
   { id: "trust-zk", titleEn: "Privacy Proofs", titleBn: "গোপন সচ্ছলতা প্রমাণ", descEn: "16-bit solvency proved without exposing ledger books", descBn: "আয়ের তথ্য গোপন রেখেই সচ্ছলতা প্রমাণিত" },
   { id: "trust-evm", titleEn: "Audited Settlement Ledger", titleBn: "অডিটেড স্মার্ট লেজার", descEn: "Deterministic ERC-4337 quorum rules in Solidity 0.8.20", descBn: "অপরিবর্তনীয় ৪/৫ স্বাক্ষর যাচাই ও লেনদেন" },
   { id: "trust-mfs", titleEn: "HMAC MFS Webhooks", titleBn: "সুরক্ষিত MFS কিস্তি", descEn: "Anti-replay bKash / Nagad daily collection ledger", descBn: "রিপ্লে-সুরক্ষিত বিকাশ ও নগদ কিস্তি জমা" },
-  { id: "trust-relief", titleEn: "Monsoon Buffer Relief", titleBn: "বন্যাকালীন সহায়তা", descEn: "Automatic covariant shock rescheduling when flood hits", descBn: "বন্যা বা ধাক্কায় স্বয়ংক্রিয় কিস্তি সহায়তা" },
+  { id: "trust-relief", titleEn: "Monsoon Grace Extension", titleBn: "বর্ষায় মেয়াদ বৃদ্ধি", descEn: "One attested 14-day grace extension when a verified flood hits; no reserve payout", descBn: "যাচাইকৃত বন্যায় একবার ১৪ দিনের বাড়তি সময়; কোনো রিজার্ভ অর্থ দেওয়া হয় না" },
   { id: "trust-peer", titleEn: "Mutual Joint Liability", titleBn: "পারস্পরিক জামিন বন্ধন", descEn: "Social underwriting outperforms solo app credit by +21.96%", descBn: "প্রতিবেশী জামিনে খেলাপি ঝুঁকি ৬০% কম" },
 ] as const;
 
@@ -816,7 +816,7 @@ export function OverviewScreen({
             <div className="flex items-center justify-between gap-2">
               <span className="kf-proof__tag">
                 <Icon name="chart" size={16} />
-                {isBn ? "সিন্থেটিক পরিসংখ্যান পরীক্ষা" : "Synthetic Empirical Backtest"}
+                {isBn ? "সিন্থেটিক মেকানিজম সিমুলেশন" : "Synthetic Mechanism Simulation"}
               </span>
               <svg width="28" height="28" aria-hidden="true">
                 <use href="/sprites/kendrafi-sprite-status.svg#st-synthetic" />
@@ -825,8 +825,8 @@ export function OverviewScreen({
             <h3>{isBn ? "৫,০০০ দোকান ও ৫-ফোল্ড স্ট্রেস টেস্ট" : "5,000-Shop Simulation & Stress Sweeps"}</h3>
             <p>
               {isBn
-                ? "১,০০০টি ৫-দোকানি দলের ওপর ৫-ফোল্ড GroupKFold যাচাই (০.৮৭৯৫ AUC) এবং ৫%–৩৫% বন্যার ধাক্কায় ক্ষতি হ্রাস সিমুলেশনে প্রমাণিত।"
-                : "Cluster-isolated 5-fold GroupKFold backtest (+21.96% AUC lift) across 1,000 synthetic groups with 5%–35% regional monsoon flood stress tests."}
+                ? "১,০০০টি সিনথেটিক ৫-দোকানি দলের ওপর ৫-ফোল্ড GroupKFold মেকানিজম সিমুলেশন, ৫%–৩৫% বন্যার ধাক্কাসহ। এটি বাস্তব ঋণ-ফলাফলের প্রমাণ নয়।"
+                : "Cluster-isolated 5-fold GroupKFold mechanism simulation across 1,000 synthetic groups with 5%–35% regional monsoon flood stress. It is not evidence of real-world credit performance."}
             </p>
           </article>
 

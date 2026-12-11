@@ -29,7 +29,7 @@ def _is_placeholder(value: object) -> bool:
     return isinstance(value, str) and value.strip().lower() in PLACEHOLDER_MARKERS
 
 
-def validate_usability_evidence(path: Path = EVIDENCE_PATH) -> dict:
+def validate_usability_evidence(path: Path = EVIDENCE_PATH, evidence_mode: str = EVIDENCE_MODE) -> dict:
     """Return a validation summary; problems are listed in `problems`."""
     problems: list[str] = []
 
@@ -69,9 +69,9 @@ def validate_usability_evidence(path: Path = EVIDENCE_PATH) -> dict:
         if not isinstance(session, dict):
             problems.append(f"{label}: must be an object")
             continue
-        if session.get("evidence_mode") != EVIDENCE_MODE:
+        if session.get("evidence_mode") != evidence_mode:
             problems.append(
-                f"{label}: evidence_mode must be {EVIDENCE_MODE!r}, "
+                f"{label}: evidence_mode must be {evidence_mode!r}, "
                 f"got {session.get('evidence_mode')!r}"
             )
         if session.get("consent_recorded") is not True:

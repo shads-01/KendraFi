@@ -118,3 +118,10 @@ def test_historical_logs_carry_retired_terminology_notice_at_top():
     for rel in ("KendraFi_BUILD-PROMPTS.md", "AI_USE_LOG.md"):
         head = "\n".join(read(rel).splitlines()[:12])
         assert "Retired terminology" in head and "ADR-0006" in head, rel
+
+
+def test_every_active_claim_surface_is_free_of_retired_or_unevidenced_claims():
+    # Integration I6: the scan now covers the scorecard, pitch, one-pager, submission kit, matrix and UI source.
+    from scripts.verify_release_claims import evaluate, scan_surfaces
+
+    assert scan_surfaces(evaluate()) == []

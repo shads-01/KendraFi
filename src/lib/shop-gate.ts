@@ -9,7 +9,7 @@ export async function ownShopStatus() {
   if (!ctx) return { ctx: null, profile: null };
   const profile = await prisma.shopProfile.findUnique({
     where: { organizationId: ctx.organization.id },
-    select: { status: true, shopName: true, community: true, reviewNote: true },
+    select: { status: true, shopName: true, community: true, shopAddress: true, reviewNote: true, createdAt: true },
   });
   return { ctx, profile };
 }

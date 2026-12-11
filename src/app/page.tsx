@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BacktestScreen } from "@/components/BacktestScreen";
 import { CommandCenterScreen } from "@/components/CommandCenterScreen";
-import { Icon } from "@/components/Icons";
-import { OverviewScreen } from "@/components/OverviewScreen";
+import { Icon, type IconName } from "@/components/Icons";
+import { HistoryScreen } from "@/components/HistoryScreen";
+import { AccountMenu, NotificationBell, type AppNotification } from "@/components/AccountMenu";
 import {
   type CustomLoanPayload,
   type LiveAppealResult,
@@ -30,17 +30,29 @@ import {
 } from "@/lib/receipt-view";
 import { chainModeLabel, statusText } from "@/components/ScenarioStatus";
 import { DURABLE_STATES, type DurableState, type FacilityLedger } from "@/types";
-import AuthNav from "@/components/AuthNav";
 import { getAuthBrowserClient } from "@/lib/supabase-auth-browser";
 import { SigningMark } from "@/components/SigningMark";
 import SmoothScroll from "@/components/SmoothScroll";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 const VIEW_INDEX: Record<ViewId, number> = {
-  overview: 0,
-  command: 1,
-  backtest: 2,
+  request: 0,
+  backing: 1,
+  safety: 2,
+  repayment: 3,
+  history: 4,
 };
+
+/** Primary navigation: one page per loan-journey step, plus history. */
+const PAGES: { id: ViewId; icon: IconName; en: string; bn: string }[] = [
+  { id: "request", icon: "taka", en: "Request money", bn: "টাকা চাই" },
+  { id: "backing", icon: "users", en: "Peer backing", bn: "জামিন" },
+  { id: "safety", icon: "shield", en: "Safety & payment", bn: "নিরাপত্তা ও পেমেন্ট" },
+  { id: "repayment", icon: "calendar", en: "Repayment", bn: "কিস্তি" },
+  { id: "history", icon: "ledger", en: "History", bn: "ইতিহাস" },
+];
+const HISTORY_KEY = "kendrafi:facility-history";
+const NOTIFICATIONS_KEY = "kendrafi:notifications";
 
 // Remembers only the facility id + request mode so a reload can re-read the
 // server ledger. No evidence fields are cached client-side.
@@ -51,7 +63,6 @@ interface LastFacility {
   isCustom: boolean;
   customText?: string;
   borrowerAgentId?: string;
-  view?: ViewId;
 }
 
 /**
@@ -77,7 +88,7 @@ const fromLedger = (facilityId: string, ledger: FacilityLedger): LiveChainReceip
 });
 
 export default function HomePage() {
-  const [view, setView] = useState<ViewId>("overview");
+  const [view, setView] = useState<ViewId>("request");
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
   const [scenario, setScenario] = useState<ScenarioId>("valid");
   const [lang, setLang] = useState<UiLang>("bn");
@@ -93,6 +104,7 @@ export default function HomePage() {
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
   const [shopStatus, setShopStatus] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
   const [environment, setEnvironment] = useState<EnvironmentInfo>(() => parseEnvironment(null));
   const [pendingQuote, setPendingQuote] = useState<{ input: CustomLoanPayload; signed: SignedQuote } | null>(null);
@@ -189,7 +201,6 @@ export default function HomePage() {
       if (appeal) {
         setAppealsByFacility((prev) => ({ ...prev, [saved.facilityId]: appeal }));
       }
-      if (saved.view) setView(saved.view);
     })();
     return () => {
       cancelled = true;
@@ -197,16 +208,53 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A signed-in shop owner came to borrow: open the Workspace, not the explainer.
+  // Every toast is also kept in the notification inbox (this browser), newest first.
+  // shortcut: notifications are client-side; move to a server inbox when guarantors need cross-device alerts.
+  useEffect(() => {
+    try {
+      setNotifications(JSON.parse(window.localStorage.getItem(NOTIFICATIONS_KEY) ?? "[]") as AppNotification[]);
+    } catch {
+      // Corrupt or unavailable storage: start with an empty inbox.
+    }
+  }, []);
+  const pushNotification = (text: string) =>
+    setNotifications((prev) => {
+      const next = [{ id: `${Date.now()}-${prev.length}`, text, at: Date.now(), read: false }, ...prev].slice(0, 50);
+      try {
+        window.localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(next));
+      } catch {
+        // Storage can be unavailable (private mode); the inbox still works for this visit.
+      }
+      return next;
+    });
+  const markNotificationsRead = () =>
+    setNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, read: true }));
+      try {
+        window.localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(next));
+      } catch {
+        // see pushNotification
+      }
+      return next;
+    });
+  useEffect(() => {
+    if (toast) pushNotification(toast);
+  }, [toast]);
+
+  // A signed-in shop owner's verification status gates borrowing (see src/lib/shop-gate.ts).
   useEffect(() => {
     getAuthBrowserClient()
       .auth.getSession()
       .then(({ data }) => {
         if (!data.session) return;
-        setView((v) => (v === "overview" ? "command" : v));
         fetch("/api/shop/profile")
           .then((r) => (r.ok ? r.json() : null))
-          .then((body) => setShopStatus(body?.shop?.status ?? null))
+          .then((body) => {
+            const status = body?.shop?.status ?? null;
+            setShopStatus(status);
+            if (status === "PENDING_REVIEW") pushNotification("Your shop documents are under review · দোকান যাচাই চলছে");
+            if (status === "REJECTED") pushNotification("Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি");
+          })
           .catch(() => setShopStatus(null));
       });
   }, []);
@@ -218,10 +266,13 @@ export default function HomePage() {
       isCustom,
       customText: receipt.customText,
       borrowerAgentId: receipt.borrowerAgentId,
-      view: "command",
     };
     try {
       window.localStorage.setItem(LAST_FACILITY_KEY, JSON.stringify(payload));
+      // shortcut: history is the facilities run from this browser; list them per org server-side once facilities carry an org id.
+      const past = JSON.parse(window.localStorage.getItem(HISTORY_KEY) ?? "[]") as string[];
+      const next = [receipt.facilityId, ...past.filter((id) => id !== receipt.facilityId)].slice(0, 30);
+      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
     } catch {
       // Storage can be unavailable (private mode); the session still works.
     }
@@ -243,9 +294,6 @@ export default function HomePage() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     }
-    if (next === "command" && !liveReceipts[scenario] && executionStep === 0) {
-      void runChoreographedScenario(scenario);
-    }
   };
 
   const runChoreographedScenario = async (target: ScenarioId) => {
@@ -262,9 +310,9 @@ export default function HomePage() {
       setRepaidSweep(false);
     }
     setIsSweeping(false);
-    if (view !== "command") {
-      setNavDirection(VIEW_INDEX.command >= VIEW_INDEX[view] ? "forward" : "backward");
-      setView("command");
+    if (view === "history") {
+      setNavDirection("backward");
+      setView("request");
     }
     setMobileMenuOpen(false);
 
@@ -349,7 +397,7 @@ export default function HomePage() {
     const signed = ok ? parseQuote(data) : null;
     if (signed) {
       setPendingQuote({ input, signed });
-      if (view !== "command") setView("command");
+      if (view !== "request") setView("request"); // the quote card lives with the request
       return;
     }
     if (!ok) {
@@ -388,9 +436,9 @@ export default function HomePage() {
     setIsCustomActive(true);
     setRepaidSweep(false);
     setIsSweeping(false);
-    if (view !== "command") {
-      setNavDirection(VIEW_INDEX.command >= VIEW_INDEX[view] ? "forward" : "backward");
-      setView("command");
+    if (view === "history") {
+      setNavDirection("backward");
+      setView("request");
     }
     setMobileMenuOpen(false);
 
@@ -706,7 +754,6 @@ export default function HomePage() {
           ? "কোনো অনুরোধ চালানো হয়নি"
           : "No request run yet";
   const activeMode = activeReceipt?.txMode;
-  const isLiveChain = activeMode === "LIVE_RPC_BROADCAST" || activeMode === "LIVE_AA_USEROP";
 
   return (
     <div className="kf-shell" data-lang-switching={langSwitching ? "true" : "false"}>
@@ -724,7 +771,7 @@ export default function HomePage() {
               <Icon name="menu" size={18} />
             </button>
 
-            <button type="button" className="kf-brand" onClick={() => handleNavigate("overview")}>
+            <button type="button" className="kf-brand" onClick={() => handleNavigate("request")}>
               <span className="kf-brand-mark" aria-hidden="true">
                 <SigningMark
                   variant="seal"
@@ -760,35 +807,18 @@ export default function HomePage() {
               </button>
             </div>
 
-            <button
-              type="button"
-              aria-current={view === "overview" ? "page" : undefined}
-              className={`kf-nav-tab ${view === "overview" ? "is-active" : ""}`}
-              onClick={() => handleNavigate("overview")}
-            >
-              <Icon name="grid" size={16} />
-              <span>{lang === "bn" ? "সারসংক্ষেপ" : "Overview"}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-current={view === "command" ? "page" : undefined}
-              className={`kf-nav-tab ${view === "command" ? "is-active" : ""}`}
-              onClick={() => handleNavigate("command")}
-            >
-              <Icon name="command" size={16} />
-              <span>{lang === "bn" ? "ওয়ার্কস্পেস" : "Workspace"}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-current={view === "backtest" ? "page" : undefined}
-              className={`kf-nav-tab ${view === "backtest" ? "is-active" : ""}`}
-              onClick={() => handleNavigate("backtest")}
-            >
-              <Icon name="chart" size={16} />
-              <span>{lang === "bn" ? "ঝুঁকি সমীক্ষা" : "Risk Study"}</span>
-            </button>
+            {PAGES.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                aria-current={view === p.id ? "page" : undefined}
+                className={`kf-nav-tab ${view === p.id ? "is-active" : ""}`}
+                onClick={() => handleNavigate(p.id)}
+              >
+                <Icon name={p.icon} size={16} />
+                <span>{lang === "bn" ? p.bn : p.en}</span>
+              </button>
+            ))}
           </nav>
 
           {/* Live Protocol Status Cluster */}
@@ -818,47 +848,16 @@ export default function HomePage() {
               type="button"
               className={`kf-fsm-pill is-${activeTone} ${executionStep > 0 ? "is-running" : ""
                 }`}
-              onClick={() => handleNavigate("command")}
-              title="Open loan workspace"
+              onClick={() => handleNavigate("safety")}
+              title="Open safety & payment"
             >
               <span className={`kf-dot kf-dot--${activeTone}`} />
               <span className="kf-fsm-single kf-tabular">{headerStatusLabel}</span>
             </button>
 
-            {view !== "command" ? (
-              <button
-                type="button"
-                className="kf-header-cta"
-                onClick={() => runChoreographedScenario(scenario)}
-              >
-                <Icon name="bolt" size={14} />
-                <span>
-                  {lang === "bn" ? (
-                    <>
-                      খুলুন <em className="kf-btn-word">ওয়ার্কস্পেস</em>
-                    </>
-                  ) : (
-                    <>
-                      Open <em className="kf-btn-word">Workspace</em>
-                    </>
-                  )}
-                </span>
-              </button>
-            ) : (
-              <span className="kf-net-badge">
-                <span className={`kf-dot ${isLiveChain ? "kf-dot--valid" : "kf-dot--warn"}`} />
-                <span>
-                  {activeMode
-                    ? chainModeLabel(activeMode)
-                    : lang === "bn"
-                      ? "চেইন মোড: এখনো চালানো হয়নি"
-                      : "Chain mode: not run yet"}
-                </span>
-              </span>
-            )}
-
             {/* Subtle, aligned account status */}
-            <AuthNav />
+            <NotificationBell items={notifications} lang={lang} onOpen={markNotificationsRead} />
+            <AccountMenu lang={lang} />
           </div>
         </div>
       </header>
@@ -874,16 +873,12 @@ export default function HomePage() {
 
       {/* Active View with Directional Slide & Fade */}
       <div key={view} className={`kf-view-container kf-view-slide-${navDirection}`}>
-        {view === "overview" && (
-          <OverviewScreen
-            onNavigate={handleNavigate}
-            onLaunchScenario={runChoreographedScenario}
-            lang={lang}
-          />
-        )}
+        {view === "history" && <HistoryScreen lang={lang} />}
 
-        {view === "command" && (
+        {view !== "history" && (
           <CommandCenterScreen
+            page={view}
+            onNavigatePage={handleNavigate}
             scenario={scenario}
             lang={lang}
             executionStep={executionStep}
@@ -909,7 +904,6 @@ export default function HomePage() {
           />
         )}
 
-        {view === "backtest" && <BacktestScreen onNavigate={handleNavigate} lang={lang} />}
       </div>
 
       {/* Minimal Sovereign Footer */}

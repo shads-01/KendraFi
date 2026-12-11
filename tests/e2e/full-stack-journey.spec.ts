@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { asNewVisitor } from "./visitor";
 import { quoteAndSign, payInstallment } from "./consent";
+import { showPage } from "./nav";
 
 test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + guarantor-only endorsement", async ({
   page,
@@ -9,23 +10,26 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
   await page.goto("/");
 
   // Switch default Bangla landing to EN before verifying English journey selectors
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
 
-  // 1. Overview shows honest Verification Transparency
-  await expect(page.getByText("Verification Transparency")).toBeVisible();
+  // 1. The app opens on the borrower's own page: Request money
+  await expect(page.getByRole("button", { name: "Request money", exact: true })).toHaveAttribute("aria-current", "page");
 
-  // 2. Navigate to Workspace -> runs real Scenario A against live Next.js + FastAPI
-  await page.getByRole("button", { name: "Workspace", exact: true }).first().click();
+  // 2. Run real Scenario A against live Next.js + FastAPI; its settlement shows on Safety & payment
+  await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();
+  await showPage(page, "Safety & payment");
   await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible({ timeout: 30_000 });
 
   // 3. Submit custom valid Bangla restock request (25,000 BDT / 15 days)
+  await showPage(page, "Request money");
   await page.getByLabel("Custom Bangla or English loan request").fill("মেঘনা রাইস থেকে ২৫,০০০ টাকার চাল ১৫ দিনের জন্য নিব");
   await quoteAndSign(page, () => page.getByRole("button", { name: /Evaluate Live/i }).click());
-  await expect(page.getByText(/MEGHNA-01/i).first()).toBeVisible({ timeout: 25_000 });
   // Only the custom request's own numbers: 25,000 principal, 15-day tenor (never the 45,000 fixture).
   await expect(page.getByText("৳25,000.00 (15d)")).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText(/MEGHNA-01/i).first()).toBeVisible({ timeout: 25_000 });
 
-  // Lifecycle card: maturity from the server, default refused before maturity, grace needs sign-in.
+  // Lifecycle card (Repayment page): maturity from the server, default refused before maturity, grace needs sign-in.
+  await showPage(page, "Repayment");
   await expect(page.getByRole("button", { name: /Default sweep · not matured yet/i })).toBeDisabled();
   await page.getByRole("button", { name: /Request monsoon grace/i }).click();
   await expect(page.getByText(/Sign in to act on a facility/i)).toBeVisible({ timeout: 10_000 });
@@ -37,7 +41,9 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
   await expect(page.getByText(/ACTIVE · 1 pmt/i)).toBeVisible({ timeout: 20_000 });
 
   // 5. Switch to Over-Limit Bangla request (2.5L -> real Tier-2 DSCR block) + Peer Second-Look Endorsement
+  await showPage(page, "Request money");
   await page.getByRole("button", { name: /Over-Limit ৳250k/i }).click();
+  await showPage(page, "Safety & payment");
   await expect(page.getByText(/Peer Second-Look Available/i)).toBeVisible({ timeout: 25_000 });
 
   await page.getByLabel("Appeal explanation in Bangla or English").fill("Eid restock demand; newer khata available");

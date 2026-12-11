@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { payInstallment, quoteAndSign } from "./consent";
+import { openWithScenarioA, showPage } from "./nav";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
@@ -14,11 +15,7 @@ const BLOCKED = fixture("blocked-result-v1.json");
 
 const CUSTOM_FACILITY = CUSTOM.facility_id as string;
 
-const openWorkspace = async (page: Page) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "EN", exact: true }).click();
-  await page.getByRole("button", { name: "Workspace", exact: true }).first().click();
-};
+const openWorkspace = openWithScenarioA;
 
 const submitCustomRequest = async (page: Page) => {
   await openWorkspace(page);
@@ -75,11 +72,14 @@ test("custom repayment updates the same custom facility and reload restores it",
 
   const facilityId = await submitCustomRequest(page);
 
+  await showPage(page, "Repayment");
   await payInstallment(page);
   await expect(page.getByText("REPAID").first()).toBeVisible({ timeout: 20_000 });
 
   await page.reload();
   await expect(page.getByText(facilityId).first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
+  await showPage(page, "Repayment");
   await expect(page.getByLabel(/of 15 daily installments recorded/)).toBeVisible();
 });
 
@@ -123,6 +123,7 @@ test("scenario B appeal uses AGT-05", async ({ page }) => {
 
   await openWorkspace(page);
   await page.getByRole("button", { name: /Tampered Invoice/i }).click();
+  await showPage(page, "Safety & payment");
   await page.getByLabel("Appeal explanation in Bangla or English").fill("Sohel asks neighbors for a second look");
   await page.getByRole("button", { name: /Submit Appeal for Peer Review/i }).click();
 

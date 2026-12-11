@@ -3,6 +3,7 @@
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { asNewVisitor } from "./visitor";
 import { quoteAndSign } from "./consent";
+import { openApp, showPage, type AppPage } from "./nav";
 
 const isExecute = (r: Response) => r.url().endsWith("/api/kendra/execute") && r.request().method() === "POST";
 // The BFF body carries the custom text verbatim, so match on its Bangla amount.
@@ -13,10 +14,9 @@ const REQUEST_90K = "মেঘনা রাইস থেকে ৯০,০০০ 
 
 async function openWorkspace(page: Page) {
   await asNewVisitor(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await openApp(page);
   const firstRun = page.waitForResponse(isExecute, { timeout: 45_000 });
-  await page.getByRole("button", { name: "Workspace", exact: true }).first().click();
+  await page.getByRole("button", { name: /01\s*Rice Restock/i }).click(); // a real Scenario A run first
   await firstRun;
 }
 
@@ -53,6 +53,7 @@ test("a slow real response cannot be overtaken: every request control stays lock
   const body = await (await first).json();
   expect(body.status).toBe("ACTIVE");
   expect(body.principal_bdt).toBe(25000);
+  await showPage(page, "Repayment");
   await expect(page.getByLabel(/of 15 daily installments recorded/)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByLabel(/of 20 daily installments recorded/)).toHaveCount(0);
   expect(executes).toHaveLength(1);
@@ -68,6 +69,7 @@ test("a risk-blocked request shows its own block and no deal artifacts", async (
   expect(body.tx_result).toBeNull();
   expect(body.quorum_signatures ?? []).toEqual([]);
 
+  await showPage(page, "Safety & payment");
   await expect(page.getByTestId("scenario-status")).toHaveAttribute("data-state", "BLOCKED_ADVERSARIAL");
   await expect(page.getByText("[OFFLINE SIMULATION]")).toHaveCount(0);
   await expect(page.getByText(/SIM-[A-Z]/)).toHaveCount(0);
@@ -81,8 +83,12 @@ test("no fixture file or fixture identifier reaches the browser on the live path
   await submit(page, REQUEST_31K);
   const body = await (await response).json();
   expect(JSON.stringify(body)).not.toMatch(/FIXTURE/);
+  await showPage(page, "Repayment");
   await expect(page.getByLabel(/of 20 daily installments recorded/)).toBeVisible({ timeout: 20_000 });
 
   expect(fetched.filter((u) => /fixture|contracts\/.*\.json|scenario_[a-z_]+\.json/i.test(u))).toEqual([]);
-  await expect(page.getByText(/INV-FIXTURE|SIM-FIXTURE|FIXTURE-/)).toHaveCount(0);
+  for (const name of ["Request money", "Peer backing", "Safety & payment", "Repayment"] as AppPage[]) {
+    await showPage(page, name);
+    await expect(page.getByText(/INV-FIXTURE|SIM-FIXTURE|FIXTURE-/)).toHaveCount(0);
+  }
 });

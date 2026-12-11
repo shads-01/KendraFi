@@ -1383,6 +1383,11 @@
   gap: 12px;
 }
 
+.kf-pipeline-step.is-here {
+  background: var(--kf-surface-2);
+  outline: 1px solid var(--kf-line);
+}
+
 .kf-pipeline-step {
   display: flex;
   align-items: center;
@@ -2812,9 +2817,30 @@
   }
 }
 
+/* Five page tabs + account controls never fit the 1360px header row: tabs get their own row. */
+@media (min-width: 781px) {
+  .kf-header-inner {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .kf-header-inner > .kf-nav {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+}
+
+/* One journey step per page: a single readable column instead of the 3-up grid. */
+.kf-command-grid.kf-command-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 920px;
+  margin-inline: auto;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1160px) {
-  .kf-command-grid {
+  .kf-command-grid:not(.kf-command-grid--single) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

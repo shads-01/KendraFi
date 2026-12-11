@@ -10,6 +10,7 @@ import {
     type PipelineStepStatus,
     type ScenarioId,
     type UiLang,
+    type WorkspacePage,
 } from "../data/kendraData";
 import { Icon } from "./Icons";
 import { SigningMark } from "./SigningMark";
@@ -47,6 +48,9 @@ interface CommandCenterScreenProps {
     environment?: EnvironmentInfo;
     /** Signed-in owner's shop verification (GET /api/shop/profile); null when signed out or no shop profile. */
     shopStatus?: string | null;
+    /** Which part of the loan journey this page shows (one column of the old 3-column workspace). */
+    page: WorkspacePage;
+    onNavigatePage?: (page: WorkspacePage) => void;
     onFacilityAction?: (action: "reconcile" | "grace" | "default") => void;
     /** A signed quote awaiting the owner's hold-to-sign consent. */
     pendingQuote?: SignedQuote | null;
@@ -95,6 +99,8 @@ export function CommandCenterScreen({
     network,
     environment,
     shopStatus,
+    page,
+    onNavigatePage,
     onFacilityAction,
     pendingQuote = null,
     onConsentQuote,
@@ -471,6 +477,11 @@ export function CommandCenterScreen({
                     </div>
 
                     <div className="kf-deck-controls">
+                        {activeFacilityId && (
+                            <span className="kf-telemetry-pill kf-tabular" data-testid="active-facility" title={isBn ? "চলতি সুবিধা" : "Current facility"}>
+                                {activeFacilityId}
+                            </span>
+                        )}
                         <span className="kf-telemetry-pill kf-tabular">
                             {isExecuting
                                 ? isBn
@@ -496,8 +507,18 @@ export function CommandCenterScreen({
                 <ol className="kf-pipeline" aria-label="Protocol finite-state progression">
                     {pipelineStages.map((st) => {
                         const status = getStageStatus(st.index);
+                        const target: WorkspacePage = st.index <= 2 ? "request" : st.index === 3 ? "backing" : "safety";
                         return (
-                            <li key={st.num} className={`kf-pipeline-step is-${status}`}>
+                            <li
+                                key={st.num}
+                                className={`kf-pipeline-step is-${status} ${page === target ? "is-here" : ""}`}
+                                role="link"
+                                tabIndex={0}
+                                aria-current={page === target ? "page" : undefined}
+                                onClick={() => onNavigatePage?.(target)}
+                                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onNavigatePage?.(target)}
+                                style={{ cursor: "pointer" }}
+                            >
                                 <div className="kf-pipeline-indicator">
                                     <span className="kf-pipeline-num kf-tabular">
                                         {status === "complete" ? (
@@ -520,10 +541,11 @@ export function CommandCenterScreen({
             </section>
 
             {/* Main 3-Column Synchronized Workspace */}
-            <section className="kf-command-grid">
+            <section className="kf-command-grid kf-command-grid--single">
                 {/* =============================================================== */}
                 {/* COLUMN 01 · MERCHANT INTENT & STUDIO VOICE PLAYER                */}
                 {/* =============================================================== */}
+                {page === "request" && (
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
@@ -950,10 +972,12 @@ export function CommandCenterScreen({
                         )}
                     </div>
                 </article>
+                )}
 
                 {/* =============================================================== */}
                 {/* COLUMN 02 · 5-NODE KENDRA PENTAGON & PROGRESSIVE PROOF TABS     */}
                 {/* =============================================================== */}
+                {page === "backing" && (
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
@@ -1226,23 +1250,30 @@ export function CommandCenterScreen({
                         </div>
                     )}
                 </article>
+                )}
 
                 {/* =============================================================== */}
                 {/* COLUMN 03 · ZERO-TRUST FIREWALL & PROGRAMMABLE ESCROW           */}
                 {/* =============================================================== */}
+                {(page === "safety" || page === "repayment") && (
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
                             <span className="kf-stage-num kf-tabular">
-                                {isBn ? "ধাপ ৩ · নিরাপত্তা ও পরিশোধ" : "Step 3 · Safety & Payment"}
+                                {page === "repayment"
+                                    ? isBn ? "ধাপ ৪ · কিস্তি পরিশোধ" : "Step 4 · Repayment"
+                                    : isBn ? "ধাপ ৩ · নিরাপত্তা ও পরিশোধ" : "Step 3 · Safety & Payment"}
                             </span>
                             <h2 className="kf-stage-title">
-                                {isBn ? "যাচাই ও পাইকার পরিশোধ" : "Verification & Supplier Payout"}
+                                {page === "repayment"
+                                    ? isBn ? "কিস্তি, গ্রেস ও মেয়াদ" : "Installments, grace & maturity"
+                                    : isBn ? "যাচাই ও পাইকার পরিশোধ" : "Verification & Supplier Payout"}
                             </h2>
                         </div>
                         <ScenarioStatus receipt={currentReceipt} lang={lang} previewLabel={notRun} />
                     </header>
 
+                    {page === "safety" && (<>
                     <div className="kf-segmented kf-segmented--full" role="tablist" aria-label="Receipt detail view">
                         <button
                             type="button"
@@ -1510,6 +1541,8 @@ export function CommandCenterScreen({
                         </>
                     )}
 
+                    </>)}
+                    {page === "repayment" && (<>
                     {/* Post-Settlement 30-Day MFS Repayment Sweep Status */}
                     {(scenario === "valid" || isCustomActive) && repaidSweep && (
                         <div className="kf-sweep-receipt" role="status">
@@ -1683,6 +1716,8 @@ export function CommandCenterScreen({
                         })()
                     )}
 
+                    </>)}
+                    {page === "safety" && (<>
                     {/* Appeal Governance Policy Proof Card when Held/Blocked */}
                     {isLiveBlocked && (() => {
                         const effectiveBlockReason = (
@@ -1848,11 +1883,12 @@ export function CommandCenterScreen({
                         </div>
                     )}
 
+                    </>)}
                     {/* Primary Lifecycle Actions */}
                     <div className="kf-escrow-actions">
                         {(scenario === "valid" || isCustomActive) && !isLiveBlocked ? (
                             <>
-                                {onRecordMfsInstallment && (
+                                {page === "repayment" && onRecordMfsInstallment && (
                                     <div className="kf-custom-actions" style={{ alignItems: "center" }}>
                                         <select
                                             value={mfsProvider}
@@ -1886,7 +1922,7 @@ export function CommandCenterScreen({
                                         </button>
                                     </div>
                                 )}
-                                {onRecordMfsInstallment && pinOpen && (
+                                {page === "repayment" && onRecordMfsInstallment && pinOpen && (
                                     <form
                                         className="kf-custom-composer"
                                         role="dialog"
@@ -1942,10 +1978,7 @@ export function CommandCenterScreen({
                             <button
                                 type="button"
                                 className="kf-btn kf-btn--secondary kf-btn--full"
-                                onClick={() => {
-                                    requestInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-                                    requestInputRef.current?.focus();
-                                }}
+                                onClick={() => onNavigatePage?.("request")}
                             >
                                 <Icon name="arrowRight" size={16} />
                                 <span>{isBn ? "নতুন অনুরোধ শুরু করুন" : "Start a new request"}</span>
@@ -1990,7 +2023,7 @@ export function CommandCenterScreen({
                     </div>
 
                     {/* Progressive Disclosure: EIP-712 Session Quorum Signatures */}
-                    <div className="kf-drawer">
+                    {page === "safety" && <div className="kf-drawer">
                         <button
                             type="button"
                             className="kf-drawer-toggle"
@@ -2029,8 +2062,9 @@ export function CommandCenterScreen({
                                 />
                             </>
                         )}
-                    </div>
+                    </div>}
                 </article>
+                )}
             </section>
         </main>
     );

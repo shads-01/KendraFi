@@ -1,0 +1,43 @@
+// One page per loan-journey step, plus history and the notification inbox. Backend mocked with the v1.1 fixture.
+import fs from "node:fs";
+import path from "node:path";
+import { test, expect } from "@playwright/test";
+import { openApp, openWithScenarioA, showPage } from "./nav";
+
+const CANONICAL = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts/canonical-result-v1.json"), "utf8"),
+);
+
+test("each journey step is its own page; history and notifications record the run", async ({ page }) => {
+  await page.route("**/api/kendra/execute", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(CANONICAL) }),
+  );
+  await page.route("**/api/kendra/ledger?facility_id=*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ facility: CANONICAL.ledger, appeals: [] }) }),
+  );
+
+  await openApp(page);
+  await showPage(page, "History");
+  await expect(page.getByTestId("history-empty")).toBeVisible();
+
+  await openWithScenarioA(page);
+  await expect(page.getByTestId("active-facility")).toHaveText(CANONICAL.facility_id);
+  // The request page holds only the request; the receipt lives on Safety & payment.
+  await expect(page.getByRole("tab", { name: /Bidding log/i })).toHaveCount(0);
+  await showPage(page, "Peer backing");
+  await expect(page.getByRole("tab", { name: /Bidding log/i })).toBeVisible();
+  await expect(page.getByTestId("capital-stack-card")).toHaveCount(0);
+  await showPage(page, "Safety & payment");
+  await expect(page.getByTestId("capital-stack-card")).toBeVisible();
+
+  await showPage(page, "History");
+  const row = page.getByTestId("history-row").first();
+  await expect(row).toContainText(CANONICAL.facility_id);
+  await expect(row).toContainText(CANONICAL.ledger.status);
+
+  const bell = page.getByRole("button", { name: /Notifications \(\d+ unread\)/ });
+  await expect(bell).toBeVisible();
+  await bell.click();
+  await expect(page.getByRole("dialog", { name: "Notifications" }).getByRole("listitem").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible(); // opened = read
+});

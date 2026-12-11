@@ -41,3 +41,14 @@ test("each journey step is its own page; history and notifications record the ru
   await expect(page.getByRole("dialog", { name: "Notifications" }).getByRole("listitem").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible(); // opened = read
 });
+
+test("dashboard tab shows the overview and links to the risk study and back", async ({ page }) => {
+  await openApp(page);
+  await showPage(page, "Dashboard");
+  await expect(page.getByRole("main", { name: "Protocol overview" })).toBeVisible();
+  await page.getByRole("button", { name: /5,000-Shop Study/ }).click();
+  await expect(page.getByRole("main", { name: "Synthetic mechanism simulation analytics" })).toBeVisible();
+  await page.getByRole("button", { name: /Open Live Workspace/ }).click();
+  await expect(page.getByRole("main", { name: "Protocol overview" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /01\s*Rice Restock/i })).toBeVisible();
+});

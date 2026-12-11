@@ -1,6 +1,8 @@
 /** One page per step of the loan journey, plus the facility history. */
 export type WorkspacePage = "request" | "backing" | "safety" | "repayment";
-export type ViewId = WorkspacePage | "history";
+/** "dashboard" is the signed-in home (overview); "risk" is the risk study, opened from the dashboard. */
+export type ViewId = "dashboard" | WorkspacePage | "history" | "risk";
+export const WORKSPACE_PAGES: readonly WorkspacePage[] = ["request", "backing", "safety", "repayment"];
 export type ScenarioId = "valid" | "blocked" | "wash";
 export type UiLang = "en" | "bn";
 export type PipelineStepStatus = "pending" | "active" | "complete" | "blocked" | "warn";

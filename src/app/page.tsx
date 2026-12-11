@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { CommandCenterScreen } from "@/components/CommandCenterScreen";
 import { Icon, type IconName } from "@/components/Icons";
 import { HistoryScreen } from "@/components/HistoryScreen";
+import { OverviewScreen } from "@/components/OverviewScreen";
+import { BacktestScreen } from "@/components/BacktestScreen";
 import { AccountMenu, NotificationBell, type AppNotification } from "@/components/AccountMenu";
 import {
   type CustomLoanPayload,
@@ -13,6 +15,8 @@ import {
   type ScenarioId,
   type UiLang,
   type ViewId,
+  type WorkspacePage,
+  WORKSPACE_PAGES,
 } from "@/data/kendraData";
 import {
   parseExecutionResult,
@@ -36,15 +40,18 @@ import SmoothScroll from "@/components/SmoothScroll";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 const VIEW_INDEX: Record<ViewId, number> = {
-  request: 0,
-  backing: 1,
-  safety: 2,
-  repayment: 3,
-  history: 4,
+  dashboard: 0,
+  request: 1,
+  backing: 2,
+  safety: 3,
+  repayment: 4,
+  history: 5,
+  risk: 6,
 };
 
 /** Primary navigation: one page per loan-journey step, plus history. */
 const PAGES: { id: ViewId; icon: IconName; en: string; bn: string }[] = [
+  { id: "dashboard", icon: "grid", en: "Dashboard", bn: "ড্যাশবোর্ড" },
   { id: "request", icon: "taka", en: "Request money", bn: "টাকা চাই" },
   { id: "backing", icon: "users", en: "Peer backing", bn: "জামিন" },
   { id: "safety", icon: "shield", en: "Safety & payment", bn: "নিরাপত্তা ও পেমেন্ট" },
@@ -52,6 +59,7 @@ const PAGES: { id: ViewId; icon: IconName; en: string; bn: string }[] = [
   { id: "history", icon: "ledger", en: "History", bn: "ইতিহাস" },
 ];
 const HISTORY_KEY = "kendrafi:facility-history";
+const isWorkspacePage = (v: ViewId): v is WorkspacePage => (WORKSPACE_PAGES as readonly string[]).includes(v);
 const NOTIFICATIONS_KEY = "kendrafi:notifications";
 
 // Remembers only the facility id + request mode so a reload can re-read the
@@ -247,6 +255,7 @@ export default function HomePage() {
       .auth.getSession()
       .then(({ data }) => {
         if (!data.session) return;
+        setView((v) => (v === "request" ? "dashboard" : v)); // signed-in home is the dashboard
         fetch("/api/shop/profile")
           .then((r) => (r.ok ? r.json() : null))
           .then((body) => {
@@ -310,8 +319,8 @@ export default function HomePage() {
       setRepaidSweep(false);
     }
     setIsSweeping(false);
-    if (view === "history") {
-      setNavDirection("backward");
+    if (!isWorkspacePage(view)) {
+      setNavDirection("forward");
       setView("request");
     }
     setMobileMenuOpen(false);
@@ -436,8 +445,8 @@ export default function HomePage() {
     setIsCustomActive(true);
     setRepaidSweep(false);
     setIsSweeping(false);
-    if (view === "history") {
-      setNavDirection("backward");
+    if (!isWorkspacePage(view)) {
+      setNavDirection("forward");
       setView("request");
     }
     setMobileMenuOpen(false);
@@ -771,7 +780,7 @@ export default function HomePage() {
               <Icon name="menu" size={18} />
             </button>
 
-            <button type="button" className="kf-brand" onClick={() => handleNavigate("request")}>
+            <button type="button" className="kf-brand" onClick={() => handleNavigate("dashboard")}>
               <span className="kf-brand-mark" aria-hidden="true">
                 <SigningMark
                   variant="seal"
@@ -873,9 +882,15 @@ export default function HomePage() {
 
       {/* Active View with Directional Slide & Fade */}
       <div key={view} className={`kf-view-container kf-view-slide-${navDirection}`}>
+        {view === "dashboard" && (
+          <OverviewScreen onNavigate={handleNavigate} onLaunchScenario={runChoreographedScenario} lang={lang} />
+        )}
+
+        {view === "risk" && <BacktestScreen onNavigate={handleNavigate} lang={lang} />}
+
         {view === "history" && <HistoryScreen lang={lang} />}
 
-        {view !== "history" && (
+        {isWorkspacePage(view) && (
           <CommandCenterScreen
             page={view}
             onNavigatePage={handleNavigate}

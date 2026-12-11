@@ -22,6 +22,7 @@ export default defineConfig({
       "tests/part4/appeal-endorse-authz.test.ts",
       "tests/part4/facility-actions.test.ts",
       "tests/part4/shop-onboarding.test.ts",
+      "tests/part4/auth-relink.test.ts",
     ],
     env: {
       NEXT_PUBLIC_SUPABASE_URL: "",

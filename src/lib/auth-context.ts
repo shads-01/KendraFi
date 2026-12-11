@@ -58,17 +58,7 @@ export async function getAuthContext(): Promise<AuthContext | null> {
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) return null;
 
-  const row = await prisma.user.findFirst({
-    where: { authUserId: data.user.id, deletedAt: null },
-    select: {
-      id: true,
-      authUserId: true,
-      email: true,
-      name: true,
-      role: true,
-      organization: { select: { id: true, name: true } },
-    },
-  });
+  const row = await findUserRow(data.user.id) ?? await relinkStaleRow(data.user);
   if (!row || !row.authUserId) return null;
 
   return {
@@ -76,6 +66,40 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     organization: row.organization,
     role: row.role,
   };
+}
+
+const USER_ROW_SELECT = {
+  id: true,
+  authUserId: true,
+  email: true,
+  name: true,
+  role: true,
+  organization: { select: { id: true, name: true } },
+} as const;
+
+function findUserRow(authUserId: string) {
+  return prisma.user.findFirst({ where: { authUserId, deletedAt: null }, select: USER_ROW_SELECT });
+}
+
+/**
+ * A Supabase identity that was deleted and re-created keeps its email but gets a new id, leaving the
+ * users row linked to an id that no longer exists (the user then looks signed out everywhere).
+ * Re-link the row by confirmed email, but only when its old identity is really gone, so a live
+ * account can never be taken over by another identity.
+ */
+async function relinkStaleRow(user: { id: string; email?: string; email_confirmed_at?: string }) {
+  if (!user.email || !user.email_confirmed_at) return null;
+  const row = await prisma.user.findFirst({
+    where: { email: { equals: user.email, mode: "insensitive" }, deletedAt: null },
+    select: USER_ROW_SELECT,
+  });
+  if (!row || row.authUserId === user.id) return row;
+  if (row.authUserId) {
+    const alive = await prisma.$queryRaw<{ n: number }[]>`SELECT 1 AS n FROM auth.users WHERE id = ${row.authUserId}::uuid`;
+    if (alive.length > 0) return null;
+  }
+  await prisma.user.update({ where: { id: row.id }, data: { authUserId: user.id } });
+  return { ...row, authUserId: user.id };
 }
 
 /**

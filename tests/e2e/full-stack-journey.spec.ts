@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { asNewVisitor } from "./visitor";
-import { quoteAndSign } from "./consent";
+import { quoteAndSign, payInstallment } from "./consent";
 
 test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + guarantor-only endorsement", async ({
   page,
@@ -31,8 +31,8 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
   await expect(page.getByText(/Sign in to act on a facility/i)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(/MFS Credit Servicing Ledger/i)).toBeVisible({ timeout: 25_000 });
 
-  // 4. Record 1 real daily bKash installment through HMAC-signed BFF -> SQLite ledger
-  await page.getByRole("button", { name: /Record 1 Daily bKash Installment/i }).click();
+  // 4. Pay the server-scheduled bKash installment (sandbox PIN) through HMAC-signed BFF -> SQLite ledger
+  await payInstallment(page);
   // v1.1 durable state: a partial MFS receipt keeps the facility ACTIVE (PARTIALLY_PAID is retired).
   await expect(page.getByText(/ACTIVE · 1 pmt/i)).toBeVisible({ timeout: 20_000 });
 

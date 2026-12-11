@@ -314,6 +314,13 @@ function parseLedger(field: string, value: unknown): FacilityLedger {
     principal_bdt: optionalNumber("principal_bdt"),
     repayment_progress_pct: optionalNumber("repayment_progress_pct"),
     yield_distributed_bdt: optionalNumber("yield_distributed_bdt"),
+    schedule: isRecord(value.schedule)
+      ? {
+          next_due_bdt: requireNumber(`${field}.schedule.next_due_bdt`, value.schedule.next_due_bdt),
+          next_due_at:
+            typeof value.schedule.next_due_at === "number" ? value.schedule.next_due_at : null,
+        }
+      : undefined,
   };
 }
 

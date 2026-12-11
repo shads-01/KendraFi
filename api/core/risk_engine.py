@@ -60,6 +60,32 @@ def money(x: Any) -> Decimal:
     return Decimal(str(x)).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def installment_schedule(gross_bdt: Any, tenor_days: int, start_ts: Optional[float], paid_bdt: Any) -> Dict[str, Any]:
+    """Equal daily installments to the paisa; the last absorbs rounding so the rows sum to gross exactly."""
+    gross, paid, n = money(gross_bdt), money(paid_bdt), int(tenor_days or 0)
+    if gross <= 0 or n <= 0:
+        return {"rows": [], "next_due_bdt": 0.0, "next_due_at": None}
+    base = money(gross / n)
+    rows: List[Dict[str, Any]] = []
+    cum = Decimal("0")
+    next_due: Optional[Dict[str, Any]] = None
+    for k in range(1, n + 1):
+        amount = base if k < n else gross - base * (n - 1)
+        cum += amount
+        due_at = float(start_ts) + k * 86400 if start_ts else None
+        status = "PAID" if paid >= cum else ("DUE" if next_due is None else "UPCOMING")
+        row = {"n": k, "amount_bdt": float(amount), "due_at": due_at, "status": status}
+        if status == "DUE":
+            row["outstanding_bdt"] = float(min(amount, cum - paid))
+            next_due = row
+        rows.append(row)
+    return {
+        "rows": rows,
+        "next_due_bdt": next_due["outstanding_bdt"] if next_due else 0.0,
+        "next_due_at": next_due["due_at"] if next_due else None,
+    }
+
+
 def compute_utility_breakdown(
     agent_id: str,
     alpha: float,

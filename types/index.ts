@@ -167,6 +167,8 @@ export interface FacilityLedger {
   yield_distributed_bdt?: number;
   /** Epoch seconds after which an unpaid facility may be liquidated (server-computed, GET /ledger). */
   matures_at?: number | null;
+  /** Next installment from the server schedule (risk_engine.installment_schedule); absent on older payloads. */
+  schedule?: { next_due_bdt: number; next_due_at: number | null };
 }
 
 export interface ZeroTrustInterceptLog {

@@ -52,7 +52,6 @@ interface CommandCenterScreenProps {
     onDiscardQuote?: () => void;
     onSelectScenario: (scenario: ScenarioId) => void;
     onReplayScenario: () => void;
-    onRunRepaySweep: () => void;
     onRunCustomRequest?: (payload: CustomLoanPayload) => void;
     onRecordMfsInstallment?: (provider: "BKASH" | "NAGAD" | "ROCKET", amountBdt: number) => void;
     onSubmitAppeal?: (payload: {
@@ -99,7 +98,6 @@ export function CommandCenterScreen({
     onDiscardQuote,
     onSelectScenario,
     onReplayScenario,
-    onRunRepaySweep,
     onRunCustomRequest,
     onRecordMfsInstallment,
     onSubmitAppeal,
@@ -169,6 +167,9 @@ export function CommandCenterScreen({
     const [showRawOcr, setShowRawOcr] = useState(false);
     const [borrowerChoice, setBorrowerChoice] = useState<string>("AGT-01");
     const [mfsProvider, setMfsProvider] = useState<"BKASH" | "NAGAD" | "ROCKET">("BKASH");
+    // Sandbox stand-in for the wallet's own PIN page: the PIN never leaves this component.
+    const [pinOpen, setPinOpen] = useState(false);
+    const [pin, setPin] = useState("");
     const [evidenceNote, setEvidenceNote] = useState("");
     const requestInputRef = useRef<HTMLTextAreaElement | null>(null);
     // Shops the signed-in org owns; only these can vote on an appeal (server-enforced).
@@ -211,8 +212,9 @@ export function CommandCenterScreen({
         currentReceipt?.interceptReason ||
         currentReceipt?.status ||
         "";
-    const dailyInstallmentBdt = Number((grossRepayment / Math.max(1, displayedTenor)).toFixed(2));
     const activeLedger = currentReceipt?.ledger;
+    const nextDueBdt = activeLedger?.schedule?.next_due_bdt ?? 0;
+    const providerName = mfsProvider === "BKASH" ? "bKash" : mfsProvider === "NAGAD" ? "Nagad" : "Rocket";
     const ledgerTenorDays = activeLedger?.tenor_days ?? displayedTenor;
 
     const downloadShopkeeperVoucher = () => {
@@ -1508,7 +1510,7 @@ export function CommandCenterScreen({
                             <p>
                                 {isBn ? (
                                     <>
-                                        দৈনিক ৳{dailyInstallmentBdt.toFixed(2)} হারে {displayedTenor} দিনে সংগৃহীত। জামিনদার দোকানগুলো{" "}
+                                        {activeLedger?.installments_count ?? 0}টি কিস্তিতে সংগৃহীত। জামিনদার দোকানগুলো{" "}
                                         <strong className="kf-tabular">
                                             {currentReceipt?.repayReceipt?.totalYieldBdt === undefined
                                                 ? NOT_PRODUCED
@@ -1518,7 +1520,7 @@ export function CommandCenterScreen({
                                     </>
                                 ) : (
                                     <>
-                                        ৳{dailyInstallmentBdt.toFixed(2)} collected daily over {displayedTenor} days. Backing shops earned{" "}
+                                        Collected in {activeLedger?.installments_count ?? 0} installments. Backing shops earned{" "}
                                         <strong className="kf-tabular">
                                             {currentReceipt?.repayReceipt?.totalYieldBdt === undefined
                                                 ? NOT_PRODUCED
@@ -1850,40 +1852,77 @@ export function CommandCenterScreen({
                                         </select>
                                         <button
                                             type="button"
-                                            className="kf-btn kf-btn--secondary kf-btn--full kf-btn--ripple"
-                                            disabled={isExecuting || isSweeping || (activeLedger?.remaining_bdt ?? 0) <= 0}
-                                            onClick={() => onRecordMfsInstallment(mfsProvider, dailyInstallmentBdt)}
+                                            className="kf-btn kf-btn--primary kf-btn--full kf-btn--ripple"
+                                            disabled={isExecuting || isSweeping || nextDueBdt <= 0 || pinOpen}
+                                            onClick={() => {
+                                                setPin("");
+                                                setPinOpen(true);
+                                            }}
                                         >
                                             <Icon name="bolt" size={15} />
                                             <span>
-                                                {isBn
-                                                    ? `১ দিনের কিস্তি জমা দিন (৳${dailyInstallmentBdt.toFixed(2)}) · MFS স্যান্ডবক্স`
-                                                    : `Record 1 Daily ${mfsProvider === "BKASH" ? "bKash" : mfsProvider === "NAGAD" ? "Nagad" : "Rocket"} Installment (+৳${dailyInstallmentBdt.toFixed(2)}) · MFS sandbox`}
+                                                {nextDueBdt <= 0
+                                                    ? isBn
+                                                        ? "কোনো কিস্তি বাকি নেই"
+                                                        : "No installment due"
+                                                    : isBn
+                                                      ? `আজকের কিস্তি দিন ৳${nextDueBdt.toFixed(2)} · ${providerName}`
+                                                      : `Pay today's installment ৳${nextDueBdt.toFixed(2)} · ${providerName}`}
                                             </span>
                                         </button>
                                     </div>
                                 )}
-                                <button
-                                    type="button"
-                                    className="kf-btn kf-btn--primary kf-btn--full kf-btn--ripple"
-                                    disabled={isExecuting || isSweeping}
-                                    onClick={onRunRepaySweep}
-                                >
-                                    <Icon name={repaidSweep ? "check" : "bolt"} size={16} />
-                                    <span>
-                                        {isSweeping ? (
-                                            "Collecting installments…"
-                                        ) : repaidSweep ? (
-                                            <>
-                                                Run <em className="kf-btn-word">30-day repayment</em> again
-                                            </>
-                                        ) : (
-                                            <>
-                                                Run <em className="kf-btn-word">30-day repayment</em>
-                                            </>
-                                        )}
-                                    </span>
-                                </button>
+                                {onRecordMfsInstallment && pinOpen && (
+                                    <form
+                                        className="kf-custom-composer"
+                                        role="dialog"
+                                        aria-label="MFS sandbox payment PIN"
+                                        onSubmit={(e) => {
+                                            e.preventDefault();
+                                            if (!/^\d{5}$/.test(pin)) return;
+                                            setPin("");
+                                            setPinOpen(false);
+                                            onRecordMfsInstallment(mfsProvider, nextDueBdt);
+                                        }}
+                                    >
+                                        <div className="kf-custom-top"><span className="kf-meta-label">{isBn ? "পিন দিয়ে পরিশোধ" : "Pay with PIN"}</span><span className="kf-badge kf-badge--neutral">MFS SANDBOX · {providerName}</span></div>
+                                        <p>
+                                            {isBn
+                                                ? `৳${nextDueBdt.toFixed(2)} পরিশোধ নিশ্চিত করতে ৫ অঙ্কের পিন দিন।`
+                                                : `Enter your 5-digit PIN to confirm ৳${nextDueBdt.toFixed(2)}.`}
+                                        </p>
+                                        <input
+                                            type="password"
+                                            inputMode="numeric"
+                                            autoComplete="off"
+                                            maxLength={5}
+                                            value={pin}
+                                            onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 5))}
+                                            aria-label={isBn ? "MFS পিন" : "MFS PIN"}
+                                            autoFocus
+                                        />
+                                        <small>
+                                            {isBn
+                                                ? "স্যান্ডবক্স: পিন এই ব্রাউজারেই থাকে, কোনো আসল ওয়ালেট এটি যাচাই করে না।"
+                                                : "Sandbox: the PIN stays in this browser; no real wallet checks it."}
+                                        </small>
+                                        <div className="kf-custom-actions">
+                                            <button type="submit" className="kf-btn kf-btn--primary" disabled={!/^\d{5}$/.test(pin)}>
+                                                {isBn ? "পরিশোধ নিশ্চিত করুন" : "Confirm payment"}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="kf-btn kf-btn--secondary"
+                                                onClick={() => {
+                                                    setPin("");
+                                                    setPinOpen(false);
+                                                }}
+                                            >
+                                                {isBn ? "বাতিল" : "Cancel"}
+                                            </button>
+                                        </div>
+                                    </form>
+                                )}
                             </>
                         ) : isLiveBlocked ? (
                             <button

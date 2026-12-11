@@ -56,6 +56,7 @@ def test_consented_quote_executes_exactly_once_with_quoted_terms(client):
     assert data["facility_id"] == quote_mod.facility_id_for(q["quote_hash"])
     assert data["consent"]["quote_hash"] == q["quote_hash"]
     assert data["principal_bdt"] == 25000.0 and data["gross_repayment_bdt"] == q["quote"]["terms"]["gross_repayment_bdt"]
+    assert data["ledger"]["schedule"]["next_due_bdt"] > 0  # the pay button reads this, never a client division
     again = client.post("/api/kendra/execute", json=body)
     assert again.status_code == 409 and "QUOTE_ALREADY_USED" in again.text
 

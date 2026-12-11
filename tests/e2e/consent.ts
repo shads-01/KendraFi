@@ -23,3 +23,11 @@ export async function quoteAndSign(page: Page, submit: () => Promise<void>) {
   const body = await (await quote).json().catch(() => null);
   if (body?.status === "QUOTED") await holdToSign(page);
 }
+
+/** Pays the server-scheduled installment through the MFS sandbox PIN step. */
+export async function payInstallment(page: Page) {
+  await page.getByRole("button", { name: /Pay today's installment ৳[\d.]+/i }).click();
+  const pin = page.getByRole("dialog", { name: "MFS sandbox payment PIN" });
+  await pin.getByLabel("MFS PIN").fill("12121");
+  await pin.getByRole("button", { name: "Confirm payment" }).click();
+}

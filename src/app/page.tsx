@@ -477,75 +477,6 @@ export default function HomePage() {
     }
   };
 
-  const handleRunRepaySweep = async () => {
-    if (isSweeping || executionStep > 0) return;
-    const activeTarget = isCustomActive ? customReceipt : liveReceipts[scenario];
-    const facilityId = activeTarget?.facilityId;
-    if (!facilityId) {
-      setToast("No facility to repay — run an execution first");
-      return;
-    }
-    setIsSweeping(true);
-    const amountBdt = activeTarget?.grossRepaymentBdt ?? 0;
-
-    try {
-      const res = await fetch("/api/kendra/repay", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ facility_id: facilityId, amount_bdt: amountBdt }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data) {
-        const errMsg =
-          data?.error?.message ||
-          (typeof data?.error === "string" ? data.error : null) ||
-          `Repayment failed (HTTP ${res.status})`;
-        setToast(errMsg);
-      } else {
-        const tx = (data.onchain_tx || {}) as Record<string, unknown>;
-        const txErr =
-          typeof tx.error === "string"
-            ? tx.error
-            : tx.status === "FAILED"
-              ? "On-chain repayment failed"
-              : undefined;
-        const yieldTotal =
-          typeof data.peer_yield_distribution?.total_yield_distributed_bdtc === "number"
-            ? data.peer_yield_distribution.total_yield_distributed_bdtc
-            : undefined;
-        if (txErr) {
-          setToast(`Repayment on-chain error: ${txErr}`);
-          return;
-        }
-        const ledger = await loadLedger(facilityId);
-        const durable = ledger ? asDurableState(ledger.status) : null;
-        patchReceiptByFacility(facilityId, {
-          repayReceipt: {
-            txMode: (tx.tx_mode as string) || "OFFLINE_SIMULATION",
-            txHash: (tx.tx_hash as string | null) ?? null,
-            blockNumber: typeof tx.block_number === "number" ? tx.block_number : 0,
-            gasUsed: typeof tx.gas_used === "number" ? tx.gas_used : undefined,
-            explorerUrl: (tx.explorer_url as string | null) ?? null,
-            badge: typeof tx.badge === "string" ? tx.badge : undefined,
-            totalYieldBdt: yieldTotal,
-          },
-          ...(ledger ? { ledger } : {}),
-          ...(durable ? { status: durable } : {}),
-        });
-        setRepaidSweep(true);
-        setToast(
-          durable === "REPAID"
-            ? `Repayment complete for ${facilityId} — ledger confirmed by the server`
-            : `Repayment submitted for ${facilityId} — awaiting ledger confirmation`,
-        );
-      }
-    } catch (err) {
-      setToast(err instanceof Error ? err.message : "Network error calling repayment endpoint");
-    } finally {
-      setIsSweeping(false);
-    }
-  };
-
   const handleRecordMfsInstallment = async (
     provider: "BKASH" | "NAGAD" | "ROCKET",
     amountBdt: number,
@@ -945,7 +876,6 @@ export default function HomePage() {
             onFacilityAction={handleFacilityAction}
             onSelectScenario={runChoreographedScenario}
             onReplayScenario={() => runChoreographedScenario(scenario)}
-            onRunRepaySweep={handleRunRepaySweep}
             onRunCustomRequest={requestQuote}
             pendingQuote={pendingQuote?.signed ?? null}
             onConsentQuote={consentToQuote}

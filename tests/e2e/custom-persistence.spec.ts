@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
-import { quoteAndSign } from "./consent";
+import { payInstallment, quoteAndSign } from "./consent";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
@@ -27,27 +27,35 @@ const submitCustomRequest = async (page: Page) => {
   return CUSTOM_FACILITY;
 };
 
+// Server schedule rows are mocked here like every other BFF response in this project.
+const SCHEDULED = { next_due_bdt: 1689.13, next_due_at: null };
+const REPAID = {
+  ...CUSTOM.ledger,
+  facility_id: CUSTOM_FACILITY,
+  status: "REPAID",
+  paid_bdt: CUSTOM.gross_repayment_bdt,
+  remaining_bdt: 0,
+  repayment_progress_pct: 100,
+  installments_count: 15,
+  collateral_unlocked: true,
+};
+
 test("custom repayment updates the same custom facility and reload restores it", async ({ page }) => {
   await page.route("**/api/kendra/execute", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(CUSTOM),
+      body: JSON.stringify({ ...CUSTOM, ledger: { ...CUSTOM.ledger, schedule: SCHEDULED } }),
     });
   });
-  await page.route("**/api/kendra/repay", async (route) => {
+  await page.route("**/api/kendra/mfs-simulate", async (route) => {
+    const sent = route.request().postDataJSON();
+    expect(sent.amount_bdt).toBe(SCHEDULED.next_due_bdt); // the schedule's amount, not a client division
+    expect(JSON.stringify(sent)).not.toContain("12121"); // the PIN never leaves the browser
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
-        onchain_tx: {
-          tx_mode: "OFFLINE_SIMULATION",
-          tx_hash: null,
-          explorer_url: null,
-          simulation_id: "SIM-REPAY-CUSTOM",
-        },
-        peer_yield_distribution: { total_yield_distributed_bdtc: 8.41 },
-      }),
+      body: JSON.stringify({ ledger: { ...REPAID, schedule: { next_due_bdt: 0, next_due_at: null } } }),
     });
   });
   await page.route("**/api/kendra/ledger**", async (route) => {
@@ -59,16 +67,7 @@ test("custom repayment updates the same custom facility and reload restores it",
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
-        facility: {
-          ...CUSTOM.ledger,
-          facility_id: CUSTOM_FACILITY,
-          status: "REPAID",
-          paid_bdt: CUSTOM.gross_repayment_bdt,
-          remaining_bdt: 0,
-          repayment_progress_pct: 100,
-          installments_count: 15,
-          collateral_unlocked: true,
-        },
+        facility: REPAID,
         appeals: [],
       }),
     });
@@ -76,7 +75,7 @@ test("custom repayment updates the same custom facility and reload restores it",
 
   const facilityId = await submitCustomRequest(page);
 
-  await page.getByRole("button", { name: /Run 30-day repayment/i }).click();
+  await payInstallment(page);
   await expect(page.getByText("REPAID").first()).toBeVisible({ timeout: 20_000 });
 
   await page.reload();

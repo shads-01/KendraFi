@@ -269,7 +269,12 @@ def _format_ledger_row(row: Any) -> Dict[str, Any]:
     pct = round(min(100.0, (paid / gross) * 100.0), 2) if gross > 0 else 0.0
     keys = row.keys() if hasattr(row, "keys") else row
     tx_result = _optional_json(row, keys, "chain_tx_json")
+    from api.core.risk_engine import installment_schedule  # lazy: risk_engine must not load at persistence import
+
+    tenor = int(row["tenor_days"]) if "tenor_days" in keys else 30
+    created = float(row["created_at"]) if "created_at" in keys and row["created_at"] else None
     return {
+        "schedule": installment_schedule(gross, tenor, created, paid),
         "facility_id": str(row["facility_id"]),
         "borrower_agent_id": str(row["borrower_agent_id"]),
         "supplier_wallet": str(row["supplier_wallet"]) if "supplier_wallet" in keys else "",

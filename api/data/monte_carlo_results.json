@@ -35,7 +35,7 @@
     "approval_rate_pct": 69.1
   },
   "kendrafi_fate_protocol": {
-    "model_type": "Logistic Regression (FATE X_A, X_B + Besley-Coate Peer Staking)",
+    "model_type": "Local logistic regression (synthetic features + peer staking; not a FATE federation)",
     "roc_auc": 0.8769,
     "pr_auc": 0.8233,
     "brier_score": 0.1338,

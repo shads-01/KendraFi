@@ -399,7 +399,7 @@ def run_mechanism_simulation(
             "approval_rate_pct": round((solo_approved_count / len(y_test)) * 100.0, 2),
         },
         "kendrafi_fate_protocol": {
-            "model_type": "Logistic Regression (FATE X_A, X_B + Besley-Coate Peer Staking)",
+            "model_type": "Local logistic regression (synthetic features + peer staking; not a FATE federation)",
             "roc_auc": round(auc_kendra, 4),
             "pr_auc": round(prauc_kendra, 4),
             "brier_score": round(brier_kendra, 4),

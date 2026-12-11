@@ -13,9 +13,9 @@ Implements:
      AGT-02 bids 28.2% at 0.95% yield. AGT-03 bids 20.2% at 1.05% yield.
      AGT-05 evaluates CV=0.634 > 0.55 and broadcasts ABSTAIN_LIQUIDITY_STRESS.
    - Round 2 (DEFICIT_REALLOCATION_AND_YIELD_CLEARING): Syndicate clearing protocol
-     offers market-clearing yield phi* = 1.00% APR (100 bps). AGT-02 expands from 28.2% -> 35.0%
-     (15,911.82 BDT) and AGT-03 expands from 20.2% -> 25.0% (11,365.58 BDT) to clear the deficit.
-   - Round 3 (NASH_EQUILIBRIUM_QUORUM_LOCK): 40% + 35% + 25% = 100.0% coverage locked.
+     offers the clearing yield 1.00% APR (100 bps); the deficit is reallocated proportionally:
+     AGT-02 35.0% (15,911.82 BDT) and AGT-03 25.0% (11,365.58 BDT).
+   - Round 3 (QUORUM_LOCKED): 40% + 35% + 25% = 100.0% coverage locked (contract pack v1.1, not an equilibrium claim).
      All 3 guarantors + borrower sign EIP-712 digests.
 2. 5-State LangGraph FSM (INTENT_PERCEPTION -> DETERMINISTIC_AUDIT ->
    SYNDICATE_P2P_NEGOTIATION -> ESCROW_COSIGN_AND_SETTLE -> READY_FOR_CHAIN -> ACTIVE / CHAIN_SETTLEMENT_PENDING / CHAIN_SETTLEMENT_FAILED; NO_DEAL; BLOCKED_ADVERSARIAL; SYBIL_WASH_COLLUSION_HOLD).
@@ -40,7 +40,9 @@ from web3 import Web3
 
 from langgraph.graph import StateGraph, END
 
-from api.agents.chain_gateway import ChainGateway, OfflineSimulationGateway, submit_or_reconcile
+from api.agents.chain_gateway import ChainGateway, OfflineSimulationGateway, _failed, reconcile_chain_result, submit_or_reconcile
+from api.core.aa_worker import ChainOutcomeUnknown
+from api.core.zerotrust_guard import is_production_runtime
 from api.agents.policy import DEFAULT_SANDBOX_PATH, AgentPolicy, UtilityFn, load_agent_policies
 from api.agents.signature_adapter import MissingAgentSignatures, collect_quorum_signatures
 from api.core.cnp_negotiation import GuaranteeRequest, run_cnp
@@ -360,6 +362,16 @@ def resolve_production_utility_fn() -> Optional[UtilityFn]:
     return production_utility_fn
 
 
+def _funder_address() -> str:
+    """The deployment funder; production never falls back to the public Anvil dev key's address."""
+    funder = os.getenv("KENDRA_FUNDER_ADDRESS", "").strip()
+    if funder:
+        return Web3.to_checksum_address(funder)
+    if is_production_runtime():
+        raise RuntimeError("KENDRA_FUNDER_ADDRESS is required in production")
+    return DEV_FUNDER_ADDRESS
+
+
 def _draft_terms(state: SyndicateFSMGraphState, policies: Mapping[str, AgentPolicy], now: int) -> FacilityTerms:
     intent = state.get("extracted_intent") or {}
     borrower_id = str(intent["borrower_agent_id"])
@@ -367,7 +379,7 @@ def _draft_terms(state: SyndicateFSMGraphState, policies: Mapping[str, AgentPoli
         invoice_id=str(state["facility_id"]),
         borrower=policies[borrower_id].account_address,
         supplier=str(intent["supplier_wallet"]),
-        funder=os.getenv("KENDRA_FUNDER_ADDRESS", "").strip() or DEV_FUNDER_ADDRESS,
+        funder=_funder_address(),
         principal=bdt_to_minor(state["principal_bdt"]),
         gross_repayment=bdt_to_minor(state["gross_repayment_bdt"]),
         tenor_days=int(state["tenor_days"]),
@@ -504,10 +516,16 @@ def node_escrow_settle(state: SyndicateFSMGraphState, chain_gateway: ChainGatewa
     ledger = submit_or_reconcile(
         invoice_id, "ESCROW", chain_gateway, lambda: chain_gateway.execute_escrow(terms, signatures)
     )
-    tx_result = dict(ledger["tx_result"], signer_proofs=state.get("signer_proofs"))
-    state["tx_result"] = tx_result
+    stored = ledger["tx_result"] or {}
     state["ledger"] = ledger
     state["status"] = ledger["status"]
+    if stored.get("outcome_unknown"):  # no verdict yet: no transaction result to show, only the reason
+        state["tx_result"] = None
+        state["error"] = stored["error"]
+        return state
+    tx_result = {k: v for k, v in stored.items() if k not in ("resume_status", "origination")}
+    tx_result["signer_proofs"] = state.get("signer_proofs")
+    state["tx_result"] = tx_result
     if tx_result.get("error"):
         state["error"] = tx_result["error"]
     return state
@@ -751,10 +769,19 @@ class SyndicateFSMRunner:
         return {**final_state, **build_execution_envelope(final_state).model_dump(mode="json")}
 
     def reconcile_pending(self, facility_id: str) -> Dict[str, Any]:
-        """Re-checks a pending submission by its stored hash; never resubmits."""
+        """Re-checks a pending submission by its stored hash, or an unanswered one by its idempotency key; never resubmits."""
         ledger = get_facility_ledger(facility_id)
         if ledger is None:
             raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
+        tx = ledger.get("tx_result") or {}
+        lookup = getattr(self.chain_gateway, "lookup_submission", None)
+        if tx.get("outcome_unknown") and tx.get("idempotency_key") and lookup:
+            try:
+                found = lookup(tx["idempotency_key"])
+            except ChainOutcomeUnknown:
+                return ledger  # still in flight or worker unreachable: no verdict yet
+            result = found or _failed("AA_WORKER_NEVER_RECEIVED: the submission never reached the worker")
+            return reconcile_chain_result(facility_id, result, ledger["chain_operation"])
         if ledger["status"] != "CHAIN_SETTLEMENT_PENDING":
             return ledger
 
@@ -820,11 +847,20 @@ class SyndicateFSMRunner:
                 f"FACILITY_NOT_REPAYABLE: Facility '{facility_id}' has status '{ledger['status']}'.",
                 code=f"FACILITY_NOT_REPAYABLE_{ledger['status']}",
             )
+        # The simulated sweep is labelled OFFLINE_SIMULATION. On a live gateway the borrower's account is debited only
+        # after MFS receipts cover the gross (OFFCHAIN_PAID), so no payment is ever invented.
+        if not isinstance(self.chain_gateway, OfflineSimulationGateway) and ledger["status"] in ("ACTIVE", "GRACE_EXTENDED"):
+            raise FacilityConflictError(
+                f"REPAYMENT_NEEDS_MFS_RECEIPTS: Facility '{facility_id}' has {ledger.get('paid_bdt', 0)} of "
+                f"{ledger['gross_repayment_bdt']} BDT in MFS receipts.",
+                code="REPAYMENT_NEEDS_MFS_RECEIPTS",
+            )
 
         settled = self.settle_repayment(facility_id)
         if settled["status"] == "REPAID":
             settled = update_facility_chain_state(
-                facility_id, "REPAID", "REPAYMENT", settled["tx_result"], paid_bdt=settled["gross_repayment_bdt"],
+                facility_id, "REPAID", "REPAYMENT", settled["tx_result"],
+                paid_bdt=max(float(settled.get("paid_bdt") or 0), float(settled["gross_repayment_bdt"])),  # keep overpayment
             )
         tenor_days = int(settled.get("tenor_days", 30))
         gross = float(settled["gross_repayment_bdt"])

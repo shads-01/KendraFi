@@ -208,7 +208,8 @@ export async function callPythonBackend<T = unknown>(
     method,
     headers: {
       ...signed.headers,
-      ...(clientIp ? { "X-Forwarded-For": clientIp } : {}),
+      // Not X-Forwarded-For: Vercel's edge overwrites that with the BFF's own egress IP.
+      ...(clientIp ? { "X-Kendra-End-User-IP": clientIp } : {}),
       ...(options.headers || {}),
     },
   };

@@ -31,6 +31,7 @@ from api.core.schemas import (
     ExecuteScenarioRequest,
     RepaymentSweepRequest,
     DefaultSweepRequest,
+    ReconcileRequest,
     FlashBailoutRequest,
     MFSWebhookRequest,
     MerchantAppealRequest,
@@ -521,6 +522,23 @@ async def execute_default_liquidation(
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
     return runner.run_default_sweep(payload.facility_id)
+
+
+@app.post("/api/kendra/reconcile", dependencies=[Depends(rate_limit("reconcile", limit=30, per_seconds=60))])
+async def reconcile_chain_submission(
+    payload: ReconcileRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """
+    Internal (HMAC) trigger for the scheduled reconciler: resolves a pending submission by its hash, or an
+    unanswered one by its idempotency key. Never resubmits; a facility with nothing pending is returned as is.
+    """
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if get_facility_ledger(payload.facility_id) is None:
+        raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{payload.facility_id}' does not exist.")
+    return runner.reconcile_pending(payload.facility_id)
 
 
 @app.post("/api/kendra/bailout", dependencies=[Depends(rate_limit("bailout", limit=10, per_seconds=60))])

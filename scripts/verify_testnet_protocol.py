@@ -146,7 +146,7 @@ def validate_integration(e: dict) -> list[str]:
     votes = [{"guarantor": g, "stake": s} for g, s in zip(terms.guarantors, terms.guarantor_stakes)]
     if o.get("peer_votes") != votes:
         errors.append("origination.peer_votes: differ from the backend guarantor allocation")
-    tx = backend.get("tx_result") or {}
+    tx = (backend.get("tx_result") or {}).get("origination") or backend.get("tx_result") or {}  # kept through later ops
     if tx.get("tx_mode") != "LIVE_AA_USEROP" or tx.get("userOpHash") != o.get("userOpHash"):
         errors.append("origination.backend_facility.tx_result: not the live UserOp recorded on-chain")
     if (e.get("accounts") or {}).get(backend.get("borrower_agent_id")) != o.get("sender"):

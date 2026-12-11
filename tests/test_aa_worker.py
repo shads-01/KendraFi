@@ -94,7 +94,8 @@ def test_worker_error_is_onchain_error_not_success():
     assert "401" in result["error"]
 
 
-def test_reconcile_userop_signs_empty_body():
+def test_reconcile_userop_signs_its_path():
+    # Review I1: an empty-body signature was identical for every lookup in one second (worker replay cache -> 401).
     seen = {}
 
     def handler(request):
@@ -107,4 +108,4 @@ def test_reconcile_userop_signs_empty_body():
     assert aa_worker.reconcile_userop(h, worker_url="http://w", secret=SECRET,
                                       client=_client(handler))["status"] == "CHAIN_SETTLED"
     assert seen["path"] == f"/v1/userops/{h}"
-    assert seen["sig"] == compute_hmac_signature(SECRET, seen["ts"], "")
+    assert seen["sig"] == compute_hmac_signature(SECRET, seen["ts"], f"/v1/userops/{h}")

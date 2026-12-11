@@ -109,7 +109,14 @@ def verify_monsoon_attestation(attestation: SignedDataAttestation, facility_id: 
     """
     A monsoon shock may only extend an *existing* facility: the attestation must name that
     facility. The fixture is a labelled test attestation, never a live oracle reading.
+
+    Production refuses it: the test issuer key is public in this repository, so anyone could forge one.
+    There is no production weather oracle yet, so production has no monsoon extension.
     """
+    from api.core.zerotrust_guard import is_production_runtime
+
+    if is_production_runtime():
+        return False
     return verify_attestation(attestation, "TEST_WEATHER_ATTESTATION", facility_id)
 
 

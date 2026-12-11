@@ -45,6 +45,26 @@ def get_client_ip(request: Request) -> str:
     return "127.0.0.1"
 
 
+END_USER_HEADER = "x-kendra-end-user-ip"
+
+
+async def _rate_limit_ip(request: Request) -> str:
+    """The BFF names the visitor in X-Kendra-End-User-IP. Trust it only on a fresh, valid BFF HMAC; the header is
+    not itself signed, but only the BFF secret holder can produce a valid signature inside the 30s window."""
+    claimed = (request.headers.get(END_USER_HEADER) or "").strip()
+    if claimed:
+        from api.core.zerotrust_guard import get_hmac_secret, verify_hmac_signature, verify_timestamp_freshness
+
+        ts = request.headers.get("X-ZeroTrust-Timestamp") or ""
+        sig = request.headers.get("X-ZeroTrust-Signature") or ""
+        try:
+            if verify_timestamp_freshness(ts)[0] and verify_hmac_signature(get_hmac_secret(), ts, await request.body(), sig):
+                return claimed[:64]
+        except Exception:
+            pass
+    return get_client_ip(request)
+
+
 def rate_limit(scope: str, limit: int, per_seconds: int = 60) -> Callable:
     """
     FastAPI dependency factory enforcing a fixed-window request count per client IP.
@@ -52,7 +72,7 @@ def rate_limit(scope: str, limit: int, per_seconds: int = 60) -> Callable:
     or Supabase backend in production) so counters hold across serverless restarts.
     """
     async def dependency(request: Request) -> None:
-        client_ip = get_client_ip(request)
+        client_ip = await _rate_limit_ip(request)
         key = f"{scope}:{client_ip}"
 
         use_persistent = os.getenv("KENDRA_DISTRIBUTED_RATE_LIMIT", "").lower() in ("1", "true")

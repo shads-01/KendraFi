@@ -6,10 +6,15 @@ otherwise `OfflineSimulationGateway` (explicitly labelled OFFLINE_SIMULATION). D
 
   operation       SETTLED / OFFLINE_SIMULATED   PENDING                    FAILED
   ESCROW          ACTIVE                        CHAIN_SETTLEMENT_PENDING   CHAIN_SETTLEMENT_FAILED
-  REPAYMENT       REPAID                        CHAIN_SETTLEMENT_PENDING   CHAIN_SETTLEMENT_FAILED
-  MONSOON_GRACE   GRACE_EXTENDED                CHAIN_SETTLEMENT_PENDING   ACTIVE (error recorded)
+  REPAYMENT       REPAID                        CHAIN_SETTLEMENT_PENDING   prior status (error recorded)
+  MONSOON_GRACE   GRACE_EXTENDED                CHAIN_SETTLEMENT_PENDING   prior status (error recorded)
+  DEFAULT         DEFAULTED                     CHAIN_SETTLEMENT_PENDING   prior status (error recorded)
 
-A pending submission keeps its hash; a retry queries by that hash and never resubmits blindly.
+A failed follow-on operation never locks a live facility: it stays payable in its prior status. A pending
+submission keeps its hash; a retry queries by that hash and never resubmits blindly. When the worker may have
+acted but did not answer, no verdict is recorded: the facility keeps its status with `outcome_unknown` and the
+submission's idempotency key, and `reconcile_pending` looks it up. The origination receipt is kept under
+`tx_result.origination` through later operations.
 """
 from __future__ import annotations
 
@@ -112,7 +117,8 @@ class AAWorkerGateway:
     def execute_escrow(self, terms: FacilityTerms, quorum_signatures: Sequence[str]) -> TransactionResult:
         wire = {k: "0x" + v.hex() if isinstance(v, bytes) else v for k, v in chain_terms(terms).items()}
         return _as_result(aa_worker.submit_userop(  # KendraEscrow requires msg.sender == terms.borrower
-            self._agent_for(terms.borrower), "ORIGINATE", wire, None, list(quorum_signatures), **self._worker))
+            self._agent_for(terms.borrower), "ORIGINATE", wire, None, list(quorum_signatures),
+            idempotency_key=uuid.uuid4().hex, **self._worker))
 
     def repay_facility(self, facility_id: str, amount_minor: int) -> TransactionResult:
         ledger = get_facility_ledger(facility_id)
@@ -120,7 +126,8 @@ class AAWorkerGateway:
             raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
         invoice = "0x" + to_bytes32(facility_id).hex()
         return _as_result(aa_worker.submit_userop(
-            ledger["borrower_agent_id"], "REPAY", {"invoiceId": invoice}, int(amount_minor), None, **self._worker))
+            ledger["borrower_agent_id"], "REPAY", {"invoiceId": invoice}, int(amount_minor), None,
+            idempotency_key=uuid.uuid4().hex, **self._worker))
 
     def _via_relayer(self, action: str, call: Callable[[Any], Dict[str, Any]]) -> TransactionResult:
         relayer = self._relayer
@@ -145,6 +152,10 @@ class AAWorkerGateway:
 
     def get_transaction(self, handle: str) -> TransactionResult:
         return _as_result(aa_worker.reconcile_userop(handle, **self._worker))
+
+    def lookup_submission(self, idempotency_key: str) -> Optional[TransactionResult]:
+        found = aa_worker.lookup_submission(idempotency_key, **self._worker)
+        return None if found is None else _as_result(found)
 
 
 def select_chain_gateway(policies=None) -> "ChainGateway":
@@ -171,8 +182,21 @@ def reconcile_chain_result(
     if operation not in _OUTCOME:
         raise FacilityValidationError(f"UNKNOWN_CHAIN_OPERATION for '{facility_id}'", code="UNKNOWN_CHAIN_OPERATION")
     tx = _as_result(tx_result)
+    record = _chain_record(ledger, operation, tx.model_dump())
     status = "CHAIN_SETTLEMENT_PENDING" if tx.status == "CHAIN_SETTLEMENT_PENDING" else _OUTCOME[operation][tx.status]
-    return update_facility_chain_state(facility_id, status, operation, tx.model_dump())
+    if tx.status == "CHAIN_SETTLEMENT_FAILED" and operation != "ESCROW" and record.get("resume_status"):
+        status = record["resume_status"]
+    return update_facility_chain_state(facility_id, status, operation, record)
+
+
+def _chain_record(ledger: Dict[str, Any], operation: str, tx: Dict[str, Any]) -> Dict[str, Any]:
+    """The stored chain evidence: this transaction, the status it resumes on failure, and the origination receipt."""
+    prior = ledger.get("tx_result") or {}
+    resume = prior.get("resume_status") if ledger["status"] == "CHAIN_SETTLEMENT_PENDING" else ledger["status"]
+    origination = prior.get("origination")
+    if origination is None and operation != "ESCROW" and ledger.get("chain_operation") == "ESCROW" and not prior.get("outcome_unknown"):
+        origination = {k: v for k, v in prior.items() if k not in ("origination", "resume_status")} or None
+    return {**tx, "resume_status": resume, **({"origination": origination} if origination else {})}
 
 
 def submit_or_reconcile(
@@ -186,8 +210,12 @@ def submit_or_reconcile(
     if ledger is None:
         raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
     prior = ledger.get("tx_result")
-    if ledger.get("chain_operation") == operation and ledger["status"] == "CHAIN_SETTLEMENT_PENDING" and prior:
-        result = gateway.get_transaction(prior.get("userOpHash") or prior["tx_hash"])
-    else:
-        result = submit()
+    pending = ledger.get("chain_operation") == operation and ledger["status"] == "CHAIN_SETTLEMENT_PENDING" and prior
+    try:
+        result = gateway.get_transaction(prior.get("userOpHash") or prior["tx_hash"]) if pending else submit()
+    except aa_worker.ChainOutcomeUnknown as exc:
+        if pending:
+            return ledger  # a failed lookup is not a chain verdict
+        unknown = {"outcome_unknown": True, "idempotency_key": exc.idempotency_key, "error": str(exc)}
+        return update_facility_chain_state(facility_id, ledger["status"], operation, _chain_record(ledger, operation, unknown))
     return reconcile_chain_result(facility_id, result, operation)

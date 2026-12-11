@@ -34,7 +34,6 @@ export const FSM_STAGES = [
   "SYNDICATE_P2P_NEGOTIATION",
   "ESCROW_COSIGN_AND_SETTLE",
   "BLOCKED_ADVERSARIAL",
-  "FLASH_BAILOUT_ACTIVE",
 ] as const;
 export type FsmStage = (typeof FSM_STAGES)[number];
 

@@ -22,7 +22,7 @@ async function forwardedFor(): Promise<string | null> {
   vi.stubGlobal("fetch", fetchMock);
   await callPythonBackend("/api/kendra/execute", { scenario: "SCENARIO_A_VALID" });
   const init = fetchMock.mock.calls[0][1];
-  return new Headers(init.headers).get("x-forwarded-for");
+  return new Headers(init.headers).get("x-kendra-end-user-ip");
 }
 
 describe("BFF -> FastAPI end-user IP forwarding", () => {

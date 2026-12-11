@@ -96,7 +96,8 @@ describe("worker HTTP API", () => {
     const hash = "0x" + "bb".repeat(32);
     const path = `/v1/userops/${hash}`;
     expect((await fetch(base + path)).status).toBe(401);
-    const ok = await fetch(base + path, { headers: signed("") });
+    expect((await fetch(base + path, { headers: signed("") })).status).toBe(401); // a GET signs its path, not ""
+    const ok = await fetch(base + path, { headers: signed(path) });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ status: "CHAIN_SETTLED", userOpHash: hash });
 
@@ -105,5 +106,30 @@ describe("worker HTTP API", () => {
     const text = await health.text();
     expect(JSON.parse(text)).toMatchObject({ ok: true });
     expect(text).not.toContain(SECRET);
+  });
+
+  test("lookups of different userOps in the same second are distinct, not replays (review I1)", async () => {
+    const { base } = await start();
+    for (const byte of ["c1", "c2"]) {
+      const path = `/v1/userops/0x${byte.repeat(32)}`;
+      expect((await fetch(base + path, { headers: signed(path) })).status).toBe(200);
+    }
+  });
+
+  test("a retried submission is answered by idempotency key, never resubmitted (review C2)", async () => {
+    const { base, relayer } = await start();
+    const key = "ab".repeat(16);
+    const body = JSON.stringify({ agent_id: "AGT-01", action: "REPAY", args: { invoiceId: "0x01", amount: "5" }, idempotency_key: key });
+    const lookup = `/v1/userops/by-key/${key}`;
+    expect((await fetch(base + lookup, { headers: signed(lookup) })).status).toBe(404); // never received
+    expect((await fetch(`${base}/v1/userops`, { method: "POST", headers: signed(body), body })).status).toBe(202);
+    const retry = await fetch(`${base}/v1/userops`, { method: "POST", headers: signed(body, NOW + 1), body });
+    expect((await retry.json()).userOpHash).toBe("0x" + "aa".repeat(32));
+    expect(relayer.calls).toHaveLength(1);
+    const found = await fetch(base + lookup, { headers: signed(lookup, NOW + 2) });
+    expect(found.status).toBe(200);
+    expect(await found.json()).toMatchObject({ status: "CHAIN_SETTLEMENT_PENDING", userOpHash: "0x" + "aa".repeat(32) });
+    const bad = JSON.stringify({ agent_id: "AGT-01", action: "REPAY", args: {}, idempotency_key: "not-a-key" });
+    expect((await fetch(`${base}/v1/userops`, { method: "POST", headers: signed(bad), body: bad })).status).toBe(400);
   });
 });

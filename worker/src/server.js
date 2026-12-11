@@ -32,6 +32,13 @@ export function createWorkerServer({ secret, relayer, accounts, now = () => Math
   if (!secret) throw new Error("WORKER_HMAC_SECRET is required");
   /** signature -> unix second after which it may be forgotten */
   const seen = new Map();
+  /**
+   * idempotency key -> { promise, result }: a caller that lost the answer asks by key instead of resubmitting.
+   * shortcut: in memory (newest 1,000); a restart forgets keys and a lookup then says the worker never received
+   * the submission (the escrow still refuses a duplicate facility). Persist it before running more than one worker.
+   * @type {Map<string, { promise: Promise<any>, result?: any }>}
+   */
+  const submissions = new Map();
 
   /** @param {import("node:http").IncomingMessage} req @param {string} body */
   function authenticate(req, body) {
@@ -65,11 +72,18 @@ export function createWorkerServer({ secret, relayer, accounts, now = () => Math
         body += chunk;
         if (body.length > MAX_BODY_BYTES) return send(413, { error: "BODY_TOO_LARGE" });
       }
-      if (!authenticate(req, body)) return send(401, { error: "UNAUTHORIZED" });
+      // A GET has no body, so it signs its path: otherwise every lookup in one second shares a signature.
+      if (!authenticate(req, req.method === "GET" ? url.pathname : body)) return send(401, { error: "UNAUTHORIZED" });
 
       const hashRoute = url.pathname.match(/^\/v1\/userops\/(0x[0-9a-fA-F]{64})$/);
       if (req.method === "GET" && hashRoute) {
         return send(200, await relayer.reconcile(/** @type {`0x${string}`} */ (hashRoute[1].toLowerCase())));
+      }
+      const keyRoute = url.pathname.match(/^\/v1\/userops\/by-key\/([0-9a-f]{32})$/);
+      if (req.method === "GET" && keyRoute) {
+        const entry = submissions.get(keyRoute[1]);
+        if (!entry) return send(404, { error: "UNKNOWN_SUBMISSION" });
+        return entry.result === undefined ? send(202, { in_flight: true }) : send(200, entry.result);
       }
       if (req.method !== "POST" || url.pathname !== "/v1/userops") return send(404, { error: "NOT_FOUND" });
 
@@ -84,13 +98,29 @@ export function createWorkerServer({ secret, relayer, accounts, now = () => Math
       const account = Object.hasOwn(accounts, request?.agent_id) ? accounts[request.agent_id] : undefined;
       if (!account) return send(404, { error: "UNKNOWN_AGENT" });
       if (!ACTIONS.has(request.action)) return send(400, { error: "ACTION_NOT_ALLOWED" });
-
-      try {
-        return send(202, await relayer.submit({ account, action: request.action, args: request.args }));
-      } catch (err) {
-        const error = err instanceof Error ? err.message : String(err);
-        return send(502, { tx_mode: "ONCHAIN_ERROR", status: "CHAIN_SETTLEMENT_FAILED", userOpHash: null, tx_hash: null, explorer_url: null, simulation_id: null, error });
+      const key = request.idempotency_key;
+      if (key !== undefined && !(typeof key === "string" && /^[0-9a-f]{32}$/.test(key))) {
+        return send(400, { error: "INVALID_IDEMPOTENCY_KEY" });
       }
+      const known = key === undefined ? undefined : submissions.get(key);
+      if (known) {
+        const prior = await known.promise; // same submission retried: answer, never resubmit
+        return send(known.threw ? 502 : 202, prior);
+      }
+
+      /** @type {{ promise: Promise<any>, result?: any, threw?: boolean }} */
+      const entry = {
+        promise: relayer.submit({ account, action: request.action, args: request.args }).then(
+          (r) => (entry.result = r),
+          (err) => (entry.threw = true, entry.result = { tx_mode: "ONCHAIN_ERROR", status: "CHAIN_SETTLEMENT_FAILED", userOpHash: null, tx_hash: null, explorer_url: null, simulation_id: null, error: err instanceof Error ? err.message : String(err) }),
+        ),
+      };
+      if (key !== undefined) {
+        submissions.set(key, entry);
+        if (submissions.size > 1000) submissions.delete(/** @type {string} */ (submissions.keys().next().value));
+      }
+      const outcome = await entry.promise;
+      return send(entry.threw ? 502 : 202, outcome);
     } catch (err) {
       return send(500, { error: err instanceof Error ? err.message : "INTERNAL_ERROR" });
     }

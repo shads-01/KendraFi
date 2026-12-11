@@ -55,7 +55,7 @@ function isBundlerRejection(/** @type {any} */ err) {
 /**
  * @param {{ bundler: BundlerLike, chainId: number, receiptTimeoutMs?: number, explorerBaseUrl?: string }} p
  */
-export function createRelayer({ bundler, chainId, receiptTimeoutMs = 60_000, explorerBaseUrl = "https://sepolia.basescan.org" }) {
+export function createRelayer({ bundler, chainId, receiptTimeoutMs = 40_000, /* answers inside Vercel's 60s maxDuration */ explorerBaseUrl = "https://sepolia.basescan.org" }) {
   const queue = createSerialQueue();
 
   /** @param {Partial<TransactionResult>} r @returns {TransactionResult} */

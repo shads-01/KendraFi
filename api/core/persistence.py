@@ -286,7 +286,7 @@ def _format_ledger_row(row: Any) -> Dict[str, Any]:
         "collateral_unlocked": str(row["status"]) in ("REPAID", "BAILED_OUT"),
         "chain_operation": _optional_text(row, keys, "chain_operation"),
         "tx_result": tx_result,
-        "settlement_mode": tx_result["tx_mode"] if tx_result else None,
+        "settlement_mode": tx_result.get("tx_mode") if tx_result else None,  # None while the outcome is unknown
         "terms": _optional_json(row, keys, "terms_json"),
         "created_at": float(row["created_at"]) if "created_at" in keys else None,
         "updated_at": float(row["updated_at"]),

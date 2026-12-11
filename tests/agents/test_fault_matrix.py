@@ -15,6 +15,7 @@ import httpx
 import pytest
 from eth_account import Account
 from fastapi.testclient import TestClient
+from web3 import Web3
 
 import api.index as api_index
 from api.agents.chain_gateway import AAWorkerGateway, OfflineSimulationGateway, _failed, chain_terms
@@ -177,6 +178,9 @@ class TamperingGateway(EvmEscrowGateway):
             return _failed(f"ESCROW_REVERTED: {type(exc).__name__}")
 
 
+OTHER_KYB_SUPPLIER = Web3.to_checksum_address("0x" + "a1" * 20)
+
+
 def _forge_guarantor(terms, sigs):
     sigs[1] = Account.unsafe_sign_hash(b"\x01" * 32, private_key=b"\x02" * 32).signature.to_0x_hex()
     return terms, sigs
@@ -185,10 +189,12 @@ def _forge_guarantor(terms, sigs):
 @pytest.mark.parametrize("tamper", [
     lambda t, s: (dataclasses.replace(t, principal=t.principal + 1), s),
     lambda t, s: (dataclasses.replace(t, peer_yield_apr_bps=t.peer_yield_apr_bps + 1), s),
-    lambda t, s: (dataclasses.replace(t, supplier=t.funder), s),
+    lambda t, s: (dataclasses.replace(t, supplier=OTHER_KYB_SUPPLIER), s),
     _forge_guarantor,
 ], ids=["principal", "yield", "supplier", "forged-guarantor-signature"])
 def test_f05_mutated_terms_or_forged_signatures_never_settle(client, evm, tamper):
+    # Allowlisted too, so only the signature binding over the full terms can reject the swapped supplier.
+    evm.escrow.functions.setKYBSupplier(OTHER_KYB_SUPPLIER, True).transact({"from": evm.relayer})
     client.use(SyndicateFSMRunner(chain_gateway=TamperingGateway(evm, tamper)))
     body = execute(client).json()
     assert body["status"] == "CHAIN_SETTLEMENT_FAILED", body.get("error")
@@ -323,3 +329,140 @@ def test_f13_rate_limits_hold_per_visitor_not_one_bucket_for_every_visitor(clien
     codes = [client.post("/api/kendra/execute", json={}, headers=visitor).status_code for _ in range(11)]
     assert codes[:10] == [400] * 10 and codes[10] == 429  # still throttled for that visitor
     assert client.post("/api/kendra/execute", json={}, headers={"X-Forwarded-For": "203.0.113.9"}).status_code == 400
+
+
+# ------------------------------------------------------------- independent review findings (R-series)
+
+TX = "0x" + "ab" * 32
+SETTLED = {"tx_mode": "LIVE_AA_USEROP", "status": "CHAIN_SETTLED", "userOpHash": USEROP, "tx_hash": TX}
+
+
+def live_active_facility(client, handler=None, **gateway_kwargs):
+    """An ACTIVE facility originated through the worker-backed (live-mode) gateway."""
+    gateway = worker_gateway(handler or (lambda request: httpx.Response(202, json=SETTLED)))
+    for key, value in gateway_kwargs.items():
+        setattr(gateway, key, value)
+    runner = SyndicateFSMRunner(chain_gateway=gateway)
+    client.use(runner)
+    body = execute(client, amount=800, tenor=1).json()
+    assert body["status"] == "ACTIVE", body
+    return runner, body
+
+
+def test_r_c1_production_refuses_test_issuer_weather_attestations(client, monkeypatch):
+    from api.core.attestations import SignedDataAttestation, verify_monsoon_attestation
+
+    attestation = SignedDataAttestation(**signed_weather("INV-ANY-FACILITY"))
+    assert verify_monsoon_attestation(attestation, "INV-ANY-FACILITY")  # test issuer: fine outside production
+    monkeypatch.setenv("KENDRA_ENV", "production")
+    assert not verify_monsoon_attestation(attestation, "INV-ANY-FACILITY")  # its key is public in the repo
+
+
+def test_r_c2_timeout_after_sending_is_never_a_durable_failure_and_reconciles_by_key(client):
+    posted, keys = [], []
+
+    def worker(request: httpx.Request):
+        if request.method == "POST":
+            posted.append(request)
+            keys.append(json.loads(request.content)["idempotency_key"])
+            raise httpx.ReadTimeout("worker still waiting for the receipt", request=request)
+        assert request.url.path == f"/v1/userops/by-key/{keys[0]}"
+        return httpx.Response(200, json={"tx_mode": "LIVE_AA_USEROP", "status": "CHAIN_SETTLEMENT_PENDING",
+                                         "userOpHash": USEROP})
+
+    client.use(SyndicateFSMRunner(chain_gateway=worker_gateway(worker)))
+    body = execute(client).json()
+    facility = body["facility_id"]
+    ledger = get_facility_ledger(facility)
+    assert ledger["status"] == "READY_FOR_CHAIN" and ledger["tx_result"]["outcome_unknown"]  # no verdict recorded
+    assert client.post("/api/kendra/reconcile", json={"facility_id": facility}).status_code == 401
+    after = signed(client, "POST", "/api/kendra/reconcile", {"facility_id": facility}).json()
+    assert after["status"] == "CHAIN_SETTLEMENT_PENDING" and after["tx_result"]["userOpHash"] == USEROP
+    assert len(posted) == 1  # looked up by idempotency key, never resubmitted
+
+
+def test_r_c2_unknown_submission_the_worker_never_received_fails_on_reconcile(client):
+    def worker(request: httpx.Request):
+        if request.method == "POST":
+            raise httpx.ReadTimeout("lost", request=request)
+        return httpx.Response(404, json={"error": "UNKNOWN_SUBMISSION"})
+
+    runner = SyndicateFSMRunner(chain_gateway=worker_gateway(worker))
+    client.use(runner)
+    facility = execute(client).json()["facility_id"]
+    assert runner.reconcile_pending(facility)["status"] == "CHAIN_SETTLEMENT_FAILED"
+
+
+def test_r_i1_worker_lookups_sign_their_path_and_errors_never_fail_a_pending_facility(client):
+    signatures, gets = set(), iter([httpx.Response(401, json={"error": "UNAUTHORIZED"})])
+
+    def worker(request: httpx.Request):
+        if request.method == "POST":
+            return httpx.Response(202, json={"tx_mode": "LIVE_AA_USEROP", "status": "CHAIN_SETTLEMENT_PENDING",
+                                             "userOpHash": USEROP})
+        ts = request.headers["X-ZeroTrust-Timestamp"]
+        assert request.headers["X-ZeroTrust-Signature"] == compute_hmac_signature(
+            "fault-worker-secret", ts, request.url.path)
+        signatures.add(request.headers["X-ZeroTrust-Signature"])
+        return next(gets)
+
+    runner = SyndicateFSMRunner(chain_gateway=worker_gateway(worker))
+    client.use(runner)
+    facility = execute(client).json()["facility_id"]
+    still = runner.reconcile_pending(facility)  # a worker 401 is not a chain verdict
+    assert still["status"] == "CHAIN_SETTLEMENT_PENDING" and still["tx_result"]["userOpHash"] == USEROP
+    assert len(signatures) == 1
+
+
+def test_r_i2_live_repayment_needs_mfs_receipts_and_sends_nothing_without_them(client):
+    posted = []
+
+    def worker(request: httpx.Request):
+        posted.append(json.loads(request.content)["action"])
+        return httpx.Response(202, json=SETTLED)
+
+    _, body = live_active_facility(client, worker)
+    response = signed(client, "POST", "/api/kendra/repay", {"facility_id": body["facility_id"]})
+    assert response.status_code == 409 and "REPAYMENT_NEEDS_MFS_RECEIPTS" in response.text
+    assert posted == ["ORIGINATE"]
+    assert get_facility_ledger(body["facility_id"])["paid_bdt"] == 0
+
+
+def test_r_i3_i4_failed_liquidation_resumes_prior_status_and_keeps_origination_evidence(client):
+    class NotLiveRelayer:
+        def can_broadcast_live(self):
+            return False
+
+    runner, body = live_active_facility(client, _relayer=NotLiveRelayer())
+    facility = body["facility_id"]
+    terms = body["final_terms"]
+    matured = int(time.time()) + (terms["tenor_days"] + terms["grace_days"]) * 86400 + 60
+    result = runner.run_default_sweep(facility, now=matured)
+    assert result["status"] == "ACTIVE" and "RELAYER_NOT_LIVE" in result["onchain_tx"]["error"]
+    ledger = get_facility_ledger(facility)
+    assert ledger["status"] == "ACTIVE"  # still payable, not locked in CHAIN_SETTLEMENT_FAILED
+    assert ledger["tx_result"]["origination"]["userOpHash"] == USEROP and ledger["tx_result"]["origination"]["tx_hash"] == TX
+    assert mfs(client, facility, "BK-AFTER-FAILED-DEFAULT", 100.0).json()["status"] == "ACTIVE"
+
+
+def test_r_i6_rate_limit_trusts_the_end_user_header_only_on_hmac_signed_requests(client):
+    as_visitor = lambda ip: {"X-Kendra-End-User-IP": ip}  # noqa: E731
+    codes = [signed(client, "POST", "/api/kendra/execute", {}, headers=as_visitor("198.51.100.20")).status_code
+             for _ in range(11)]
+    assert codes[:10] == [400] * 10 and codes[10] == 429
+    assert signed(client, "POST", "/api/kendra/execute", {}, headers=as_visitor("198.51.100.21")).status_code == 400
+    # Unsigned callers cannot pick their bucket with the header: they all share the transport client's bucket.
+    spoofed = [client.post("/api/kendra/execute", json={}, headers=as_visitor(f"203.0.113.{n}")).status_code
+               for n in range(11)]
+    assert spoofed[10] == 429
+
+
+def test_r_m4_production_never_falls_back_to_dev_funder(monkeypatch):
+    from api.core import syndicate_fsm
+    monkeypatch.delenv("KENDRA_FUNDER_ADDRESS", raising=False)
+    monkeypatch.setenv("KENDRA_ENV", "production")
+    with pytest.raises(RuntimeError, match="KENDRA_FUNDER_ADDRESS"):
+        syndicate_fsm._funder_address()
+    monkeypatch.delenv("KENDRA_ENV")
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    assert syndicate_fsm._funder_address() == syndicate_fsm.DEV_FUNDER_ADDRESS

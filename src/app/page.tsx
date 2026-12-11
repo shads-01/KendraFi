@@ -23,7 +23,9 @@ import {
   intentFields,
   parseEnvironment,
   parseNetworkState,
+  parseQuote,
   type EnvironmentInfo,
+  type SignedQuote,
   type NetworkState,
 } from "@/lib/receipt-view";
 import { chainModeLabel, statusText } from "@/components/ScenarioStatus";
@@ -91,6 +93,7 @@ export default function HomePage() {
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
   const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
   const [environment, setEnvironment] = useState<EnvironmentInfo>(() => parseEnvironment(null));
+  const [pendingQuote, setPendingQuote] = useState<{ input: CustomLoanPayload; signed: SignedQuote } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
 
@@ -234,6 +237,7 @@ export default function HomePage() {
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++requestSeqRef.current;
+    setPendingQuote(null);
     setIsCustomActive(false);
     setScenario(target);
     if (target !== "valid") {
@@ -304,7 +308,57 @@ export default function HomePage() {
     setExecutionStep(0);
   };
 
-  const runCustomLiveRequest = async (input: CustomLoanPayload) => {
+  /**
+   * Step 1: ask for a quote. A clean quote waits for the owner's hold-to-sign; a held request is
+   * recorded through /execute (it stops before negotiation and commits no money) so it can be appealed.
+   */
+  const requestQuote = async (input: CustomLoanPayload) => {
+    if (executionStep > 0) return;
+    setPendingQuote(null);
+    setExecutionStep(1);
+    let data: unknown = null;
+    let ok = false;
+    try {
+      const res = await fetch("/api/kendra/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ custom_text: input.customText, borrower_agent_id: input.borrowerAgentId }),
+      });
+      ok = res.ok;
+      data = await res.json().catch(() => null);
+    } catch {
+      ok = false;
+    }
+    setExecutionStep(0);
+    const signed = ok ? parseQuote(data) : null;
+    if (signed) {
+      setPendingQuote({ input, signed });
+      if (view !== "command") setView("command");
+      return;
+    }
+    if (!ok) {
+      const err = (data as { error?: unknown } | null)?.error;
+      setToast(`Quote failed: ${typeof err === "string" ? err : "no response"}`);
+      return;
+    }
+    await runCustomLiveRequest(input);
+  };
+
+  /** Step 2: the owner held to sign — execute exactly the quoted terms. */
+  const consentToQuote = async () => {
+    const pending = pendingQuote;
+    if (!pending) return;
+    setPendingQuote(null);
+    await runCustomLiveRequest(pending.input, {
+      quote: pending.signed.quote,
+      quote_hash: pending.signed.quoteHash,
+    });
+  };
+
+  const runCustomLiveRequest = async (
+    input: CustomLoanPayload,
+    consent?: { quote: Record<string, unknown>; quote_hash: string },
+  ) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -325,7 +379,7 @@ export default function HomePage() {
       const res = await fetch("/api/kendra/execute", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(consent ? { scenario: "CUSTOM_LIVE", ...consent } : {
           scenario: "CUSTOM_LIVE",
           custom_text: input.customText,
           borrower_agent_id: input.borrowerAgentId,
@@ -892,7 +946,10 @@ export default function HomePage() {
             onSelectScenario={runChoreographedScenario}
             onReplayScenario={() => runChoreographedScenario(scenario)}
             onRunRepaySweep={handleRunRepaySweep}
-            onRunCustomRequest={runCustomLiveRequest}
+            onRunCustomRequest={requestQuote}
+            pendingQuote={pendingQuote?.signed ?? null}
+            onConsentQuote={consentToQuote}
+            onDiscardQuote={() => setPendingQuote(null)}
             onRecordMfsInstallment={handleRecordMfsInstallment}
             onSubmitAppeal={handleSubmitAppeal}
             onEndorseAppeal={handleEndorseAppeal}

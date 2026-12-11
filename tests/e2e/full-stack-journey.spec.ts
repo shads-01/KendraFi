@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { asNewVisitor } from "./visitor";
+import { quoteAndSign } from "./consent";
 
 test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + guarantor-only endorsement", async ({
   page,
@@ -19,7 +20,7 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
 
   // 3. Submit custom valid Bangla restock request (25,000 BDT / 15 days)
   await page.getByLabel("Custom Bangla or English loan request").fill("মেঘনা রাইস থেকে ২৫,০০০ টাকার চাল ১৫ দিনের জন্য নিব");
-  await page.getByRole("button", { name: /Evaluate Live/i }).click();
+  await quoteAndSign(page, () => page.getByRole("button", { name: /Evaluate Live/i }).click());
   await expect(page.getByText(/MEGHNA-01/i).first()).toBeVisible({ timeout: 25_000 });
   // Only the custom request's own numbers: 25,000 principal, 15-day tenor (never the 45,000 fixture).
   await expect(page.getByText("৳25,000.00 (15d)")).toBeVisible({ timeout: 25_000 });

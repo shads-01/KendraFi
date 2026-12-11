@@ -4,6 +4,7 @@
 // live AA-worker gateway cannot reach its worker, so chain submission really fails.
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { asNewVisitor } from "../e2e/visitor";
+import { quoteAndSign } from "../e2e/consent";
 
 const CUSTOM_25K_15D = "মেঘনা রাইস থেকে ২৫,০০০ টাকার চাল ১৫ দিনের জন্য নেব";
 
@@ -24,7 +25,7 @@ async function submitRealCustom25k15d(page: Page): Promise<Response> {
     (r) => isExecute(r) && (r.request().postData() ?? "").includes("CUSTOM_LIVE"),
     { timeout: 45_000 },
   );
-  await page.getByRole("button", { name: /Evaluate Live/i }).click();
+  await quoteAndSign(page, () => page.getByRole("button", { name: /Evaluate Live/i }).click());
   return response;
 }
 

@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
+import { quoteAndSign } from "./consent";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
@@ -21,7 +22,7 @@ const openWorkspace = async (page: Page) => {
 
 const submitCustomRequest = async (page: Page) => {
   await openWorkspace(page);
-  await page.getByRole("button", { name: /Safe .?25k Rice/i }).click();
+  await quoteAndSign(page, () => page.getByRole("button", { name: /Safe .?25k Rice/i }).click());
   await expect(page.getByText(CUSTOM_FACILITY).first()).toBeVisible({ timeout: 20_000 });
   return CUSTOM_FACILITY;
 };
@@ -150,7 +151,7 @@ test("a delayed response cannot overwrite a later request", async ({ page }) => 
 
   await openWorkspace(page);
   // Scenario A is still in flight; the custom request must win.
-  await page.getByRole("button", { name: /Safe .?25k Rice/i }).click();
+  await quoteAndSign(page, () => page.getByRole("button", { name: /Safe .?25k Rice/i }).click());
   await expect(page.getByText(CUSTOM_FACILITY).first()).toBeVisible({ timeout: 10_000 });
   await page.waitForTimeout(3000);
   await expect(page.getByText(CUSTOM_FACILITY).first()).toBeVisible();

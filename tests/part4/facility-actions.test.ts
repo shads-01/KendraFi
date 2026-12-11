@@ -60,3 +60,22 @@ describe("facility lifecycle BFF routes", () => {
     expect(res.status).toBe(409);
   });
 });
+
+describe("POST /api/kendra/quote", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.callPythonBackend.mockResolvedValue({ status: "QUOTED" });
+  });
+
+  it("validates text and borrower, and forwards only those two fields", async () => {
+    const { POST: quote } = await import("@/app/api/kendra/quote/route");
+    expect((await quote(req("/q", { custom_text: "hi", borrower_agent_id: "AGT-01" }))).status).toBe(400);
+    expect((await quote(req("/q", { custom_text: "rice for 15 days", borrower_agent_id: "root" }))).status).toBe(400);
+    expect(mocks.callPythonBackend).not.toHaveBeenCalled();
+    const res = await quote(req("/q", { custom_text: "rice for 15 days", borrower_agent_id: "AGT-01", amount_bdt: 1e9 }));
+    expect(res.status).toBe(200);
+    expect(mocks.callPythonBackend).toHaveBeenCalledWith("/api/kendra/quote", {
+      custom_text: "rice for 15 days", borrower_agent_id: "AGT-01",
+    });
+  });
+});

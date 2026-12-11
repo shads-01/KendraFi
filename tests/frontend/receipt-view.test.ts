@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parseExecutionResult, toLiveChainReceipt, withoutEvidence } from "@/lib/execution-result";
-import { buildSafetyGates, intentFields, parseEnvironment, parseNetworkState, railStatus, receiptStamp, requiredSigners } from "@/lib/receipt-view";
+import { buildSafetyGates, intentFields, parseEnvironment, parseNetworkState, parseQuote, railStatus, receiptStamp, requiredSigners } from "@/lib/receipt-view";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
@@ -85,5 +85,19 @@ describe("parseEnvironment", () => {
     expect(parseEnvironment({ production: false, chain_mode: "OFFLINE_SIMULATION", mfs_mode: 3 })).toEqual({
       production: false, chainMode: "OFFLINE_SIMULATION", mfsMode: null, weatherAttestor: null, perception: null,
     });
+  });
+});
+
+describe("parseQuote", () => {
+  const terms = {
+    borrower_agent_id: "AGT-01", supplier_id: "MEGHNA-01", supplier_wallet: "0x71c0000000000000000000000000000000000a91",
+    principal_bdt: 25000, tenor_days: 15, gross_repayment_bdt: 25128.42, net_supplier_payout_bdt: 24625, dscr: 1.4446,
+  };
+  test("accepts only a complete signed quote", () => {
+    const q = parseQuote({ status: "QUOTED", quote_hash: "0xab", quote: { terms, expires_at: 99 }, risk_report: { model_version: "m1" } });
+    expect(q?.terms.principal_bdt).toBe(25000);
+    expect(q?.modelVersion).toBe("m1");
+    expect(parseQuote({ status: "BLOCKED_ADVERSARIAL", block_reason: "TIER2_INSUFFICIENT_DSCR" })).toBeNull();
+    expect(parseQuote({ status: "QUOTED", quote_hash: "0xab", quote: { terms: { ...terms, dscr: "1.4" }, expires_at: 99 } })).toBeNull();
   });
 });

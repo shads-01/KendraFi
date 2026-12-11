@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
+import { quoteAndSign } from "./consent";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
@@ -36,7 +37,7 @@ test("custom request shows only custom negotiation amounts and tenor", async ({ 
   await openWorkspace(page);
   await expect(page.getByText("45,462.33").first()).toBeVisible({ timeout: 20_000 });
 
-  await page.getByRole("button", { name: /Safe .?25k Rice/i }).click();
+  await quoteAndSign(page, () => page.getByRole("button", { name: /Safe .?25k Rice/i }).click());
   await openBiddingLog(page);
 
   const evidence = page.getByTestId("execution-evidence-panel");

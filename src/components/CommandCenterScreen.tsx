@@ -28,6 +28,7 @@ import {
     DSCR_PASS,
     type EnvironmentInfo,
     type NetworkState,
+    type SignedQuote,
 } from "../lib/receipt-view";
 
 interface CommandCenterScreenProps {
@@ -45,6 +46,10 @@ interface CommandCenterScreenProps {
     /** Deployment modes (GET /api/kendra/environment) shown as a ribbon. */
     environment?: EnvironmentInfo;
     onFacilityAction?: (action: "reconcile" | "grace" | "default") => void;
+    /** A signed quote awaiting the owner's hold-to-sign consent. */
+    pendingQuote?: SignedQuote | null;
+    onConsentQuote?: () => void;
+    onDiscardQuote?: () => void;
     onSelectScenario: (scenario: ScenarioId) => void;
     onReplayScenario: () => void;
     onRunRepaySweep: () => void;
@@ -89,6 +94,9 @@ export function CommandCenterScreen({
     network,
     environment,
     onFacilityAction,
+    pendingQuote = null,
+    onConsentQuote,
+    onDiscardQuote,
     onSelectScenario,
     onReplayScenario,
     onRunRepaySweep,
@@ -241,6 +249,32 @@ export function CommandCenterScreen({
     const [voiceTimer, setVoiceTimer] = useState(active.merchant.voiceDuration);
     const [customErrorShake, setCustomErrorShake] = useState(false);
     const audioRef = useRef<HTMLAudioElement | null>(null);
+
+    // Hold-to-sign: the owner's consent to the exact quoted terms (§5.3.4). Nothing else triggers it.
+    const [holdPct, setHoldPct] = useState(0);
+    const holdTimerRef = useRef<number | null>(null);
+    const stopHold = () => {
+        if (holdTimerRef.current !== null) {
+            window.clearInterval(holdTimerRef.current);
+            holdTimerRef.current = null;
+        }
+        setHoldPct(0);
+    };
+    const startHold = () => {
+        if (!pendingQuote || !onConsentQuote || holdTimerRef.current !== null) return;
+        const t0 = performance.now();
+        holdTimerRef.current = window.setInterval(() => {
+            const pctVal = Math.min(100, ((performance.now() - t0) / 1200) * 100);
+            setHoldPct(pctVal);
+            if (pctVal >= 100) {
+                stopHold();
+                onConsentQuote();
+            }
+        }, 30);
+    };
+    useEffect(() => () => {
+        if (holdTimerRef.current !== null) window.clearInterval(holdTimerRef.current);
+    }, []);
 
     // Stop audio cleanly on scenario change or unmount
     useEffect(() => {
@@ -760,6 +794,74 @@ export function CommandCenterScreen({
                                     <span>{isBn ? "লাইভ যাচাই করুন" : "Evaluate Live"}</span>
                                 </button>
                             </div>
+                        </div>
+                    )}
+
+                    {pendingQuote && (
+                        <div className="kf-custom-composer" data-testid="quote-card" aria-label="Quoted terms awaiting your consent">
+                            <div className="kf-custom-top">
+                                <span className="kf-meta-label">{isBn ? "আপনার শর্ত" : "Your quoted terms"}</span>
+                                <span className="kf-badge kf-badge--neutral kf-tabular">
+                                    {isBn ? "মেয়াদোত্তীর্ণ" : "Expires"} {new Date(pendingQuote.expiresAt * 1000).toLocaleTimeString(isBn ? "bn-BD" : "en-GB")}
+                                </span>
+                            </div>
+                            <dl className="kf-kv-list">
+                                {[
+                                    [isBn ? "ঋণ" : "Principal", `৳${pendingQuote.terms.principal_bdt.toLocaleString("en-US", { minimumFractionDigits: 2 })}`],
+                                    [isBn ? "মেয়াদ" : "Tenor", `${pendingQuote.terms.tenor_days} ${isBn ? "দিন" : "days"}`],
+                                    [isBn ? "মোট পরিশোধ" : "Total to repay", `৳${pendingQuote.terms.gross_repayment_bdt.toLocaleString("en-US", { minimumFractionDigits: 2 })}${network?.aprPct != null ? ` (${aprLabel})` : ""}`],
+                                    [isBn ? "পাইকার পাবে" : "Supplier receives", `৳${pendingQuote.terms.net_supplier_payout_bdt.toLocaleString("en-US", { minimumFractionDigits: 2 })} → ${pendingQuote.terms.supplier_id}`],
+                                    [isBn ? "নগদ আয় সুরক্ষা" : "Cash-flow coverage", `${pendingQuote.terms.dscr.toFixed(4)}×${pendingQuote.modelVersion ? ` · ${pendingQuote.modelVersion}` : ""}`],
+                                ].map(([k, v]) => (
+                                    <div key={k}>
+                                        <dt>{k}</dt>
+                                        <dd className="kf-tabular">{v}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                            <button
+                                type="button"
+                                className="kf-btn kf-btn--primary kf-btn--full kf-btn--hold"
+                                style={{ "--hold-pct": `${holdPct.toFixed(1)}%` } as React.CSSProperties}
+                                disabled={isExecuting}
+                                aria-label={isBn
+                                    ? `চেপে ধরে ৳${pendingQuote.terms.principal_bdt.toLocaleString("en-US")} এর শর্তে সই করুন`
+                                    : `Hold 1.2s to sign for ৳${pendingQuote.terms.principal_bdt.toLocaleString("en-US")}`}
+                                onPointerDown={startHold}
+                                onPointerUp={stopHold}
+                                onPointerLeave={stopHold}
+                                onPointerCancel={stopHold}
+                                onKeyDown={(e) => {
+                                    if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+                                        e.preventDefault();
+                                        startHold();
+                                    }
+                                }}
+                                onKeyUp={(e) => {
+                                    if (e.key === " " || e.key === "Enter") {
+                                        e.preventDefault();
+                                        stopHold();
+                                    }
+                                }}
+                            >
+                                <span className="kf-hold-bar" aria-hidden="true" />
+                                <Icon name="shield" size={15} />
+                                <span>
+                                    {isBn
+                                        ? `চেপে ধরে সই করুন · ৳${pendingQuote.terms.principal_bdt.toLocaleString("en-US")}`
+                                        : `Hold to sign · ৳${pendingQuote.terms.principal_bdt.toLocaleString("en-US")}`}
+                                </span>
+                            </button>
+                            <p className="kf-custom-note">
+                                {isBn
+                                    ? "সই মানে আপনি ঠিক এই শর্তে রাজি। এর পরেই প্রতিবেশী এজেন্টরা জামিনের প্রস্তাব দেবে।"
+                                    : "Signing means you agree to exactly these terms. Only then do neighbour agents bid to guarantee it."}
+                            </p>
+                            {onDiscardQuote && (
+                                <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" onClick={onDiscardQuote}>
+                                    {isBn ? "বাতিল" : "Discard quote"}
+                                </button>
+                            )}
                         </div>
                     )}
 

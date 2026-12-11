@@ -236,3 +236,46 @@ export function parseEnvironment(data: unknown): EnvironmentInfo {
     perception: str(d.perception),
   };
 }
+
+export interface QuoteTerms {
+  borrower_agent_id: string;
+  supplier_id: string;
+  supplier_wallet: string;
+  principal_bdt: number;
+  tenor_days: number;
+  gross_repayment_bdt: number;
+  net_supplier_payout_bdt: number;
+  dscr: number;
+}
+
+/** A server-signed quote the owner can consent to (POST /api/kendra/quote, status QUOTED). */
+export interface SignedQuote {
+  quote: Record<string, unknown>;
+  quoteHash: string;
+  terms: QuoteTerms;
+  expiresAt: number;
+  perceptionSource: string | null;
+  modelVersion: string | null;
+}
+
+/** The signed quote, or null when the request was held (or the payload is not a well-formed quote). */
+export function parseQuote(data: unknown): SignedQuote | null {
+  const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const quote = d.quote as Record<string, unknown> | undefined;
+  const terms = quote?.terms as Record<string, unknown> | undefined;
+  if (d.status !== "QUOTED" || typeof d.quote_hash !== "string" || !quote || !terms) return null;
+  const numKeys = ["principal_bdt", "tenor_days", "gross_repayment_bdt", "net_supplier_payout_bdt", "dscr"] as const;
+  const strKeys = ["borrower_agent_id", "supplier_id", "supplier_wallet"] as const;
+  if (numKeys.some((k) => num(terms[k]) === null) || strKeys.some((k) => typeof terms[k] !== "string")) return null;
+  const expiresAt = num(quote.expires_at);
+  if (expiresAt === null) return null;
+  const report = d.risk_report as Record<string, unknown> | null | undefined;
+  return {
+    quote,
+    quoteHash: d.quote_hash,
+    terms: terms as unknown as QuoteTerms,
+    expiresAt,
+    perceptionSource: typeof d.perception_source === "string" ? d.perception_source : null,
+    modelVersion: typeof report?.model_version === "string" ? report.model_version : null,
+  };
+}

@@ -15,6 +15,7 @@ Exposes zero-trust authenticated REST endpoints for the KendraFi cooperative syn
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any, Dict, Optional
@@ -29,6 +30,7 @@ from pydantic import BaseModel, Field
 from api.core.schemas import (
     minor_to_bdt,
     ExecuteScenarioRequest,
+    QuoteRequest,
     RepaymentSweepRequest,
     DefaultSweepRequest,
     ReconcileRequest,
@@ -63,6 +65,7 @@ from api.core.zerotrust_guard import (
 )
 from api.agents.chain_gateway import OfflineSimulationGateway, select_chain_gateway
 from api.core.attestations import issue_sandbox_weather_attestation
+from api.core.quote import QuoteError, build_quote, facility_id_for, verify_quote
 from api.core.syndicate_fsm import SyndicateFSMRunner, facility_matures_at
 from api.core.rate_limit import rate_limit
 from api.core.logging_mw import StructuredLoggingMiddleware
@@ -160,6 +163,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(
         status_code=status.HTTP_400_BAD_REQUEST,
         content={"error": {"code": status.HTTP_400_BAD_REQUEST, "message": str(exc)}},
+    )
+
+
+@app.exception_handler(QuoteError)
+async def quote_exception_handler(request: Request, exc: QuoteError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.status_code, "reason": exc.code, "message": str(exc)}},
     )
 
 
@@ -309,6 +320,19 @@ async def liveness_probe():
     return {"status": "live"}
 
 
+@app.post("/api/kendra/quote", dependencies=[Depends(rate_limit("quote", limit=30, per_seconds=60))])
+async def quote_request(
+    payload: QuoteRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Terms the owner sees before consenting (useImplement.md §5.3.3). Nothing is created or signed."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return build_quote(payload.custom_text, payload.borrower_agent_id, payload.supplier_id,
+                       payload.amount_bdt, payload.tenor_days)
+
+
 @app.post("/api/kendra/execute", dependencies=[Depends(rate_limit("execute", limit=10, per_seconds=60))])
 async def execute_scenario(
     payload: ExecuteScenarioRequest,
@@ -321,6 +345,16 @@ async def execute_scenario(
     or CUSTOM_LIVE unseen Bangla/English invoice inputs.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if payload.quote is not None or payload.quote_hash is not None:
+        # Owner consent: execute exactly the quoted terms, once.
+        inputs = verify_quote(payload.quote or {}, payload.quote_hash or "")
+        facility_id = facility_id_for(payload.quote_hash or "")
+        # shortcut: check-then-run can race for one quote_hash; add a unique insert when quotes go multi-instance.
+        if get_facility_ledger(facility_id) is not None:
+            raise QuoteError("QUOTE_ALREADY_USED", f"facility {facility_id} already exists for this quote")
+        result = runner.run_scenario("CUSTOM_LIVE", custom_payload={"is_custom_live": True, **inputs},
+                                     facility_id=facility_id)
+        return {**result, "consent": {"quote_hash": payload.quote_hash, "consented_at": int(time.time())}}
     custom_payload = None
     if payload.scenario == "CUSTOM_LIVE" or payload.custom_text or payload.amount_bdt is not None:
         custom_payload = {

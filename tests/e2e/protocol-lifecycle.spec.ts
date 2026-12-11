@@ -2,6 +2,7 @@
 // The only interception reorders a real request (route.continue after a delay); it never fabricates a response.
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { asNewVisitor } from "./visitor";
+import { quoteAndSign } from "./consent";
 
 const isExecute = (r: Response) => r.url().endsWith("/api/kendra/execute") && r.request().method() === "POST";
 // The BFF body carries the custom text verbatim, so match on its Bangla amount.
@@ -21,7 +22,7 @@ async function openWorkspace(page: Page) {
 
 async function submit(page: Page, text: string) {
   await page.getByLabel("Custom Bangla or English loan request").fill(text);
-  await page.getByRole("button", { name: /Evaluate Live/i }).click();
+  await quoteAndSign(page, () => page.getByRole("button", { name: /Evaluate Live/i }).click());
 }
 
 test("a slow real response cannot be overtaken: every request control stays locked until it lands", async ({ page }) => {

@@ -309,6 +309,19 @@ class ExecuteScenarioRequest(BaseModel):
         le=180,
         description="Optional repayment duration override in days",
     )
+    quote: Optional[Dict[str, Any]] = Field(
+        default=None, description="A quote from /api/kendra/quote that the owner consented to (hold-to-sign)")
+    quote_hash: Optional[str] = Field(
+        default=None, pattern=r"^0x[0-9a-f]{64}$", description="The server signature returned with that quote")
+
+
+class QuoteRequest(BaseModel):
+    """Dry-run quote for a borrower request: Tier 0 + firewall + Tier 2 only (no CNP, no chain)."""
+    custom_text: str = Field(..., min_length=5, max_length=1500)
+    borrower_agent_id: str = Field(..., pattern=AGENT_ID_REGEX)
+    supplier_id: Optional[str] = Field(default=None, max_length=64)
+    amount_bdt: Optional[float] = Field(default=None, gt=0.0, le=500000.0)
+    tenor_days: Optional[int] = Field(default=None, ge=1, le=180)
 
 
 class FlashBailoutRequest(BaseModel):

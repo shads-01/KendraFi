@@ -26,7 +26,7 @@ Besley-Coate bailout). Those contracts and claims are retired.
 | PyEVM suite | `python -m pytest tests/test_contracts_evm.py tests/test_contract_invariants.py` | The same contracts driven from Python: terms-hash parity with `chain_executor`, settlement and repayment with zero trapped capital, and liquidation that never takes more than is owed. |
 | Live Anvil relayer | `python -m pytest tests/test_prompt07_chain_executor.py` (needs `anvil`) | The Python relayer against a local node: origination, monsoon grace (+14 days), and repayment. |
 | AA worker | `npm run test:aa` | The custom account signs the v0.7 userOpHash with the session key. Only ORIGINATE and REPAY reach the escrow, one UserOperation is in flight at a time, and a timeout returns the hash as pending. |
-| Evidence validator | `python -m pytest tests/test_onchain_evidence.py` | The gate rejects wrong chains, placeholder hashes, simulated tx modes, and unbound or duplicate facilities. The real-evidence test is reported **PENDING (skipped)**; with `REQUIRE_TESTNET_EVIDENCE=1` it fails. |
+| Evidence validator | `python -m pytest tests/test_onchain_evidence.py` | The gate rejects wrong chains, placeholder hashes, simulated tx modes, and unbound or duplicate facilities. Without a receipt the real-evidence test **fails as PENDING** (integration I5 removed the skip). |
 
 Everything above runs on local chains or in-process EVMs. None of it is testnet evidence.
 
@@ -77,7 +77,7 @@ as `keccak256(abi.encode(arr))`. Cross-runtime fixture: `0xbaab8c3fb01b5b7b7f305
    `GET /api/kendra/ledger` facility, exported right after the run), `risk_report` (the Lead 3 report),
    `risk_report_hash`, and `peer_votes` (`[{guarantor, stake}]`). `validate_integration` recomputes the
    termsHash and riskReportHash from them, and it rejects Lead 1 fixture-only evidence.
-5. Run `python scripts/verify_testnet_protocol.py && REQUIRE_TESTNET_EVIDENCE=1 python -m pytest tests/test_onchain_evidence.py tests/integration/test_public_protocol_evidence.py`.
+5. Run `python scripts/verify_testnet_protocol.py && python -m pytest tests/test_onchain_evidence.py tests/integration/test_public_protocol_evidence.py`.
    The script re-reads every transaction from the chain and checks the EntryPoint
    `UserOperationEvent` for each recorded userOpHash and sender. It also compares escrow
    post-state: the originated facility is REPAID, the one-day facility is DEFAULTED, and the

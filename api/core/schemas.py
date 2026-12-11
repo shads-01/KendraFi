@@ -331,6 +331,11 @@ class RepaymentSweepRequest(BaseModel):
     amount_bdt: float = Field(default=45462.33, gt=0.0, description="Amount to be swept in BDT")
 
 
+class DefaultSweepRequest(BaseModel):
+    """API payload for liquidating one matured, unpaid facility."""
+    facility_id: str = Field(..., min_length=4, max_length=64, description="Unique facility or invoice identifier")
+
+
 class MFSWebhookRequest(BaseModel):
     """
     External Mobile Financial Service (bKash / Nagad / Rocket) settlement webhook payload.

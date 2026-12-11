@@ -68,7 +68,6 @@ from api.core.persistence import (
     FacilityValidationError,
     get_facility_ledger,
     register_facility,
-    seed_demo_facility_if_allowed,
     update_facility_chain_state,
 )
 from api.core.zerotrust_guard import get_supabase_client
@@ -807,7 +806,7 @@ class SyndicateFSMRunner:
         from_mfs_webhook: bool = False,
     ) -> Dict[str, Any]:
         """Simulated 30-day MFS sweep followed by chain repayment settlement through the gateway."""
-        ledger = seed_demo_facility_if_allowed(facility_id)
+        ledger = get_facility_ledger(facility_id)
         if ledger is None:
             raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
         pending_repayment = ledger.get("chain_operation") == "REPAYMENT" and ledger["status"] in (
@@ -859,6 +858,37 @@ class SyndicateFSMRunner:
             "status": settled["status"],
         }
 
+    def run_default_sweep(self, facility_id: str, now: Optional[float] = None) -> Dict[str, Any]:
+        """Liquidates a matured, unpaid facility (KendraEscrow.liquidateDefault) and records DEFAULTED.
+
+        Maturity is checked here for every gateway (the escrow re-checks it on-chain): settlement time + tenor +
+        ordinary grace, plus the 14-day monsoon extension when it was used. A settled liquidation stops MFS credits.
+        """
+        ledger = get_facility_ledger(facility_id)
+        if ledger is None:
+            raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
+        retry = ledger.get("chain_operation") == "DEFAULT" and ledger["status"] in (
+            "CHAIN_SETTLEMENT_PENDING", "CHAIN_SETTLEMENT_FAILED")
+        if ledger["status"] not in ("ACTIVE", "GRACE_EXTENDED") and not retry:
+            raise FacilityConflictError(
+                f"FACILITY_NOT_DEFAULTABLE: Facility '{facility_id}' has status '{ledger['status']}'.",
+                code=f"FACILITY_NOT_DEFAULTABLE_{ledger['status']}",
+            )
+        grace_days = int((ledger.get("terms") or {}).get("grace_days", 3))
+        grace_days += 14 if ledger["status"] == "GRACE_EXTENDED" else 0
+        matures_at = float(ledger.get("created_at") or ledger["updated_at"]) + (ledger["tenor_days"] + grace_days) * 86400
+        if (time.time() if now is None else now) < matures_at:
+            raise FacilityConflictError(
+                f"FACILITY_NOT_MATURED: Facility '{facility_id}' cannot default before {int(matures_at)}.",
+                code="FACILITY_NOT_MATURED",
+            )
+        updated = submit_or_reconcile(
+            facility_id, "DEFAULT", self.chain_gateway, lambda: self.chain_gateway.liquidate_default(facility_id))
+        stream_fsm_event("DEFAULT_LIQUIDATION", ledger["status"], updated["status"],
+                         {"facility_id": facility_id, "tx_result": updated["tx_result"]}, facility_id=facility_id)
+        return {"facility_id": facility_id, "status": updated["status"], "onchain_tx": updated["tx_result"],
+                "ledger": updated}
+
     def run_monsoon_grace(
         self,
         facility_id: str,
@@ -880,7 +910,7 @@ class SyndicateFSMRunner:
                 code="WEATHER_ATTESTATION_INVALID",
             )
         weather_attestation_hash = risk_report_hash(attestation.model_dump())
-        ledger = seed_demo_facility_if_allowed(facility_id)
+        ledger = get_facility_ledger(facility_id)
         if ledger is None:
             raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
         pending_grace = ledger.get("chain_operation") == "MONSOON_GRACE" and ledger["status"] == "CHAIN_SETTLEMENT_PENDING"

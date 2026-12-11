@@ -51,35 +51,6 @@ NON_OVERRIDABLE_BLOCK_TOKENS = (
     "CIRCULAR_WASH",
 )
 
-# Canonical demo preset facilities allowed to lazy-initialize ONLY in non-production sandboxes
-CANONICAL_DEMO_FACILITIES: Dict[str, Dict[str, Any]] = {
-    "INV-2026-DHAKA": {
-        "borrower_agent_id": "AGT-01",
-        "supplier_wallet": "0x71C0000000000000000000000000000000000A91",
-        "principal_bdt": 45000.00,
-        "gross_repayment_bdt": 45462.33,
-        "tenor_days": 30,
-        "status": "ACTIVE",
-    },
-    "INV-2026-DHAKA-001": {
-        "borrower_agent_id": "AGT-01",
-        "supplier_wallet": "0x71C0000000000000000000000000000000000A91",
-        "principal_bdt": 45000.00,
-        "gross_repayment_bdt": 45462.33,
-        "tenor_days": 30,
-        "status": "ACTIVE",
-    },
-    "INV-MONSOON-003": {
-        "borrower_agent_id": "AGT-01",
-        "supplier_wallet": "0x71C0000000000000000000000000000000000A91",
-        "principal_bdt": 45000.00,
-        "gross_repayment_bdt": 45462.33,
-        "tenor_days": 30,
-        "status": "ACTIVE",
-    },
-}
-
-
 class PersistenceError(Exception):
     """Base domain error carrying HTTP status code and machine-readable reason."""
 
@@ -317,6 +288,7 @@ def _format_ledger_row(row: Any) -> Dict[str, Any]:
         "tx_result": tx_result,
         "settlement_mode": tx_result["tx_mode"] if tx_result else None,
         "terms": _optional_json(row, keys, "terms_json"),
+        "created_at": float(row["created_at"]) if "created_at" in keys else None,
         "updated_at": float(row["updated_at"]),
     }
 
@@ -328,42 +300,6 @@ def _optional_text(row: Any, keys: Any, col: str) -> Optional[str]:
 def _optional_json(row: Any, keys: Any, col: str) -> Optional[Dict[str, Any]]:
     raw = _optional_text(row, keys, col)
     return json.loads(raw) if raw else None
-
-
-def _maybe_seed_canonical_demo_sqlite(conn: sqlite3.Connection, facility_id: str, now: float) -> Optional[sqlite3.Row]:
-    """
-    Permits lazy initialization ONLY for known showcase demo IDs in non-production environments.
-    Arbitrary unknown facility IDs MUST fail with FacilityNotFoundError.
-    """
-    if is_production_runtime():
-        return None
-    preset = CANONICAL_DEMO_FACILITIES.get(facility_id)
-    if not preset:
-        return None
-    conn.execute(
-        """
-        INSERT INTO facility_ledger (
-            facility_id, borrower_agent_id, supplier_wallet, principal_bdt,
-            gross_repayment_bdt, paid_bdt, tenor_days, installments_count,
-            status, block_reason, yield_distributed_bdt, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 0.0, ?, 0, ?, '', 0.0, ?, ?)
-        """,
-        (
-            facility_id,
-            preset["borrower_agent_id"],
-            preset["supplier_wallet"],
-            preset["principal_bdt"],
-            preset["gross_repayment_bdt"],
-            preset["tenor_days"],
-            preset["status"],
-            now,
-            now,
-        ),
-    )
-    return conn.execute(
-        "SELECT * FROM facility_ledger WHERE facility_id = ?",
-        (facility_id,),
-    ).fetchone()
 
 
 def register_facility(
@@ -518,8 +454,6 @@ def mark_facility_repaid(facility_id: str, total_repaid_bdt: float, yield_distri
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM facility_ledger WHERE facility_id = ?", (facility_id,)).fetchone()
             if row is None:
-                row = _maybe_seed_canonical_demo_sqlite(conn, facility_id, now)
-            if row is None:
                 conn.execute("ROLLBACK")
                 return None
             conn.execute(
@@ -590,23 +524,6 @@ def update_facility_chain_state(
             raise
         finally:
             conn.close()
-
-
-def seed_demo_facility_if_allowed(facility_id: str) -> Optional[Dict[str, Any]]:
-    """Non-production showcase presets only; returns the existing or seeded ledger, else None."""
-    existing = get_facility_ledger(facility_id)
-    if existing is not None or is_production_runtime() or facility_id not in CANONICAL_DEMO_FACILITIES:
-        return existing
-    preset = CANONICAL_DEMO_FACILITIES[facility_id]
-    return register_facility(
-        facility_id=facility_id,
-        borrower_agent_id=preset["borrower_agent_id"],
-        principal_bdt=preset["principal_bdt"],
-        gross_repayment_bdt=preset["gross_repayment_bdt"],
-        status=preset["status"],
-        tenor_days=preset["tenor_days"],
-        supplier_wallet=preset["supplier_wallet"],
-    )
 
 
 def get_facility_ledger(facility_id: str) -> Optional[Dict[str, Any]]:
@@ -717,8 +634,6 @@ def process_mfs_payment_atomic(
                 return False, (_format_ledger_row(row) if row else {"facility_id": facility_id})
 
             # 2. Facility existence check (canonical sandbox presets ONLY in non-production)
-            if row is None:
-                row = _maybe_seed_canonical_demo_sqlite(conn, facility_id, now)
             if row is None:
                 conn.execute("ROLLBACK")
                 raise FacilityNotFoundError(

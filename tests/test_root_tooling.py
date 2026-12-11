@@ -43,6 +43,7 @@ def test_ci_sets_up_every_runtime_before_tests():
     assert "python scripts/compile_contracts.py" in ci
     assert ci.index("python scripts/compile_contracts.py") < ci.index("python -m pytest -q")
     assert "npx playwright install --with-deps chromium" in ci
-    assert "hashFiles('tests/aa/vitest.config.ts')" in ci
-    assert "hashFiles('tests/frontend/vitest.config.ts')" in ci
+    # Integration I5 removed the hashFiles guards: a missing AA or UI vitest config must fail CI loudly.
+    assert "hashFiles" not in ci
+    assert "- run: npm run test:aa\n" in ci and "- run: npm run test:ui\n" in ci
     assert "node-version: 22" in ci.split("api:")[1]

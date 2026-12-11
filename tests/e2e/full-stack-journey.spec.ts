@@ -1,8 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { asNewVisitor } from "./visitor";
 
 test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + 2-of-3 Endorse", async ({
   page,
 }) => {
+  await asNewVisitor(page);
   await page.goto("/");
 
   // Switch default Bangla landing to EN before verifying English journey selectors

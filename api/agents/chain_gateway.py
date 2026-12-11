@@ -27,12 +27,13 @@ from api.core import aa_worker
 from api.core.chain_executor import build_facility_terms, to_bytes32
 from api.core.schemas import FacilityTerms, TransactionResult
 
-Operation = Literal["ESCROW", "REPAYMENT", "MONSOON_GRACE"]
+Operation = Literal["ESCROW", "REPAYMENT", "MONSOON_GRACE", "DEFAULT"]
 
 _OUTCOME: Dict[str, Dict[str, str]] = {
     "ESCROW": {"CHAIN_SETTLED": "ACTIVE", "OFFLINE_SIMULATED": "ACTIVE", "CHAIN_SETTLEMENT_FAILED": "CHAIN_SETTLEMENT_FAILED"},
     "REPAYMENT": {"CHAIN_SETTLED": "REPAID", "OFFLINE_SIMULATED": "REPAID", "CHAIN_SETTLEMENT_FAILED": "CHAIN_SETTLEMENT_FAILED"},
     "MONSOON_GRACE": {"CHAIN_SETTLED": "GRACE_EXTENDED", "OFFLINE_SIMULATED": "GRACE_EXTENDED", "CHAIN_SETTLEMENT_FAILED": "ACTIVE"},
+    "DEFAULT": {"CHAIN_SETTLED": "DEFAULTED", "OFFLINE_SIMULATED": "DEFAULTED", "CHAIN_SETTLEMENT_FAILED": "CHAIN_SETTLEMENT_FAILED"},
 }
 _DEFAULT_OPERATION = {"READY_FOR_CHAIN": "ESCROW", "OFFCHAIN_PAID": "REPAYMENT"}
 
@@ -43,6 +44,8 @@ class ChainGateway(Protocol):
     def repay_facility(self, facility_id: str, amount_minor: int) -> TransactionResult: ...
 
     def extend_monsoon_grace(self, facility_id: str, weather_attestation_hash: str) -> TransactionResult: ...
+
+    def liquidate_default(self, facility_id: str) -> TransactionResult: ...
 
     def get_transaction(self, handle: str) -> TransactionResult: ...
 
@@ -62,6 +65,9 @@ class OfflineSimulationGateway:
 
     def extend_monsoon_grace(self, facility_id: str, weather_attestation_hash: str) -> TransactionResult:
         return self._sim("GRACE")
+
+    def liquidate_default(self, facility_id: str) -> TransactionResult:
+        return self._sim("DEFAULT")
 
     def get_transaction(self, handle: str) -> TransactionResult:
         raise LookupError("OfflineSimulationGateway produces no chain hashes to look up")
@@ -116,19 +122,26 @@ class AAWorkerGateway:
         return _as_result(aa_worker.submit_userop(
             ledger["borrower_agent_id"], "REPAY", {"invoiceId": invoice}, int(amount_minor), None, **self._worker))
 
-    def extend_monsoon_grace(self, facility_id: str, weather_attestation_hash: str) -> TransactionResult:
+    def _via_relayer(self, action: str, call: Callable[[Any], Dict[str, Any]]) -> TransactionResult:
         relayer = self._relayer
         if relayer is None:
             from api.core.chain_executor import KendraChainRelayer
 
             relayer = self._relayer = KendraChainRelayer(allow_offline_replay=False)
         if not relayer.can_broadcast_live():
-            return _failed("RELAYER_NOT_LIVE: no deployed escrow, RPC, or relayer key; grace was not submitted")
-        res = relayer.execute_onchain_monsoon_grace(facility_id, weather_attestation_hash)
+            return _failed(f"RELAYER_NOT_LIVE: no deployed escrow, RPC, or relayer key; {action} was not submitted")
+        res = call(relayer)
         if res.get("tx_mode") == "LIVE_RPC_BROADCAST" and res.get("status") == "SUCCESS":
             return TransactionResult(tx_mode="LIVE_RPC_BROADCAST", status="CHAIN_SETTLED", tx_hash=res["tx_hash"],
                                      explorer_url=res.get("explorer_url"))
-        return _failed(str(res.get("error") or "RELAYER_GRACE_FAILED"))
+        return _failed(str(res.get("error") or f"RELAYER_{action.upper()}_FAILED"))
+
+    def extend_monsoon_grace(self, facility_id: str, weather_attestation_hash: str) -> TransactionResult:
+        return self._via_relayer("grace", lambda r: r.execute_onchain_monsoon_grace(facility_id, weather_attestation_hash))
+
+    def liquidate_default(self, facility_id: str) -> TransactionResult:
+        # liquidateDefault is permissionless after dueAt + graceDays; the serialized relayer sends it.
+        return self._via_relayer("liquidation", lambda r: r.execute_onchain_default_liquidation(facility_id))
 
     def get_transaction(self, handle: str) -> TransactionResult:
         return _as_result(aa_worker.reconcile_userop(handle, **self._worker))

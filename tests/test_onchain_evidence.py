@@ -1,13 +1,11 @@
 """Gate for Base Sepolia protocol evidence (Lead 1, Task C5).
 
 The validator itself is tested on every run. The real-evidence test needs
-contracts/deployment_receipt.json produced by a live run; until that exists it is reported as
-PENDING (skipped) rather than faked. Set REQUIRE_TESTNET_EVIDENCE=1 to turn the absence into a
-hard failure (release gate).
+contracts/deployment_receipt.json produced by a live run; until that exists it fails as PENDING
+rather than being skipped or faked (integration I5: the release gate never skips).
 """
 
 import copy
-import os
 
 import pytest
 
@@ -96,9 +94,10 @@ def test_missing_receipt_is_reported_not_invented(tmp_path):
 
 
 def test_evidence_is_real_and_bound_to_exact_facilities():
-    if not EVIDENCE_PATH.exists() and os.getenv("REQUIRE_TESTNET_EVIDENCE") != "1":
-        pytest.skip("PENDING: no Base Sepolia evidence yet (C5 blocked: no bundler or funded keys)")
-    evidence = load_evidence()
+    try:
+        evidence = load_evidence()
+    except EvidenceMissing as exc:
+        pytest.fail(f"PENDING (I4 not run): {exc}")
     assert validate_structure(evidence) == []
     assert evidence["chain_id"] == 84532
     assert evidence["origination"]["userOpHash"].startswith("0x")

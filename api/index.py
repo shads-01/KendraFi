@@ -30,6 +30,7 @@ from api.core.schemas import (
     minor_to_bdt,
     ExecuteScenarioRequest,
     RepaymentSweepRequest,
+    DefaultSweepRequest,
     FlashBailoutRequest,
     MFSWebhookRequest,
     MerchantAppealRequest,
@@ -505,6 +506,21 @@ async def execute_repayment_sweep(
         amount_bdt=payload.amount_bdt,
     )
     return result
+
+
+@app.post("/api/kendra/default", dependencies=[Depends(rate_limit("default", limit=10, per_seconds=60))])
+async def execute_default_liquidation(
+    payload: DefaultSweepRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """
+    Internal (HMAC) trigger for the scheduled default sweep: liquidates one facility past maturity + grace.
+    On-chain liquidation is permissionless after maturity, so the authenticated caller only chooses when it runs.
+    """
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return runner.run_default_sweep(payload.facility_id)
 
 
 @app.post("/api/kendra/bailout", dependencies=[Depends(rate_limit("bailout", limit=10, per_seconds=60))])

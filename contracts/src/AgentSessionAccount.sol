@@ -139,7 +139,8 @@ contract AgentSessionAccount is IAccount, IAgentSessionPolicy {
         if (!policy.active || block.timestamp > policy.expiry || grossRepayment == 0) {
             return false;
         }
-        return (stakeAmount * 10000) <= (grossRepayment * policy.maxAlphaBps);
+        // Contract pack v1.1 rounds stakes half-up to the paisa: allow 0.01 BDTc (18 decimals) of rounding, no more.
+        return (stakeAmount * 10000) <= (grossRepayment * policy.maxAlphaBps) + 0.01 ether * 10000;
     }
 
     /**

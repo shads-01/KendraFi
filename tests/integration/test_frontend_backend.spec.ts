@@ -3,12 +3,14 @@
 // project uses the labelled offline-simulation gateway; "@chain-failure" tests run against a backend whose
 // live AA-worker gateway cannot reach its worker, so chain submission really fails.
 import { expect, test, type Page, type Response } from "@playwright/test";
+import { asNewVisitor } from "../e2e/visitor";
 
 const CUSTOM_25K_15D = "মেঘনা রাইস থেকে ২৫,০০০ টাকার চাল ১৫ দিনের জন্য নেব";
 
 const isExecute = (r: Response) => r.url().endsWith("/api/kendra/execute") && r.request().method() === "POST";
 
 async function openWorkspace(page: Page): Promise<Response> {
+  await asNewVisitor(page);
   await page.goto("/");
   await page.getByRole("button", { name: "EN", exact: true }).click();
   const firstRun = page.waitForResponse(isExecute, { timeout: 45_000 });

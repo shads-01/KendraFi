@@ -361,9 +361,18 @@ def test_grace_through_aa_gateway_needs_a_live_relayer():
         def can_broadcast_live(self):
             return False
 
+    class Live:
+        def can_broadcast_live(self):
+            return True
+
+        def execute_onchain_default_liquidation(self, facility_id):
+            return {"tx_mode": "LIVE_RPC_BROADCAST", "status": "SUCCESS", "tx_hash": TX, "facility_id": facility_id}
+
     gateway = AAWorkerGateway(worker_url="http://worker.test", secret="s", relayer=NotLive())
-    tx = gateway.extend_monsoon_grace("FAC-1", "0x" + "5e" * 32)
-    assert tx.tx_mode == "ONCHAIN_ERROR" and tx.status == "CHAIN_SETTLEMENT_FAILED" and "RELAYER_NOT_LIVE" in tx.error
+    for tx in (gateway.extend_monsoon_grace("FAC-1", "0x" + "5e" * 32), gateway.liquidate_default("FAC-1")):
+        assert tx.tx_mode == "ONCHAIN_ERROR" and tx.status == "CHAIN_SETTLEMENT_FAILED" and "RELAYER_NOT_LIVE" in tx.error
+    live = AAWorkerGateway(worker_url="http://worker.test", secret="s", relayer=Live()).liquidate_default("FAC-1")
+    assert live.tx_mode == "LIVE_RPC_BROADCAST" and live.status == "CHAIN_SETTLED" and live.tx_hash == TX
 
 
 def test_api_selects_aa_gateway_only_when_worker_is_configured(monkeypatch):

@@ -24,12 +24,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:auth
-      # Guards keep main green until Lead 1 (tests/aa) and Lead 4 (tests/frontend) land their configs;
-      # integration task I5 removes them so a missing config fails loudly.
+      # Unguarded (integration I5): a missing tests/aa or tests/frontend config fails the job.
       - run: npm run test:aa
-        if: hashFiles('tests/aa/vitest.config.ts') != ''
       - run: npm run test:ui
-        if: hashFiles('tests/frontend/vitest.config.ts') != ''
       # Fonts are self-hosted (next/font/local), so the build makes no Google Fonts request.
       - run: npm run build
 

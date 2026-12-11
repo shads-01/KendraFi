@@ -80,6 +80,7 @@ export default defineConfig({
   fullyParallel: false,
   // CI (e2e job) uploads this folder as an artifact on failure; browsers come from `npx playwright install chromium`
   outputDir: "test-results",
+  globalTeardown: "./tests/e2e/global-teardown.ts",
   use: {
     baseURL,
     trace: "retain-on-failure",
@@ -88,13 +89,13 @@ export default defineConfig({
     {
       // Component-contract specs: the BFF is route-mocked with the frozen v1.1 contract-pack fixtures.
       name: "fixture-contract",
-      testMatch: /tests\/e2e\/(?!full-stack-journey).*\.spec\.ts$/,
+      testMatch: /tests\/e2e\/(?!full-stack-journey|protocol-lifecycle).*\.spec\.ts$/,
       use: { ...chrome, baseURL },
     },
     {
       // No API mocks: real Next.js BFF -> FastAPI -> agents -> labelled offline-simulation chain gateway.
       name: "integration",
-      testMatch: [/tests\/e2e\/full-stack-journey\.spec\.ts$/, /tests\/integration\/.*\.spec\.ts$/],
+      testMatch: [/tests\/e2e\/(full-stack-journey|protocol-lifecycle)\.spec\.ts$/, /tests\/integration\/.*\.spec\.ts$/],
       grepInvert: /@chain-failure/,
       use: { ...chrome, baseURL },
     },

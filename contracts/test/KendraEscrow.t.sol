@@ -253,6 +253,27 @@ contract KendraEscrowTest is Test {
         _expectRelayerRevert(t, signTerms(t), "STAKE_EXCEEDS_40_PERCENT_CAP");
     }
 
+    // I5 fault matrix F12: contract pack v1.1 rounds each stake half-up to the paisa, so a guarantor at the
+    // 40% cap can sit up to 1 paisa above an exact 40%: 0.40 * 800.27 = 320.108 -> 320.11 BDT.
+    function test_packRoundedStakeWithinOnePaisaOfCapSettles() public {
+        FacilityTerms memory t = canonicalTerms();
+        t.principal = 800 ether;
+        t.grossRepayment = 800.27 ether;
+        t.tenorDays = 1;
+        t.guarantorStakes = [uint256(320.11 ether), 280.09 ether, 200.07 ether];
+        bytes[4] memory sigs = signTerms(t);
+        vm.prank(relayer);
+        escrow.executeSyndicateEscrow(t, sigs);
+        assertGt(escrow.dueAt(t.invoiceId), 0);
+    }
+
+    function test_revertOnStakeMoreThanOnePaisaOverCap() public {
+        FacilityTerms memory t = canonicalTerms();
+        uint256 over = (GROSS * 4000) / 10000 + 0.01 ether + 1;
+        t.guarantorStakes = [over, GROSS / 4, GROSS - over - GROSS / 4];
+        _expectRelayerRevert(t, signTerms(t), "STAKE_EXCEEDS_40_PERCENT_CAP");
+    }
+
     function test_revertOnUnverifiedSupplierAddress() public {
         FacilityTerms memory t = canonicalTerms();
         t.supplier = untrustedSupplier;

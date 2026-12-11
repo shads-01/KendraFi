@@ -113,6 +113,8 @@ def test_mfs_webhook_idempotency(tmp_path, monkeypatch):
     orig_bypass = os.environ.get("TEST_BYPASS_AUTH")
     try:
         os.environ["TEST_BYPASS_AUTH"] = "true"
+        # The facility must be originated by the protocol first: canonical ids are no longer seeded (fault F11).
+        assert SyndicateFSMRunner().run_scenario("SCENARIO_A_VALID", facility_id="INV-2026-DHAKA")["status"] == "ACTIVE"
         with TestClient(app) as client:
             payload = {
                 "provider": "BKASH",

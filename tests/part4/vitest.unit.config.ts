@@ -18,6 +18,7 @@ export default defineConfig({
       "tests/part4/public-routes.test.ts",
       "tests/part4/rbac.test.ts",
       "tests/part4/mfs-simulate-guard.test.ts",
+      "tests/part4/zerotrust-client-ip.test.ts",
     ],
     env: {
       NEXT_PUBLIC_SUPABASE_URL: "",

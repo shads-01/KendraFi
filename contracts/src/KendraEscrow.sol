@@ -132,6 +132,8 @@ contract KendraEscrow is ReentrancyGuard {
         keccak256("GuaranteeStake(bytes32 termsHash,address guarantor,uint256 stakeAmount)");
 
     uint256 public constant MAX_STAKE_CAP_BPS = 4000; // 40.0% single-agent liability cap
+    // Contract pack v1.1 rounds stakes half-up to the paisa (BDTc has 18 decimals): allow that rounding, no more.
+    uint256 internal constant STAKE_ROUNDING_TOLERANCE = 0.01 ether;
     uint256 public constant WHOLESALER_MDR_BPS = 150; // 1.50% supplier early-settlement discount
     uint256 public constant MAX_GRACE_DAYS = 14;
     uint256 public constant MONSOON_EXTENSION = 14 days;
@@ -413,7 +415,10 @@ contract KendraEscrow is ReentrancyGuard {
         require(guarantor != address(0), "KendraEscrow: ZERO_GUARANTOR");
         require(guarantor != t.borrower, "KendraEscrow: BORROWER_CANNOT_GUARANTEE_OWN_LOAN");
         require(stake > 0, "KendraEscrow: ZERO_STAKE");
-        require(stake <= (t.grossRepayment * MAX_STAKE_CAP_BPS) / 10000, "STAKE_EXCEEDS_40_PERCENT_CAP");
+        require(
+            stake <= (t.grossRepayment * MAX_STAKE_CAP_BPS) / 10000 + STAKE_ROUNDING_TOLERANCE,
+            "STAKE_EXCEEDS_40_PERCENT_CAP"
+        );
         address expected = _authorizedSigner(guarantor, true, stake, t.grossRepayment);
 
         bytes32 structHash = keccak256(abi.encode(GUARANTEE_STAKE_TYPEHASH, termsHash, guarantor, stake));

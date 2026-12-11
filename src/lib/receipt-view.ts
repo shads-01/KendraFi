@@ -215,3 +215,24 @@ export function intentFields(data: Record<string, unknown>): Partial<LiveChainRe
     blockReason: str(data.error),
   };
 }
+
+/** Deployment modes from GET /api/kendra/environment; null fields mean "not reported". */
+export interface EnvironmentInfo {
+  production: boolean | null;
+  chainMode: string | null;
+  mfsMode: string | null;
+  weatherAttestor: string | null;
+  perception: string | null;
+}
+
+export function parseEnvironment(data: unknown): EnvironmentInfo {
+  const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+  return {
+    production: typeof d.production === "boolean" ? d.production : null,
+    chainMode: str(d.chain_mode),
+    mfsMode: str(d.mfs_mode),
+    weatherAttestor: str(d.weather_attestor),
+    perception: str(d.perception),
+  };
+}

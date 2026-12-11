@@ -19,7 +19,13 @@ import {
   toLiveChainReceipt,
   withoutEvidence,
 } from "@/lib/execution-result";
-import { intentFields, parseNetworkState, type NetworkState } from "@/lib/receipt-view";
+import {
+  intentFields,
+  parseEnvironment,
+  parseNetworkState,
+  type EnvironmentInfo,
+  type NetworkState,
+} from "@/lib/receipt-view";
 import { chainModeLabel, statusText } from "@/components/ScenarioStatus";
 import { DURABLE_STATES, type DurableState, type FacilityLedger } from "@/types";
 import AuthNav from "@/components/AuthNav";
@@ -84,6 +90,7 @@ export default function HomePage() {
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
   const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
+  const [environment, setEnvironment] = useState<EnvironmentInfo>(() => parseEnvironment(null));
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
 
@@ -98,6 +105,12 @@ export default function HomePage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) setNetwork(parseNetworkState(data));
+      })
+      .catch(() => undefined);
+    void fetch("/api/kendra/environment")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setEnvironment(parseEnvironment(data));
       })
       .catch(() => undefined);
     return () => {
@@ -538,6 +551,42 @@ export default function HomePage() {
     }
   };
 
+  /** Reconcile ("check again"), monsoon grace or default sweep on the active facility. */
+  const handleFacilityAction = async (action: "reconcile" | "grace" | "default") => {
+    if (isSweeping || executionStep > 0) return;
+    const facilityId = (isCustomActive ? customReceipt : liveReceipts[scenario])?.facilityId;
+    if (!facilityId) {
+      setToast("No facility yet — run a request first");
+      return;
+    }
+    setIsSweeping(true);
+    try {
+      const res = await fetch(`/api/kendra/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ facility_id: facilityId }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      if (!res.ok) {
+        const msg = typeof data?.error === "string" ? data.error : `HTTP ${res.status}`;
+        setToast(
+          res.status === 401
+            ? "Sign in to act on a facility"
+            : `${action === "grace" ? "Monsoon grace" : action === "default" ? "Default sweep" : "Check"} refused: ${msg}`,
+        );
+        return;
+      }
+      const ledger = await loadLedger(facilityId);
+      const durable = ledger ? asDurableState(ledger.status) : null;
+      if (ledger) patchReceiptByFacility(facilityId, { ledger, ...(durable ? { status: durable } : {}) });
+      setToast(`${facilityId}: ${ledger?.status ?? "updated"}`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setIsSweeping(false);
+    }
+  };
+
   const handleSubmitAppeal = async (payload: {
     facilityId: string;
     borrowerAgentId: string;
@@ -838,6 +887,8 @@ export default function HomePage() {
             isCustomActive={isCustomActive}
             appealsByFacility={appealsByFacility}
             network={network}
+            environment={environment}
+            onFacilityAction={handleFacilityAction}
             onSelectScenario={runChoreographedScenario}
             onReplayScenario={() => runChoreographedScenario(scenario)}
             onRunRepaySweep={handleRunRepaySweep}

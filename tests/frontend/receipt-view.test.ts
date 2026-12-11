@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parseExecutionResult, toLiveChainReceipt, withoutEvidence } from "@/lib/execution-result";
-import { buildSafetyGates, intentFields, parseNetworkState, railStatus, receiptStamp, requiredSigners } from "@/lib/receipt-view";
+import { buildSafetyGates, intentFields, parseEnvironment, parseNetworkState, railStatus, receiptStamp, requiredSigners } from "@/lib/receipt-view";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
@@ -76,6 +76,14 @@ describe("parseNetworkState / intentFields", () => {
   test("intent fields never invent a value", () => {
     expect(intentFields({ extracted_intent: { supplier_id: "MEGHNA-01", raw_ocr_text: "" } })).toEqual({
       borrowerAgentId: undefined, supplierName: "MEGHNA-01", rawOcrText: undefined, perceptionSource: undefined, blockReason: undefined,
+    });
+  });
+});
+
+describe("parseEnvironment", () => {
+  test("keeps reported modes and nulls anything missing or mistyped", () => {
+    expect(parseEnvironment({ production: false, chain_mode: "OFFLINE_SIMULATION", mfs_mode: 3 })).toEqual({
+      production: false, chainMode: "OFFLINE_SIMULATION", mfsMode: null, weatherAttestor: null, perception: null,
     });
   });
 });

@@ -165,6 +165,8 @@ export interface FacilityLedger {
   principal_bdt?: number;
   repayment_progress_pct?: number;
   yield_distributed_bdt?: number;
+  /** Epoch seconds after which an unpaid facility may be liquidated (server-computed, GET /ledger). */
+  matures_at?: number | null;
 }
 
 export interface ZeroTrustInterceptLog {

@@ -712,6 +712,15 @@ def build_execution_envelope(state: Dict[str, Any]) -> EscrowExecutionResult:
     )
 
 
+def facility_matures_at(ledger: Mapping[str, Any]) -> float:
+    """Epoch seconds after which an unpaid facility may be liquidated: settlement + tenor + ordinary grace,
+    plus the one-shot 14-day monsoon extension when it was used. The escrow re-checks this on-chain."""
+    grace_days = int((ledger.get("terms") or {}).get("grace_days", 3))
+    grace_days += 14 if ledger.get("status") == "GRACE_EXTENDED" else 0
+    started = float(ledger.get("created_at") or ledger["updated_at"])
+    return started + (int(ledger["tenor_days"]) + grace_days) * 86400
+
+
 class SyndicateFSMRunner:
     """Scenario runs, chain reconciliation, repayment settlement, and monsoon grace extension."""
 
@@ -913,9 +922,7 @@ class SyndicateFSMRunner:
                 f"FACILITY_NOT_DEFAULTABLE: Facility '{facility_id}' has status '{ledger['status']}'.",
                 code=f"FACILITY_NOT_DEFAULTABLE_{ledger['status']}",
             )
-        grace_days = int((ledger.get("terms") or {}).get("grace_days", 3))
-        grace_days += 14 if ledger["status"] == "GRACE_EXTENDED" else 0
-        matures_at = float(ledger.get("created_at") or ledger["updated_at"]) + (ledger["tenor_days"] + grace_days) * 86400
+        matures_at = facility_matures_at(ledger)
         if (time.time() if now is None else now) < matures_at:
             raise FacilityConflictError(
                 f"FACILITY_NOT_MATURED: Facility '{facility_id}' cannot default before {int(matures_at)}.",

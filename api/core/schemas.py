@@ -318,6 +318,11 @@ class FlashBailoutRequest(BaseModel):
     """
     facility_id: str = Field(..., min_length=4, description="Unique facility or invoice identifier")
     trigger_reason: str = Field(default="COVARIANT_MONSOON_SHOCK", max_length=120, description="Recorded reason")
+    use_sandbox_attestor: bool = Field(
+        default=False,
+        description="Non-production only: have the sandbox TEST issuer sign an attestation for this facility "
+                    "(labelled SANDBOX_TEST_ISSUER; not a rainfall reading). Ignored when weather_attestation is given.",
+    )
     weather_attestation: Optional[SignedDataAttestation] = Field(
         default=None, description="Signed weather attestation naming this facility; verified before any relayer call"
     )

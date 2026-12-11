@@ -18,8 +18,16 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
   await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible({ timeout: 30_000 });
 
   // 3. Submit custom valid Bangla restock request (25,000 BDT / 15 days)
+  await page.getByLabel("Custom Bangla or English loan request").fill("মেঘনা রাইস থেকে ২৫,০০০ টাকার চাল ১৫ দিনের জন্য নিব");
   await page.getByRole("button", { name: /Evaluate Live/i }).click();
   await expect(page.getByText(/MEGHNA-01/i).first()).toBeVisible({ timeout: 25_000 });
+  // Only the custom request's own numbers: 25,000 principal, 15-day tenor (never the 45,000 fixture).
+  await expect(page.getByText("৳25,000.00 (15d)")).toBeVisible({ timeout: 25_000 });
+
+  // Lifecycle card: maturity from the server, default refused before maturity, grace needs sign-in.
+  await expect(page.getByRole("button", { name: /Default sweep · not matured yet/i })).toBeDisabled();
+  await page.getByRole("button", { name: /Request monsoon grace/i }).click();
+  await expect(page.getByText(/Sign in to act on a facility/i)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(/MFS Credit Servicing Ledger/i)).toBeVisible({ timeout: 25_000 });
 
   // 4. Record 1 real daily bKash installment through HMAC-signed BFF -> SQLite ledger

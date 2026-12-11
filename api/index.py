@@ -44,6 +44,7 @@ from api.core.mfs_security import (
 )
 from api.core.persistence import (
     FacilityNotFoundError,
+    FacilityValidationError,
     PersistenceError,
     process_mfs_payment_atomic,
     create_or_update_appeal,
@@ -60,8 +61,9 @@ from api.core.zerotrust_guard import (
     get_supabase_client,
     is_production_runtime,
 )
-from api.agents.chain_gateway import select_chain_gateway
-from api.core.syndicate_fsm import SyndicateFSMRunner
+from api.agents.chain_gateway import OfflineSimulationGateway, select_chain_gateway
+from api.core.attestations import issue_sandbox_weather_attestation
+from api.core.syndicate_fsm import SyndicateFSMRunner, facility_matures_at
 from api.core.rate_limit import rate_limit
 from api.core.logging_mw import StructuredLoggingMiddleware
 
@@ -433,7 +435,8 @@ async def get_credit_ledger(
         row = get_facility_ledger(facility_id)
         if row is None:
             raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
-        return {"facility": row, "appeals": list_appeals(facility_id=facility_id)}
+        matures_at = facility_matures_at(row) if row.get("tenor_days") else None
+        return {"facility": {**row, "matures_at": matures_at}, "appeals": list_appeals(facility_id=facility_id)}
     return {"facilities": list_facility_ledgers(limit=25), "appeals": list_appeals(limit=25)}
 
 
@@ -553,12 +556,42 @@ async def execute_flash_bailout(
     The signed weather attestation is verified off-chain before the relayer call. Collateral stays locked.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    attestation = payload.weather_attestation
+    source = "CALLER_SUPPLIED"
+    if attestation is None and payload.use_sandbox_attestor:
+        attestation = issue_sandbox_weather_attestation(payload.facility_id)
+        source = "SANDBOX_TEST_ISSUER"
+        if attestation is None:
+            raise FacilityValidationError(
+                "SANDBOX_ATTESTOR_DISABLED_IN_PRODUCTION: no production weather oracle exists yet.",
+                code="SANDBOX_ATTESTOR_DISABLED_IN_PRODUCTION",
+            )
     result = runner.run_monsoon_grace(
         facility_id=payload.facility_id,
-        weather_attestation=payload.weather_attestation,
+        weather_attestation=attestation,
         reason=payload.trigger_reason,
     )
-    return result
+    return {**result, "attestation_source": source}
+
+
+@app.get("/api/kendra/environment", dependencies=[Depends(rate_limit("state", limit=60, per_seconds=60))])
+async def get_environment(
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """What this deployment really is, so every screen can label its evidence (useImplement.md §5.13).
+    Names and modes only: never a key, URL secret or address that is not public."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    offline = isinstance(runner.chain_gateway, OfflineSimulationGateway)
+    production = is_production_runtime()
+    return {
+        "production": production,
+        "chain_mode": "OFFLINE_SIMULATION" if offline else "AA_WORKER",
+        "mfs_mode": "MFS_SANDBOX" if mfs_provider.simulated else "MFS_LIVE",
+        "weather_attestor": "NONE" if production else "SANDBOX_TEST_ISSUER",
+        "perception": "GEMINI" if os.getenv("GEMINI_API_KEY", "").strip() else "RULE_BASED_BANGLA_PARSER",
+    }
 
 
 @app.get("/api/kendra/state", dependencies=[Depends(rate_limit("state", limit=60, per_seconds=60))])

@@ -26,6 +26,7 @@ import {
     receiptStamp,
     requiredSigners,
     DSCR_PASS,
+    type EnvironmentInfo,
     type NetworkState,
 } from "../lib/receipt-view";
 
@@ -41,6 +42,9 @@ interface CommandCenterScreenProps {
     appealsByFacility?: Record<string, LiveAppealResult>;
     /** Server-published APR, MDR and agent mandates (GET /api/kendra/state). */
     network?: NetworkState;
+    /** Deployment modes (GET /api/kendra/environment) shown as a ribbon. */
+    environment?: EnvironmentInfo;
+    onFacilityAction?: (action: "reconcile" | "grace" | "default") => void;
     onSelectScenario: (scenario: ScenarioId) => void;
     onReplayScenario: () => void;
     onRunRepaySweep: () => void;
@@ -83,6 +87,8 @@ export function CommandCenterScreen({
     isCustomActive = false,
     appealsByFacility = {},
     network,
+    environment,
+    onFacilityAction,
     onSelectScenario,
     onReplayScenario,
     onRunRepaySweep,
@@ -385,6 +391,13 @@ export function CommandCenterScreen({
         <main className="kf-page" aria-label="Live protocol command center">
             {/* Top Scenario & Reconciled Deal Command Deck */}
             <section className="kf-command-deck">
+                {environment?.chainMode && (
+                    <p className="kf-custom-note" data-testid="environment-ribbon" aria-label="Deployment modes">
+                        {isBn ? "পরিবেশ" : "Environment"}: {environment.production ? "PRODUCTION" : "SANDBOX"} · {isBn ? "চেইন" : "chain"}{" "}
+                        {environment.chainMode} · {environment.mfsMode ?? "MFS ?"} · {isBn ? "আবহাওয়া" : "weather"}{" "}
+                        {environment.weatherAttestor ?? "?"} · {isBn ? "উপলব্ধি" : "perception"} {environment.perception ?? "?"}
+                    </p>
+                )}
                 <div className="kf-deck-top">
                     <div className="kf-scenario-tabs" role="group" aria-label="Select protocol scenario">
                         {(["valid", "blocked", "wash"] as ScenarioId[]).map((id) => {
@@ -1486,6 +1499,70 @@ export function CommandCenterScreen({
                                 </div>
                             </dl>
                         </div>
+                    )}
+
+                    {/* Facility lifecycle: pending chain check, monsoon grace, maturity and default */}
+                    {onFacilityAction && currentReceipt && activeFacilityId && (
+                        (() => {
+                            const st = currentReceipt.status;
+                            const pending = st === "CHAIN_SETTLEMENT_PENDING";
+                            const live = st === "ACTIVE" || st === "GRACE_EXTENDED";
+                            if (!pending && !live) return null;
+                            const maturesAt = activeLedger?.matures_at ?? null;
+                            const matured = maturesAt !== null && Date.now() / 1000 >= maturesAt;
+                            const busy = isExecuting || isSweeping;
+                            return (
+                                <div className="kf-custom-composer" aria-label="Facility lifecycle actions">
+                                    <div className="kf-custom-top">
+                                        <span className="kf-meta-label">{isBn ? "ঋণের অবস্থা ও পদক্ষেপ" : "Facility lifecycle"}</span>
+                                        <span className="kf-badge kf-badge--neutral kf-tabular">{st}</span>
+                                    </div>
+                                    {pending && (
+                                        <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={busy}
+                                            onClick={() => onFacilityAction("reconcile")}>
+                                            <Icon name="refresh" size={14} />
+                                            <span>{isBn ? "লেনদেন নিশ্চিত হচ্ছে · আবার দেখুন" : "Confirming on chain · Check again"}</span>
+                                        </button>
+                                    )}
+                                    {live && (
+                                        <dl className="kf-kv-list">
+                                            <div>
+                                                <dt>{isBn ? "মেয়াদ + গ্রেস শেষ" : "Matures (tenor + grace)"}</dt>
+                                                <dd className="kf-tabular">
+                                                    {maturesAt === null ? NOT_PRODUCED : new Date(maturesAt * 1000).toLocaleString(isBn ? "bn-BD" : "en-GB")}
+                                                </dd>
+                                            </div>
+                                        </dl>
+                                    )}
+                                    {st === "ACTIVE" && (
+                                        <>
+                                            <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={busy}
+                                                onClick={() => onFacilityAction("grace")}>
+                                                <Icon name="cloudRain" size={14} />
+                                                <span>{isBn ? "বর্ষা গ্রেস (+১৪ দিন) অনুরোধ করুন" : "Request monsoon grace (+14 days)"}</span>
+                                            </button>
+                                            <p className="kf-custom-note">
+                                                {isBn
+                                                    ? "স্যান্ডবক্স টেস্ট সত্যায়নকারী · এটি বৃষ্টির প্রকৃত পরিমাপ নয় · জামানত লকই থাকবে, কোনো অর্থ প্রদান নয়"
+                                                    : "Sandbox test attestor · not a real rainfall reading · collateral stays locked, no payout"}
+                                            </p>
+                                        </>
+                                    )}
+                                    {live && (
+                                        <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={busy || !matured}
+                                            onClick={() => onFacilityAction("default")}
+                                            title={matured ? undefined : isBn ? "মেয়াদ শেষ হওয়ার আগে খেলাপ করা যায় না" : "Cannot default before maturity"}>
+                                            <Icon name="shieldAlert" size={14} />
+                                            <span>
+                                                {matured
+                                                    ? isBn ? "খেলাপ সুইপ চালান" : "Run default sweep"
+                                                    : isBn ? "খেলাপ সুইপ · মেয়াদ শেষ হয়নি" : "Default sweep · not matured yet"}
+                                            </span>
+                                        </button>
+                                    )}
+                                </div>
+                            );
+                        })()
                     )}
 
                     {/* Appeal Governance Policy Proof Card when Held/Blocked */}

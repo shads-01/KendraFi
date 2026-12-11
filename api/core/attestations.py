@@ -15,7 +15,7 @@ import hmac
 import json
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -118,6 +118,34 @@ def verify_monsoon_attestation(attestation: SignedDataAttestation, facility_id: 
     if is_production_runtime():
         return False
     return verify_attestation(attestation, "TEST_WEATHER_ATTESTATION", facility_id)
+
+
+SANDBOX_WEATHER_TTL_SEC = 15 * 60
+
+
+def issue_sandbox_weather_attestation(facility_id: str) -> Optional[SignedDataAttestation]:
+    """
+    Sandbox-only weather attestation naming one facility, signed with the public TEST issuer key.
+
+    It is labelled SANDBOX_TEST_ISSUER wherever it is shown: it is NOT a rainfall reading. Production
+    returns None (the key is public, so such an attestation proves nothing there).
+    """
+    from api.core.zerotrust_guard import is_production_runtime
+
+    if is_production_runtime():
+        return None
+    now = int(time.time())
+    payload = {"facility_id": facility_id, "source": "SANDBOX_TEST_ISSUER", "issued_at": now}
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return sign_attestation(
+        attestation_id=f"ATT-WEATHER-SANDBOX-{facility_id}-{now}",
+        subject_id=facility_id,
+        kind="TEST_WEATHER_ATTESTATION",
+        payload_hash="0x" + hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        issuer=KIND_ISSUER["TEST_WEATHER_ATTESTATION"],
+        issued_at=now,
+        expires_at=now + SANDBOX_WEATHER_TTL_SEC,
+    )
 
 
 def load_test_weather_attestation() -> SignedDataAttestation:

@@ -124,13 +124,14 @@ export function AccountMenu({ lang }: { lang: UiLang }) {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // Re-read on every open so the menu never shows a stale account (e.g. after a re-link or approval).
   useEffect(() => {
     if (!email) return setProfile(null);
-    fetch("/api/shop/profile")
+    fetch("/api/shop/profile", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((body) => setProfile(body))
       .catch(() => setProfile(null));
-  }, [email]);
+  }, [email, open]);
 
   if (!email) {
     return (

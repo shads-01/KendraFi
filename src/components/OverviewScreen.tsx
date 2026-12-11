@@ -339,7 +339,7 @@ export function OverviewScreen({
                 </div>
 
                 <div className="text-[13px] font-medium opacity-80 kf-num">
-                  Loan #2026-001 · {preview.merchant.name} (
+                  {isBn ? "উদাহরণ · ডেমো তথ্য" : "Example · demo data"} · Loan #2026-001 · {preview.merchant.name} (
                   <span className="kf-bn">{preview.merchant.nameBn}</span>) →{" "}
                   {preview.merchant.invoice.supplier.split(" (")[0]}
                 </div>

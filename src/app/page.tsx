@@ -31,6 +31,7 @@ import {
 import { chainModeLabel, statusText } from "@/components/ScenarioStatus";
 import { DURABLE_STATES, type DurableState, type FacilityLedger } from "@/types";
 import AuthNav from "@/components/AuthNav";
+import { getAuthBrowserClient } from "@/lib/supabase-auth-browser";
 import { SigningMark } from "@/components/SigningMark";
 import SmoothScroll from "@/components/SmoothScroll";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
@@ -193,6 +194,15 @@ export default function HomePage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A signed-in shop owner came to borrow: open the Workspace, not the explainer.
+  useEffect(() => {
+    getAuthBrowserClient()
+      .auth.getSession()
+      .then(({ data }) => {
+        if (data.session) setView((v) => (v === "overview" ? "command" : v));
+      });
   }, []);
 
   const persistFacility = (receipt: LiveChainReceipt, isCustom: boolean) => {

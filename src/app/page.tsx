@@ -6,7 +6,6 @@ import { CommandCenterScreen } from "@/components/CommandCenterScreen";
 import { Icon } from "@/components/Icons";
 import { OverviewScreen } from "@/components/OverviewScreen";
 import {
-  SCENARIOS,
   type CustomLoanPayload,
   type LiveAppealResult,
   type LiveChainReceipt,
@@ -16,10 +15,12 @@ import {
   type ViewId,
 } from "@/data/kendraData";
 import {
-  NOT_PRODUCED,
   parseExecutionResult,
   toLiveChainReceipt,
+  withoutEvidence,
 } from "@/lib/execution-result";
+import { intentFields, parseNetworkState, type NetworkState } from "@/lib/receipt-view";
+import { chainModeLabel, statusText } from "@/components/ScenarioStatus";
 import { DURABLE_STATES, type DurableState, type FacilityLedger } from "@/types";
 import AuthNav from "@/components/AuthNav";
 import { SigningMark } from "@/components/SigningMark";
@@ -49,31 +50,6 @@ interface LastFacility {
  * (network failure or an unparsable payload). It records the error and claims
  * no chain, proof, or approval state.
  */
-const withoutEvidence = (message: string): LiveChainReceipt => ({
-  facilityId: "",
-  status: "INSUFFICIENT_EVIDENCE",
-  fsmTrace: [],
-  principalBdt: 0,
-  grossRepaymentBdt: 0,
-  netSupplierPayoutBdt: 0,
-  capitalStackBdt: 0,
-  dscr: null,
-  riskReport: null,
-  zkProof: null,
-  cnpLog: [],
-  peerVotes: [],
-  signers: [],
-  txMode: NOT_PRODUCED,
-  txStatus: NOT_PRODUCED,
-  txHash: null,
-  explorerUrl: null,
-  simulationId: null,
-  chainError: message,
-  ledger: null,
-  interceptLogs: [],
-  error: message,
-});
-
 const asDurableState = (value: unknown): DurableState | null =>
   typeof value === "string" && (DURABLE_STATES as readonly string[]).includes(value)
     ? (value as DurableState)
@@ -107,22 +83,27 @@ export default function HomePage() {
   const [customReceipt, setCustomReceipt] = useState<LiveChainReceipt | undefined>(undefined);
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
-  const timersRef = useRef<number[]>([]);
+  const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
-
-  const clearTimers = () => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-  };
-
-  useEffect(() => {
-    return () => clearTimers();
-  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  // Network parameters (APR, MDR, agent mandates) come from the server, never from constants.
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/kendra/state")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setNetwork(parseNetworkState(data));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleLanguageChange = (next: UiLang) => {
     if (next === lang) return;
@@ -236,7 +217,6 @@ export default function HomePage() {
   };
 
   const runChoreographedScenario = async (target: ScenarioId) => {
-    clearTimers();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -261,24 +241,8 @@ export default function HomePage() {
       wash: "SCENARIO_C_SYBIL_WASH",
     };
 
-    // Start stage progression cleanly while waiting for backend + Base Sepolia RPC
+    // Busy flag only: the rail shows real stages once the server's evidence lands.
     setExecutionStep(1);
-    const maxStage = target === "blocked" ? 2 : 4;
-    for (let step = 2; step <= maxStage; step += 1) {
-      const id = window.setTimeout(
-        () => {
-          if (seq !== requestSeqRef.current) return;
-          setExecutionStep((prev) => (prev > 0 ? step : prev));
-        },
-        (step - 1) * 320,
-      );
-      timersRef.current.push(id);
-    }
-
-    const minAnimDelay = new Promise<void>((resolve) => {
-      const id = window.setTimeout(resolve, maxStage * 320 + 120);
-      timersRef.current.push(id);
-    });
 
     let receipt: LiveChainReceipt | null = null;
     try {
@@ -297,7 +261,7 @@ export default function HomePage() {
         receipt = withoutEvidence(errMsg);
       } else {
         try {
-          receipt = toLiveChainReceipt(parseExecutionResult(data));
+          receipt = { ...toLiveChainReceipt(parseExecutionResult(data)), ...intentFields(data) };
         } catch (error) {
           receipt = withoutEvidence(
             error instanceof Error ? error.message : "Unreadable execution result",
@@ -311,7 +275,6 @@ export default function HomePage() {
       );
     }
 
-    await minAnimDelay;
     if (seq !== requestSeqRef.current) return;
     if (receipt) {
       const finalized = receipt;
@@ -322,14 +285,13 @@ export default function HomePage() {
           ? `No execution evidence: ${finalized.error ?? "unreadable response"}`
           : finalized.error
             ? `Execution failed: ${finalized.error}`
-            : SCENARIOS[target].outcomeHeadline,
+            : `${finalized.facilityId}: ${statusText(finalized, lang)}`,
       );
     }
     setExecutionStep(0);
   };
 
   const runCustomLiveRequest = async (input: CustomLoanPayload) => {
-    clearTimers();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -344,21 +306,6 @@ export default function HomePage() {
     setMobileMenuOpen(false);
 
     setExecutionStep(1);
-    for (let step = 2; step <= 4; step += 1) {
-      const id = window.setTimeout(
-        () => {
-          if (seq !== requestSeqRef.current) return;
-          setExecutionStep((prev) => (prev > 0 ? step : prev));
-        },
-        (step - 1) * 280,
-      );
-      timersRef.current.push(id);
-    }
-
-    const minAnimDelay = new Promise<void>((resolve) => {
-      const id = window.setTimeout(resolve, 4 * 280 + 100);
-      timersRef.current.push(id);
-    });
 
     let receipt: LiveChainReceipt;
     try {
@@ -368,7 +315,7 @@ export default function HomePage() {
         body: JSON.stringify({
           scenario: "CUSTOM_LIVE",
           custom_text: input.customText,
-          borrower_agent_id: input.borrowerAgentId || "AGT-01",
+          borrower_agent_id: input.borrowerAgentId,
           ...(input.supplierId ? { supplier_id: input.supplierId } : {}),
           ...(typeof input.amountBdt === "number" && input.amountBdt > 0
             ? { amount_bdt: input.amountBdt }
@@ -387,19 +334,14 @@ export default function HomePage() {
           `HTTP ${res.status} calling /api/kendra/execute`;
         receipt = { ...withoutEvidence(errMsg), isCustomLive: true, customText: input.customText };
       } else {
-        const intent = (data.extracted_intent || {}) as Record<string, unknown>;
         try {
+          const fields = intentFields(data);
           receipt = {
             ...toLiveChainReceipt(parseExecutionResult(data)),
+            ...fields,
             isCustomLive: true,
             customText: input.customText,
-            borrowerAgentId: input.borrowerAgentId || "AGT-01",
-            supplierName:
-              typeof intent.supplier_id === "string" ? intent.supplier_id : undefined,
-            rawOcrText:
-              typeof intent.raw_ocr_text === "string" ? intent.raw_ocr_text : input.customText,
-            perceptionSource:
-              typeof data.perception_source === "string" ? data.perception_source : undefined,
+            borrowerAgentId: fields.borrowerAgentId ?? input.borrowerAgentId,
           };
         } catch (error) {
           receipt = {
@@ -422,7 +364,6 @@ export default function HomePage() {
       };
     }
 
-    await minAnimDelay;
     if (seq !== requestSeqRef.current) return;
     setCustomReceipt(receipt);
     persistFacility(receipt, true);
@@ -543,13 +484,17 @@ export default function HomePage() {
     amountBdt: number,
   ) => {
     if (isSweeping || executionStep > 0) return;
-    setIsSweeping(true);
     const activeTarget = isCustomActive ? customReceipt : liveReceipts[scenario];
     const facilityId = activeTarget?.facilityId;
-    if (!facilityId) {
+    const borrowerAgentId =
+      activeTarget?.borrowerAgentId ??
+      activeTarget?.ledger?.borrower_agent_id ??
+      activeTarget?.riskReport?.borrower_id;
+    if (!facilityId || !borrowerAgentId) {
       setToast("No facility to service — run an execution first");
       return;
     }
+    setIsSweeping(true);
     const txRef = `${provider}-${Date.now().toString(36).toUpperCase()}`;
 
     try {
@@ -560,13 +505,8 @@ export default function HomePage() {
           provider,
           provider_tx_id: txRef,
           facility_id: facilityId,
-          borrower_agent_id:
-            activeTarget?.borrowerAgentId ??
-            activeTarget?.ledger?.borrower_agent_id ??
-            activeTarget?.riskReport?.borrower_id ??
-            "AGT-01",
+          borrower_agent_id: borrowerAgentId,
           amount_bdt: amountBdt,
-          msisdn_masked: "017XX-XXX890",
         }),
       });
       const data = await res.json().catch(() => null);
@@ -652,7 +592,7 @@ export default function HomePage() {
   const handleEndorseAppeal = async (payload: {
     appealId: string;
     facilityId: string;
-    guarantorAgentId: "AGT-04" | "AGT-02" | "AGT-03";
+    guarantorAgentId: string;
     decision?: "ENDORSE" | "REJECT";
   }) => {
     try {
@@ -692,21 +632,25 @@ export default function HomePage() {
     }
   };
 
-  const currentScenario = SCENARIOS[scenario];
+  const activeReceipt = isCustomActive ? customReceipt : liveReceipts[scenario];
+  const activeTone = !activeReceipt
+    ? "neutral"
+    : ["ACTIVE", "REPAID", "OFFCHAIN_PAID"].includes(activeReceipt.status) &&
+        activeReceipt.txMode !== "ONCHAIN_ERROR"
+      ? "valid"
+      : "danger";
   const headerStatusLabel =
-    executionStep === 1
-      ? "1 · Reading request"
-      : executionStep === 2
-        ? "2 · Checking cash flow"
-        : executionStep === 3
-          ? "3 · Confirming backers"
-          : executionStep === 4
-            ? "4 · Paying supplier"
-            : scenario === "valid"
-              ? "Approved · 4 of 5 signed"
-              : scenario === "blocked"
-                ? "Blocked · Unregistered seller"
-                : "Held · circular transfers";
+    executionStep > 0
+      ? lang === "bn"
+        ? "যাচাই চলছে…"
+        : "Running checks…"
+      : activeReceipt
+        ? statusText(activeReceipt, lang)
+        : lang === "bn"
+          ? "কোনো অনুরোধ চালানো হয়নি"
+          : "No request run yet";
+  const activeMode = activeReceipt?.txMode;
+  const isLiveChain = activeMode === "LIVE_RPC_BROADCAST" || activeMode === "LIVE_AA_USEROP";
 
   return (
     <div className="kf-shell" data-lang-switching={langSwitching ? "true" : "false"}>
@@ -728,7 +672,7 @@ export default function HomePage() {
               <span className="kf-brand-mark" aria-hidden="true">
                 <SigningMark
                   variant="seal"
-                  signed={scenario === "blocked" ? 0 : 4}
+                  signed={activeReceipt?.signers.length ?? 0}
                   size={28}
                   label="KendraFi Seal Mark"
                 />
@@ -816,12 +760,12 @@ export default function HomePage() {
 
             <button
               type="button"
-              className={`kf-fsm-pill is-${currentScenario.tone} ${executionStep > 0 ? "is-running" : ""
+              className={`kf-fsm-pill is-${activeTone} ${executionStep > 0 ? "is-running" : ""
                 }`}
               onClick={() => handleNavigate("command")}
               title="Open loan workspace"
             >
-              <span className={`kf-dot kf-dot--${currentScenario.tone}`} />
+              <span className={`kf-dot kf-dot--${activeTone}`} />
               <span className="kf-fsm-single kf-tabular">{headerStatusLabel}</span>
             </button>
 
@@ -844,24 +788,18 @@ export default function HomePage() {
                   )}
                 </span>
               </button>
-            ) : (() => {
-              const activeMode = isCustomActive
-                ? customReceipt?.txMode
-                : liveReceipts[scenario]?.txMode;
-              const isLiveRpc = activeMode === "LIVE_RPC_BROADCAST";
-              return (
-                <span className="kf-net-badge">
-                  <span className={`kf-dot ${isLiveRpc ? "kf-dot--valid" : "kf-dot--warn"}`} />
-                  <span>
-                    {isLiveRpc
-                      ? "LIVE TESTNET"
-                      : lang === "bn"
-                        ? "অফলাইন সিমুলেশন"
-                        : "Offline Simulation"}
-                  </span>
+            ) : (
+              <span className="kf-net-badge">
+                <span className={`kf-dot ${isLiveChain ? "kf-dot--valid" : "kf-dot--warn"}`} />
+                <span>
+                  {activeMode
+                    ? chainModeLabel(activeMode)
+                    : lang === "bn"
+                      ? "চেইন মোড: এখনো চালানো হয়নি"
+                      : "Chain mode: not run yet"}
                 </span>
-              );
-            })()}
+              </span>
+            )}
 
             {/* Subtle, aligned account status */}
             <AuthNav />
@@ -899,6 +837,7 @@ export default function HomePage() {
             customReceipt={customReceipt}
             isCustomActive={isCustomActive}
             appealsByFacility={appealsByFacility}
+            network={network}
             onSelectScenario={runChoreographedScenario}
             onReplayScenario={() => runChoreographedScenario(scenario)}
             onRunRepaySweep={handleRunRepaySweep}
@@ -925,12 +864,15 @@ export default function HomePage() {
             </span>
           </span>
           <span className="kf-tabular">
-            {(isCustomActive ? customReceipt?.txMode : liveReceipts[scenario]?.txMode) ===
-              "LIVE_RPC_BROADCAST"
-              ? "12.50% APR · 1.68× cash-flow ratio · Base Sepolia Live"
-              : lang === "bn"
-                ? "১২.৫০% APR · ১.৬৮× ক্যাশ-ফ্লো অনুপাত · PyEVM সিমুলেশন"
-                : "12.50% APR · 1.68× cash-flow ratio · PyEVM Offline Simulation"}
+            {[
+              network.aprPct !== null ? `${network.aprPct.toFixed(2)}% APR` : null,
+              typeof activeReceipt?.dscr === "number"
+                ? `${activeReceipt.dscr.toFixed(2)}× ${lang === "bn" ? "ক্যাশ-ফ্লো অনুপাত" : "cash-flow ratio"}`
+                : null,
+              activeMode ? chainModeLabel(activeMode) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </div>
       </footer>

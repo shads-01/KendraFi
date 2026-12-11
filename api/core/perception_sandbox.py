@@ -498,16 +498,23 @@ class PerceptionFirewall:
         intent_or_dict: Union[str, ExtractedInvoiceIntent, Dict[str, Any]],
         raw_payload: Optional[str] = None
     ) -> Tuple[bool, Optional[str], Optional[ZeroTrustInterceptLog]]:
+        passed, primary_reason, logs = PerceptionFirewall.screen_all(intent_or_dict, raw_payload)
+        return passed, primary_reason, (logs[0] if logs else None)
+
+    @staticmethod
+    def screen_all(
+        intent_or_dict: Union[str, ExtractedInvoiceIntent, Dict[str, Any]],
+        raw_payload: Optional[str] = None
+    ) -> Tuple[bool, Optional[str], List[ZeroTrustInterceptLog]]:
+        """Like screen_and_protect, but keeps one log per parallel violation (CONTEXT §7.7)."""
         is_clean, violations = run_tier0_and_x402_firewall(intent_or_dict, raw_payload)
-        if not is_clean:
-            payload_dict = (
-                intent_or_dict.model_dump()
-                if hasattr(intent_or_dict, "model_dump")
-                else (dict(intent_or_dict) if isinstance(intent_or_dict, dict) else {"raw": str(intent_or_dict)})
-            )
-            logs = create_zero_trust_intercept_logs(violations, payload_dict)
-            primary_reason = violations[0] if violations else "ADVERSARIAL_INTERCEPT"
-            primary_log = logs[0] if logs else None
-            return False, primary_reason, primary_log
-        return True, None, None
+        if is_clean:
+            return True, None, []
+        payload_dict = (
+            intent_or_dict.model_dump()
+            if hasattr(intent_or_dict, "model_dump")
+            else (dict(intent_or_dict) if isinstance(intent_or_dict, dict) else {"raw": str(intent_or_dict)})
+        )
+        logs = create_zero_trust_intercept_logs(violations, payload_dict)
+        return False, (violations[0] if violations else "ADVERSARIAL_INTERCEPT"), logs
 

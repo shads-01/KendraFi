@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { asNewVisitor } from "./visitor";
 
-test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + 2-of-3 Endorse", async ({
+test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + guarantor-only endorsement", async ({
   page,
 }) => {
   await asNewVisitor(page);
@@ -31,14 +31,17 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
   await page.getByRole("button", { name: /Over-Limit ৳250k/i }).click();
   await expect(page.getByText(/Peer Second-Look Available/i)).toBeVisible({ timeout: 25_000 });
 
+  await page.getByLabel("Appeal explanation in Bangla or English").fill("Eid restock demand; newer khata available");
   await page.getByRole("button", { name: /Submit Appeal for Peer Review/i }).click();
   await expect(page.getByText("PENDING_PEER_REVIEW", { exact: true })).toBeVisible({ timeout: 15_000 });
 
-  // First peer guarantor endorsement (AGT-04) -> stays PENDING_PEER_REVIEW
-  await page.getByRole("button", { name: /AGT-04 Nasrin Endorse/i }).click();
-  await expect(page.getByText(/1\/2 peer guarantors/i)).toBeVisible({ timeout: 15_000 });
+  // G10: the borrower sees only the tally and can never endorse on a guarantor's behalf.
+  await expect(page.getByRole("button", { name: /Endorse/i })).toHaveCount(0);
+  await expect(page.getByText(/sign in with an account whose organization owns a guarantor shop/i)).toBeVisible();
 
-  // Second distinct peer guarantor endorsement (AGT-02) -> flips to PEER_SECOND_LOOK_APPROVED
-  await page.getByRole("button", { name: /AGT-02 Fatema Endorse/i }).click();
-  await expect(page.getByText("PEER_SECOND_LOOK_APPROVED", { exact: true })).toBeVisible({ timeout: 15_000 });
+  // The endorse API itself refuses an anonymous vote (2-of-3 approval is covered by pytest).
+  const anon = await page.request.post("/api/kendra/appeal/endorse", {
+    data: { appeal_id: "APL-ANY", guarantor_agent_id: "AGT-04", decision: "ENDORSE" },
+  });
+  expect(anon.status()).toBe(401);
 });

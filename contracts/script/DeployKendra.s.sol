@@ -68,9 +68,8 @@ contract DeployKendraScript {
             escrow.registerAgentSessionSigner(address(acc04), agt04Signer);
         }
 
-        // 5. Mint & Approve Capital Pool + Fund On-Chain Bailout Reserve + Deposit Real Peer Collateral
+        // 5. Approve the escrow and deposit real peer collateral (the bailout reserve was retired, ADR-0006)
         bdtc.approve(address(escrow), type(uint256).max);
-        escrow.fundBailoutReserve(150_000 ether);
 
         // Seed guarantor collateral vaults so multiple sequential live facilities are 100% token-backed on-chain
         if (agt04Signer != deployer) {

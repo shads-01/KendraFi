@@ -352,7 +352,7 @@ class MFSWebhookRequest(BaseModel):
     facility_id: str = Field(..., min_length=4, description="Target KendraFi on-chain invoice/facility ID")
     borrower_agent_id: str = Field(default="AGT-01", pattern=AGENT_ID_REGEX)
     amount_bdt: float = Field(..., gt=0.0, le=500000.0)
-    msisdn_masked: str = Field(default="017XX-XXX890", max_length=32)
+    msisdn_masked: Optional[str] = Field(default=None, max_length=32, description="Masked wallet number from the linked MFS agreement; absent when none is linked")
 
 
 class MerchantAppealRequest(BaseModel):

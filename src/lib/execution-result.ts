@@ -466,6 +466,8 @@ export interface LiveChainReceipt {
   perceptionSource?: string;
   /** Block reason when the run was stopped; absent when nothing was intercepted. */
   interceptReason?: string;
+  /** The server's block code for a stopped run (result-level `error`, e.g. TIER2_INSUFFICIENT_DSCR). */
+  blockReason?: string;
   mdrFeeBdt?: number;
   error?: string;
   repayReceipt?: RepayReceipt;
@@ -542,3 +544,29 @@ export const hasVerifiedProof = (receipt: LiveChainReceipt | undefined): boolean
       receipt.zkProof.bit_range_proofs.length > 0 &&
       receipt.zkProof.dscr_verified_ge_125,
   );
+
+/** A receipt that carries no execution evidence, only the error that explains why. */
+export const withoutEvidence = (message: string): LiveChainReceipt => ({
+  facilityId: "",
+  status: "INSUFFICIENT_EVIDENCE",
+  fsmTrace: [],
+  principalBdt: 0,
+  grossRepaymentBdt: 0,
+  netSupplierPayoutBdt: 0,
+  capitalStackBdt: 0,
+  dscr: null,
+  riskReport: null,
+  zkProof: null,
+  cnpLog: [],
+  peerVotes: [],
+  signers: [],
+  txMode: NOT_PRODUCED,
+  txStatus: NOT_PRODUCED,
+  txHash: null,
+  explorerUrl: null,
+  simulationId: null,
+  chainError: message,
+  ledger: null,
+  interceptLogs: [],
+  error: message,
+});

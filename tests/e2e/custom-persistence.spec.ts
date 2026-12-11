@@ -123,6 +123,7 @@ test("scenario B appeal uses AGT-05", async ({ page }) => {
 
   await openWorkspace(page);
   await page.getByRole("button", { name: /Tampered Invoice/i }).click();
+  await page.getByLabel("Appeal explanation in Bangla or English").fill("Sohel asks neighbors for a second look");
   await page.getByRole("button", { name: /Submit Appeal for Peer Review/i }).click();
 
   await expect.poll(() => appealBody?.borrower_agent_id).toBe("AGT-05");

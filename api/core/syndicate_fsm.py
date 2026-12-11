@@ -102,6 +102,7 @@ class SyndicateFSMGraphState(TypedDict, total=False):
     tx_result: Optional[Dict[str, Any]]
     ledger: Optional[Dict[str, Any]]
     intercept_log: Optional[Dict[str, Any]]
+    intercept_logs: List[Dict[str, Any]]
     bailout_result: Optional[Dict[str, Any]]
     repayment_sweep: Optional[Dict[str, Any]]
     error: Optional[str]
@@ -202,12 +203,13 @@ def node_intent_perception(state: SyndicateFSMGraphState) -> SyndicateFSMGraphSt
 
     # 2. Parallel Perception Firewall Screening (always checks original raw text if custom)
     firewall = PerceptionFirewall()
-    passed, error_code, log = firewall.screen_and_protect(extracted_intent, raw_payload=raw_input_for_firewall)
+    passed, error_code, logs = firewall.screen_all(extracted_intent, raw_payload=raw_input_for_firewall)
 
     if not passed:
         state["status"] = "BLOCKED_ADVERSARIAL"
         state["error"] = error_code
-        state["intercept_log"] = log.model_dump() if log else None
+        state["intercept_logs"] = [log.model_dump() for log in logs]
+        state["intercept_log"] = state["intercept_logs"][0] if logs else None
         return state
 
     state["status"] = "PERCEPTION_PASSED"
@@ -705,7 +707,8 @@ def build_execution_envelope(state: Dict[str, Any]) -> EscrowExecutionResult:
         capital_stack_bdt=float(_money(principal) + _money(gross)) if created else 0.0,
         tx_result=state.get("tx_result"),
         ledger=state.get("ledger"),
-        intercept_logs=[state["intercept_log"]] if state.get("intercept_log") else [],
+        intercept_logs=state.get("intercept_logs")
+        or ([state["intercept_log"]] if state.get("intercept_log") else []),
     )
 
 

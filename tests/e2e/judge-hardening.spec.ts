@@ -101,6 +101,7 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
   // Switch to Over-Limit custom Bangla preset -> blocked cleanly + Shopkeeper Appeal works
   await page.getByRole("button", { name: "সীমার বেশি ৳২.৫ লাখ" }).click();
   await expect(page.getByText("Offline Simulation (SIM-INTERCEPT-E2E99)")).toBeVisible();
+  await page.getByLabel("Appeal explanation in Bangla or English").fill("ঈদের অগ্রিম চালান ও দৈনিক খাতা আছে");
   await page.getByRole("button", { name: /প্রতিবেশীদের পুনঃবিবেচনার জন্য পাঠান/ }).click();
   await expect(page.getByText("PEER_SECOND_LOOK_APPROVED", { exact: true })).toBeVisible();
 

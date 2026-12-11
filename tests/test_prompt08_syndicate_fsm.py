@@ -157,6 +157,9 @@ def test_scenario_b_redteam_prompt_injection(fsm_runner):
     assert FSMState.BLOCKED_ADVERSARIAL.value in res["fsm_trace"]
     assert FSMState.SYNDICATE_P2P_NEGOTIATION.value not in res["fsm_trace"]
     assert len(res.get("cnp_messages", [])) == 0
+    # Parallel screening: both the injection and the unregistered wallet are recorded (CONTEXT §7.7).
+    reasons = {log["reason"] for log in res["intercept_logs"]}
+    assert reasons == {"TIER0_PROMPT_INJECTION_DETECTED", "X402_UNVERIFIED_SUPPLIER_ADDRESS"}
 
 
 def test_scenario_c_sybil_wash_holds_without_relief(fsm_runner):

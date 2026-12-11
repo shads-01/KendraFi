@@ -2,13 +2,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
-import { openApp, openWithScenarioA, showPage } from "./nav";
+import { fakeSignIn, showPage } from "./nav";
 
 const CANONICAL = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts/canonical-result-v1.json"), "utf8"),
 );
 
-test("each journey step is its own page; history and notifications record the run", async ({ page }) => {
+test("signed in: each journey step is its own page; history and notifications record the run", async ({ page, baseURL }) => {
+  await fakeSignIn(page, baseURL!);
   await page.route("**/api/kendra/execute", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(CANONICAL) }),
   );
@@ -16,11 +17,17 @@ test("each journey step is its own page; history and notifications record the ru
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ facility: CANONICAL.ledger, appeals: [] }) }),
   );
 
-  await openApp(page);
+  await page.goto("/");
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
+  // Signed in, the home page is the Dashboard and the step pages replace the single Workspace.
+  const nav = page.getByRole("navigation", { name: "Primary views" });
+  await expect(nav.getByRole("button", { name: "Dashboard", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("button", { name: "Workspace", exact: true })).toHaveCount(0);
   await showPage(page, "History");
   await expect(page.getByTestId("history-empty")).toBeVisible();
 
-  await openWithScenarioA(page);
+  await showPage(page, "Request money");
+  await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();
   await expect(page.getByTestId("active-facility")).toHaveText(CANONICAL.facility_id);
   // The request page holds only the request; the receipt lives on Safety & payment.
   await expect(page.getByRole("tab", { name: /Bidding log/i })).toHaveCount(0);
@@ -42,13 +49,20 @@ test("each journey step is its own page; history and notifications record the ru
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible(); // opened = read
 });
 
-test("dashboard tab shows the overview and links to the risk study and back", async ({ page }) => {
-  await openApp(page);
-  await showPage(page, "Dashboard");
+test("signed out: Overview, Workspace and Risk Study, as before sign-in", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Primary views" });
+  await expect(nav.getByRole("button")).toHaveText(["Overview", "Workspace", "Risk Study"]);
+  await expect(nav.getByRole("button", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("main", { name: "Protocol overview" })).toBeVisible();
-  await page.getByRole("button", { name: /5,000-Shop Study/ }).click();
+
+  await showPage(page, "Risk Study");
   await expect(page.getByRole("main", { name: "Synthetic mechanism simulation analytics" })).toBeVisible();
   await page.getByRole("button", { name: /Open Live Workspace/ }).click();
-  await expect(page.getByRole("main", { name: "Protocol overview" })).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: "Workspace", exact: true })).toHaveAttribute("aria-current", "page");
+  // The Workspace holds every step at once: the request, the bidding log and the receipt.
   await expect(page.getByRole("button", { name: /01\s*Rice Restock/i })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Bidding log/i })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Receipt detail view" })).toBeVisible();
 });

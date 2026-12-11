@@ -76,10 +76,10 @@ test("custom repayment updates the same custom facility and reload restores it",
   await payInstallment(page);
   await expect(page.getByText("REPAID").first()).toBeVisible({ timeout: 20_000 });
 
-  await page.reload();
-  await expect(page.getByText(facilityId).first()).toBeVisible({ timeout: 20_000 });
+  await page.reload(); // reopens on the Overview; the facility is restored behind it
   await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
   await showPage(page, "Repayment");
+  await expect(page.getByText(facilityId).first()).toBeVisible({ timeout: 20_000 });
   await expect(page.getByLabel(/of 15 daily installments recorded/)).toBeVisible();
 });
 

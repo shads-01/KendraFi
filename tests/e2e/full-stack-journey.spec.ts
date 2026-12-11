@@ -12,8 +12,9 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
   // Switch default Bangla landing to EN before verifying English journey selectors
   await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
 
-  // 1. The app opens on the borrower's own page: Request money
-  await expect(page.getByRole("button", { name: "Request money", exact: true })).toHaveAttribute("aria-current", "page");
+  // 1. Signed out, the app opens on the Overview; the journey runs on the Workspace
+  await expect(page.getByRole("button", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
+  await showPage(page, "Workspace");
 
   // 2. Run real Scenario A against live Next.js + FastAPI; its settlement shows on Safety & payment
   await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();

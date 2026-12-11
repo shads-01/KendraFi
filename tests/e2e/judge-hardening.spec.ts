@@ -85,26 +85,23 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
   await page.goto("/");
   const nav = (name: string) => page.getByRole("navigation", { name: "Primary views" }).getByRole("button", { name, exact: true });
 
-  // Default loads cleanly in Bangla first, on the request page
-  await expect(nav("টাকা চাই")).toBeVisible();
-  await expect(nav("টাকা চাই")).toHaveAttribute("aria-current", "page");
+  // Default loads cleanly in Bangla first, on the overview
+  await expect(nav("সংক্ষেপ")).toBeVisible();
+  await expect(nav("সংক্ষেপ")).toHaveAttribute("aria-current", "page");
 
   // Toggle বাং -> EN -> বাং
   await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
-  await expect(nav("Request money")).toBeVisible();
-  await expect(nav("Safety & payment")).toBeVisible();
+  await expect(nav("Workspace")).toBeVisible();
+  await expect(nav("Risk Study")).toBeVisible();
   await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "বাং", exact: true }).click();
-  await expect(nav("নিরাপত্তা ও পেমেন্ট")).toBeVisible();
+  await nav("ওয়ার্কস্পেস").click();
 
   // Run guided Scenario A, then read its settlement mode on the safety page
   await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();
-  await nav("নিরাপত্তা ও পেমেন্ট").click();
   await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible({ timeout: 20_000 });
 
   // Over-Limit custom Bangla preset (request page) -> blocked cleanly; appeal on the safety page
-  await nav("টাকা চাই").click();
   await page.getByRole("button", { name: "সীমার বেশি ৳২.৫ লাখ" }).click();
-  await nav("নিরাপত্তা ও পেমেন্ট").click();
   await expect(page.getByText("Offline Simulation (SIM-INTERCEPT-E2E99)")).toBeVisible({ timeout: 20_000 });
   await page.getByLabel("Appeal explanation in Bangla or English").fill("ঈদের অগ্রিম চালান ও দৈনিক খাতা আছে");
   await page.getByRole("button", { name: /প্রতিবেশীদের পুনঃবিবেচনার জন্য পাঠান/ }).click();

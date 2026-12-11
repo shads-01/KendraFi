@@ -48,8 +48,8 @@ interface CommandCenterScreenProps {
     environment?: EnvironmentInfo;
     /** Signed-in owner's shop verification (GET /api/shop/profile); null when signed out or no shop profile. */
     shopStatus?: string | null;
-    /** Which part of the loan journey this page shows (one column of the old 3-column workspace). */
-    page: WorkspacePage;
+    /** Which part of the loan journey this page shows; "workspace" is the signed-out 3-column view of all of it. */
+    page: WorkspacePage | "workspace";
     onNavigatePage?: (page: WorkspacePage) => void;
     onFacilityAction?: (action: "reconcile" | "grace" | "default") => void;
     /** A signed quote awaiting the owner's hold-to-sign consent. */
@@ -113,6 +113,7 @@ export function CommandCenterScreen({
     onEndorseAppeal,
 }: CommandCenterScreenProps) {
     const isBn = lang === "bn";
+    const all = page === "workspace";
     const active = SCENARIOS[scenario];
     const currentReceipt = isCustomActive ? customReceipt : liveReceipt;
     const isLiveBlocked =
@@ -541,11 +542,11 @@ export function CommandCenterScreen({
             </section>
 
             {/* Main 3-Column Synchronized Workspace */}
-            <section className="kf-command-grid kf-command-grid--single">
+            <section className={`kf-command-grid ${all ? "" : "kf-command-grid--single"}`}>
                 {/* =============================================================== */}
                 {/* COLUMN 01 · MERCHANT INTENT & STUDIO VOICE PLAYER                */}
                 {/* =============================================================== */}
-                {page === "request" && (
+                {(all || page === "request") && (
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
@@ -977,7 +978,7 @@ export function CommandCenterScreen({
                 {/* =============================================================== */}
                 {/* COLUMN 02 · 5-NODE KENDRA PENTAGON & PROGRESSIVE PROOF TABS     */}
                 {/* =============================================================== */}
-                {page === "backing" && (
+                {(all || page === "backing") && (
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
@@ -1255,7 +1256,7 @@ export function CommandCenterScreen({
                 {/* =============================================================== */}
                 {/* COLUMN 03 · ZERO-TRUST FIREWALL & PROGRAMMABLE ESCROW           */}
                 {/* =============================================================== */}
-                {(page === "safety" || page === "repayment") && (
+                {((all || page === "safety") || (all || page === "repayment")) && (
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
@@ -1273,7 +1274,7 @@ export function CommandCenterScreen({
                         <ScenarioStatus receipt={currentReceipt} lang={lang} previewLabel={notRun} />
                     </header>
 
-                    {page === "safety" && (<>
+                    {(all || page === "safety") && (<>
                     <div className="kf-segmented kf-segmented--full" role="tablist" aria-label="Receipt detail view">
                         <button
                             type="button"
@@ -1542,7 +1543,7 @@ export function CommandCenterScreen({
                     )}
 
                     </>)}
-                    {page === "repayment" && (<>
+                    {(all || page === "repayment") && (<>
                     {/* Post-Settlement 30-Day MFS Repayment Sweep Status */}
                     {(scenario === "valid" || isCustomActive) && repaidSweep && (
                         <div className="kf-sweep-receipt" role="status">
@@ -1717,7 +1718,7 @@ export function CommandCenterScreen({
                     )}
 
                     </>)}
-                    {page === "safety" && (<>
+                    {(all || page === "safety") && (<>
                     {/* Appeal Governance Policy Proof Card when Held/Blocked */}
                     {isLiveBlocked && (() => {
                         const effectiveBlockReason = (
@@ -1888,7 +1889,7 @@ export function CommandCenterScreen({
                     <div className="kf-escrow-actions">
                         {(scenario === "valid" || isCustomActive) && !isLiveBlocked ? (
                             <>
-                                {page === "repayment" && onRecordMfsInstallment && (
+                                {(all || page === "repayment") && onRecordMfsInstallment && (
                                     <div className="kf-custom-actions" style={{ alignItems: "center" }}>
                                         <select
                                             value={mfsProvider}
@@ -1922,7 +1923,7 @@ export function CommandCenterScreen({
                                         </button>
                                     </div>
                                 )}
-                                {page === "repayment" && onRecordMfsInstallment && pinOpen && (
+                                {(all || page === "repayment") && onRecordMfsInstallment && pinOpen && (
                                     <form
                                         className="kf-custom-composer"
                                         role="dialog"
@@ -2023,7 +2024,7 @@ export function CommandCenterScreen({
                     </div>
 
                     {/* Progressive Disclosure: EIP-712 Session Quorum Signatures */}
-                    {page === "safety" && <div className="kf-drawer">
+                    {(all || page === "safety") && <div className="kf-drawer">
                         <button
                             type="button"
                             className="kf-drawer-toggle"

@@ -41,6 +41,7 @@ import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 const VIEW_INDEX: Record<ViewId, number> = {
   dashboard: 0,
+  workspace: 1,
   request: 1,
   backing: 2,
   safety: 3,
@@ -49,8 +50,17 @@ const VIEW_INDEX: Record<ViewId, number> = {
   risk: 6,
 };
 
-/** Primary navigation: one page per loan-journey step, plus history. */
-const PAGES: { id: ViewId; icon: IconName; en: string; bn: string }[] = [
+type NavPage = { id: ViewId; icon: IconName; en: string; bn: string };
+
+/** Signed-out navigation, as before sign-in existed: overview, the whole workspace on one page, the risk study. */
+const GUEST_PAGES: NavPage[] = [
+  { id: "dashboard", icon: "grid", en: "Overview", bn: "সংক্ষেপ" },
+  { id: "workspace", icon: "bolt", en: "Workspace", bn: "ওয়ার্কস্পেস" },
+  { id: "risk", icon: "chart", en: "Risk Study", bn: "ঝুঁকি সমীক্ষা" },
+];
+
+/** Signed-in navigation: one page per loan-journey step, plus history. */
+const PAGES: NavPage[] = [
   { id: "dashboard", icon: "grid", en: "Dashboard", bn: "ড্যাশবোর্ড" },
   { id: "request", icon: "taka", en: "Request money", bn: "টাকা চাই" },
   { id: "backing", icon: "users", en: "Peer backing", bn: "জামিন" },
@@ -59,7 +69,8 @@ const PAGES: { id: ViewId; icon: IconName; en: string; bn: string }[] = [
   { id: "history", icon: "ledger", en: "History", bn: "ইতিহাস" },
 ];
 const HISTORY_KEY = "kendrafi:facility-history";
-const isWorkspacePage = (v: ViewId): v is WorkspacePage => (WORKSPACE_PAGES as readonly string[]).includes(v);
+const isWorkspacePage = (v: ViewId): v is WorkspacePage | "workspace" =>
+  v === "workspace" || (WORKSPACE_PAGES as readonly string[]).includes(v);
 const NOTIFICATIONS_KEY = "kendrafi:notifications";
 
 // Remembers only the facility id + request mode so a reload can re-read the
@@ -96,7 +107,10 @@ const fromLedger = (facilityId: string, ledger: FacilityLedger): LiveChainReceip
 });
 
 export default function HomePage() {
-  const [view, setView] = useState<ViewId>("request");
+  const [view, setView] = useState<ViewId>("dashboard");
+  const [signedIn, setSignedIn] = useState(false);
+  // Signed out, every journey step lives on the one Workspace page.
+  const stepView = (v: ViewId): ViewId => (!signedIn && isWorkspacePage(v) ? "workspace" : v);
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
   const [scenario, setScenario] = useState<ScenarioId>("valid");
   const [lang, setLang] = useState<UiLang>("bn");
@@ -255,7 +269,8 @@ export default function HomePage() {
       .auth.getSession()
       .then(({ data }) => {
         if (!data.session) return;
-        setView((v) => (v === "request" ? "dashboard" : v)); // signed-in home is the dashboard
+        setSignedIn(true);
+        setView((v) => (v === "workspace" ? "request" : v));
         fetch("/api/shop/profile")
           .then((r) => (r.ok ? r.json() : null))
           .then((body) => {
@@ -287,7 +302,8 @@ export default function HomePage() {
     }
   };
 
-  const handleNavigate = (next: ViewId) => {
+  const handleNavigate = (target: ViewId) => {
+    const next = stepView(target);
     if (next !== view) {
       const dir = VIEW_INDEX[next] >= VIEW_INDEX[view] ? "forward" : "backward";
       setNavDirection(dir);
@@ -321,7 +337,7 @@ export default function HomePage() {
     setIsSweeping(false);
     if (!isWorkspacePage(view)) {
       setNavDirection("forward");
-      setView("request");
+      setView(stepView("request"));
     }
     setMobileMenuOpen(false);
 
@@ -406,7 +422,7 @@ export default function HomePage() {
     const signed = ok ? parseQuote(data) : null;
     if (signed) {
       setPendingQuote({ input, signed });
-      if (view !== "request") setView("request"); // the quote card lives with the request
+      setView(stepView("request")); // the quote card lives with the request
       return;
     }
     if (!ok) {
@@ -447,7 +463,7 @@ export default function HomePage() {
     setIsSweeping(false);
     if (!isWorkspacePage(view)) {
       setNavDirection("forward");
-      setView("request");
+      setView(stepView("request"));
     }
     setMobileMenuOpen(false);
 
@@ -816,7 +832,7 @@ export default function HomePage() {
               </button>
             </div>
 
-            {PAGES.map((p) => (
+            {(signedIn ? PAGES : GUEST_PAGES).map((p) => (
               <button
                 key={p.id}
                 type="button"

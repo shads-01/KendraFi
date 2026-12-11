@@ -1,70 +1,171 @@
 {
-  "generated_at_utc": "2026-11-29T06:44:32.308483+00:00",
+  "generated_at_utc": "2026-12-11T07:32:14.856151+00:00",
   "all_passed": false,
+  "pending": [
+    "Base Sepolia Protocol Evidence (verify_testnet_protocol.py)",
+    "Usability Session Evidence (validate_usability_evidence.py)",
+    "Live Postgres Security Proof"
+  ],
   "steps": [
     {
       "name": "Pytest Full Suite (Backend, Contracts, Red-Team, DB Security, Encoding)",
-      "command": "F:\\Hackaton\\KendraFi\\.venv\\Scripts\\python.exe -m pytest tests/ --ignore=tests/e2e -q --tb=short",
+      "command": "/run/media/arkosaha/Volume1/KendraFi-integration/.venv/bin/python -m pytest tests/ --ignore=tests/e2e -q --tb=short",
+      "exit_code": 1,
+      "passed": false,
+      "status": "FAIL",
+      "required": true,
+      "duration_seconds": 83.13,
+      "output_tail": "E   Failed: PENDING (I4 not run): NO_EVIDENCE: /run/media/arkosaha/Volume1/KendraFi-integration/contracts/deployment_receipt.json does not exist (no live Base Sepolia run recorded)\n__________________ test_requires_five_real_consented_sessions __________________\ntests/test_usability_evidence.py:20: in test_requires_five_real_consented_sessions\n    assert result[\"problems\"] == [], (\nE   AssertionError: Usability evidence is pending: expected exactly 5 sessions, found 0\nE   assert ['expected ex...ons, found 0'] == []\nE     \nE     Left contains one more item: 'expected exactly 5 sessions, found 0'\nE     Use -v to get more diff\n=============================== warnings summary ===============================\ntests/agents/test_fault_matrix.py: 8133 warnings\ntests/integration/test_protocol_backend.py: 6891 warnings\ntests/test_contract_invariants.py: 23206 warnings\ntests/test_contracts_evm.py: 16450 warnings\n  /run/media/arkosaha/Volume1/KendraFi-integration/.venv/lib/python3.14/site-packages/cached_property.py:27: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead\n    if asyncio.iscoroutinefunction(self.func):\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ============================\nFAILED tests/integration/test_handoffs.py::test_lead_handoff_and_merge_record_are_complete[lead-1]\nFAILED tests/integration/test_handoffs.py::test_lead_handoff_and_merge_record_are_complete[lead-2]\nFAILED tests/integration/test_public_protocol_evidence.py::test_public_protocol_evidence_matches_integrated_backend\nFAILED tests/test_onchain_evidence.py::test_evidence_is_real_and_bound_to_exact_facilities\nFAILED tests/test_usability_evidence.py::test_requires_five_real_consented_sessions\n5 failed, 455 passed, 54680 warnings in 80.96s (0:01:20)"
+    },
+    {
+      "name": "Pytest Agent Suite (tests/agents, incl. I5 fault matrix)",
+      "command": "/run/media/arkosaha/Volume1/KendraFi-integration/.venv/bin/python -m pytest tests/agents -q --tb=short",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 71.41,
-      "output_tail": "........................................................................ [ 54%]\n............................................................             [100%]\n132 passed in 67.03s (0:01:07)"
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 21.44,
+      "output_tail": "....................................................................     [100%]\n=============================== warnings summary ===============================\ntests/agents/test_fault_matrix.py: 8133 warnings\n  /run/media/arkosaha/Volume1/KendraFi-integration/.venv/lib/python3.14/site-packages/cached_property.py:27: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead\n    if asyncio.iscoroutinefunction(self.func):\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n68 passed, 8133 warnings in 19.90s"
     },
     {
       "name": "MFS 30-Day Lifecycle & Replay Protection Simulator (UTF-8)",
-      "command": "F:\\Hackaton\\KendraFi\\.venv\\Scripts\\python.exe scripts/simulate_mfs_lifecycle.py",
+      "command": "/run/media/arkosaha/Volume1/KendraFi-integration/.venv/bin/python scripts/simulate_mfs_lifecycle.py",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 4.31,
-      "output_tail": "\n[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: PARTIALLY_PAID  Paid \u09f3  1,515.41 (3.3%)\n  Day 15: PARTIALLY_PAID  Paid \u09f3 22,731.15 (50.0%)\n  Day 30: REPAID          Paid \u09f3 45,462.33 (100.0%)\n  Final: REPAID \u2014 Yield distributed: \u09f337.37\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1795934599' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: F:\\Hackaton\\KendraFi\\api\\data\\mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 PARTIALLY_PAID \u2192 REPAID \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 2.08,
+      "output_tail": "[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: ACTIVE          Paid \u09f3  1,515.41 (3.3%)\n  Day 15: ACTIVE          Paid \u09f3 22,731.15 (50.0%)\n  Day 30: OFFCHAIN_PAID   Paid \u09f3 45,462.33 (100.0%)\n  MFS ledger: OFFCHAIN_PAID (collateral still locked; chain repayment not yet confirmed)\n  Chain ledger: REPAID via OFFLINE_SIMULATION (SIM-REPAY-DF0EBFA8DC89) \u2014 offline simulation, not testnet evidence\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1796974194' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: /run/media/arkosaha/Volume1/KendraFi-integration/api/data/mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 OFFCHAIN_PAID \u2192 REPAID (offline-simulated chain) \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
     },
     {
       "name": "MFS 30-Day Lifecycle Simulator (Windows cp1252 Console Guard)",
-      "command": "F:\\Hackaton\\KendraFi\\.venv\\Scripts\\python.exe scripts/simulate_mfs_lifecycle.py",
+      "command": "/run/media/arkosaha/Volume1/KendraFi-integration/.venv/bin/python scripts/simulate_mfs_lifecycle.py",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 4.26,
-      "output_tail": "\n[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: PARTIALLY_PAID  Paid \u09f3  1,515.41 (3.3%)\n  Day 15: PARTIALLY_PAID  Paid \u09f3 22,731.15 (50.0%)\n  Day 30: REPAID          Paid \u09f3 45,462.33 (100.0%)\n  Final: REPAID \u2014 Yield distributed: \u09f337.37\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1795934603' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: F:\\Hackaton\\KendraFi\\api\\data\\mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 PARTIALLY_PAID \u2192 REPAID \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 2.06,
+      "output_tail": "[2/6] Sending 30 daily HMAC-signed MFS installments...\n  Day  1: ACTIVE          Paid \u09f3  1,515.41 (3.3%)\n  Day 15: ACTIVE          Paid \u09f3 22,731.15 (50.0%)\n  Day 30: OFFCHAIN_PAID   Paid \u09f3 45,462.33 (100.0%)\n  MFS ledger: OFFCHAIN_PAID (collateral still locked; chain repayment not yet confirmed)\n  Chain ledger: REPAID via OFFLINE_SIMULATION (SIM-REPAY-6AA71F65E967) \u2014 offline simulation, not testnet evidence\n\n[3/6] Testing deduplication (replay attack)...\n  PASS: Duplicate tx_id 'BKASH-TX-DAY01-1796974196' correctly rejected (is_new=False)\n\n[4/6] Testing expired timestamp rejection...\n  PASS: Expired timestamp correctly rejected (MFS_PROVIDER_TIMESTAMP_EXPIRED)\n\n[5/6] Testing wrong HMAC signature rejection...\n  PASS: Wrong HMAC correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n[6/6] Testing tampered amount rejection...\n  PASS: Tampered amount correctly rejected (MFS_PROVIDER_SIGNATURE_MISMATCH)\n\n======================================================================\nALL 6 MFS LIFECYCLE TESTS PASSED\nResults saved to: /run/media/arkosaha/Volume1/KendraFi-integration/api/data/mfs_lifecycle_results.json\nStatus transitions: ACTIVE \u2192 OFFCHAIN_PAID \u2192 REPAID (offline-simulated chain) \u2713\nSecurity: Replay \u2717 | Expired \u2717 | Wrong HMAC \u2717 | Tampered Amount \u2717\n======================================================================"
     },
     {
       "name": "Vitest BFF & RBAC Unit Security Suite",
-      "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/vitest/vitest.mjs run --config tests/part4/vitest.unit.config.ts",
+      "command": "node node_modules/vitest/vitest.mjs run --config tests/part4/vitest.unit.config.ts",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 3.37,
-      "output_tail": "\u001b[1m\u001b[46m RUN \u001b[49m\u001b[22m \u001b[36mv3.2.7 \u001b[39m\u001b[90mF:/Hackaton/KendraFi\u001b[39m\n\n \u001b[32m\u2713\u001b[39m tests/part4/rbac.test.ts \u001b[2m(\u001b[22m\u001b[2m68 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 22\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m\u2713\u001b[39m tests/part4/mfs-simulate-guard.test.ts \u001b[2m(\u001b[22m\u001b[2m2 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 11\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m\u2713\u001b[39m tests/part4/public-routes.test.ts \u001b[2m(\u001b[22m\u001b[2m11 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 14\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m3 passed\u001b[39m\u001b[22m\u001b[90m (3)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m81 passed\u001b[39m\u001b[22m\u001b[90m (81)\u001b[39m\n\u001b[2m   Start at \u001b[22m 12:43:28\n\u001b[2m   Duration \u001b[22m 1.57s\u001b[2m (transform 280ms, setup 0ms, collect 1.15s, tests 48ms, environment 1ms, prepare 1.23s)\u001b[22m"
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 1.53,
+      "output_tail": "RUN  v3.2.7 /run/media/arkosaha/Volume1/KendraFi-integration\n\n \u2713 tests/part4/zerotrust-client-ip.test.ts (3 tests) 44ms\n \u2713 tests/part4/rbac.test.ts (68 tests) 42ms\n \u2713 tests/part4/mfs-simulate-guard.test.ts (2 tests) 25ms\n \u2713 tests/part4/public-routes.test.ts (11 tests) 27ms\n\n Test Files  4 passed (4)\n      Tests  84 passed (84)\n   Start at  13:29:58\n   Duration  989ms (transform 366ms, setup 0ms, collect 755ms, tests 138ms, environment 1ms, prepare 770ms)"
     },
     {
       "name": "Prisma Schema Validation",
-      "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/prisma/build/index.js validate",
+      "command": "node node_modules/prisma/build/index.js validate",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 5.64,
-      "output_tail": "The schema at prisma\\schema.prisma is valid \ud83d\ude80\n\nLoaded Prisma config from prisma.config.ts.\n\nPrisma schema loaded from prisma\\schema.prisma.\n\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\n\u2502  Update available 7.10.1 -> 8.0.0-rc.36                 \u2502\n\u2502                                                         \u2502\n\u2502  This is a major update - please follow the guide at    \u2502\n\u2502  https://pris.ly/d/major-version-upgrade                \u2502\n\u2502                                                         \u2502\n\u2502  Run the following to update                            \u2502\n\u2502    npm i --save-dev prisma@latest                       \u2502\n\u2502    npm i @prisma/client@latest                          \u2502\n\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518"
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 1.24,
+      "output_tail": "The schema at prisma/schema.prisma is valid \ud83d\ude80\n\nLoaded Prisma config from prisma.config.ts.\n\nPrisma schema loaded from prisma/schema.prisma.\n\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\n\u2502  Update available 7.10.1 -> 8.0.0-rc.42                 \u2502\n\u2502                                                         \u2502\n\u2502  This is a major update - please follow the guide at    \u2502\n\u2502  https://pris.ly/d/major-version-upgrade                \u2502\n\u2502                                                         \u2502\n\u2502  Run the following to update                            \u2502\n\u2502    npm i --save-dev prisma@latest                       \u2502\n\u2502    npm i @prisma/client@latest                          \u2502\n\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518"
     },
     {
       "name": "TypeScript Typecheck (tsc --noEmit)",
-      "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/typescript/bin/tsc --noEmit",
+      "command": "node node_modules/typescript/bin/tsc --noEmit",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 2.4,
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 2.91,
       "output_tail": ""
     },
     {
       "name": "ESLint Full-Repo Security & UI Checks",
-      "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/eslint/bin/eslint.js src tests/part4 playwright.config.ts",
+      "command": "node node_modules/eslint/bin/eslint.js src tests/part4 playwright.config.ts",
       "exit_code": 0,
       "passed": true,
-      "duration_seconds": 3.43,
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 2.77,
       "output_tail": ""
     },
     {
-      "name": "Playwright Chromium E2E Suite",
-      "command": "C:\\Users\\Md. Fazle Rabbi\\AppData\\Local\\ms-playwright-go\\1.57.0\\node.exe node_modules/@playwright/test/cli.js test --reporter=list",
+      "name": "Vitest AA Worker Suite (test:aa)",
+      "command": "node node_modules/vitest/vitest.mjs run --config tests/aa/vitest.config.ts",
+      "exit_code": 0,
+      "passed": true,
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 2.11,
+      "output_tail": "RUN  v3.2.7 /run/media/arkosaha/Volume1/KendraFi-integration\n\n \u2713 tests/aa/provider-config.test.ts (5 tests | 1 skipped) 14ms\n \u2713 tests/aa/server.test.ts (7 tests) 139ms\n \u2713 tests/aa/agent-account.test.ts (6 tests) 152ms\n\n Test Files  3 passed (3)\n      Tests  17 passed | 1 skipped (18)\n   Start at  13:30:06\n   Duration  1.56s (transform 417ms, setup 0ms, collect 825ms, tests 305ms, environment 1ms, prepare 337ms)"
+    },
+    {
+      "name": "Vitest Frontend Suite (test:ui)",
+      "command": "node node_modules/vitest/vitest.mjs run --config tests/frontend/vitest.config.ts",
+      "exit_code": 0,
+      "passed": true,
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 1.34,
+      "output_tail": "RUN  v3.2.7 /run/media/arkosaha/Volume1/KendraFi-integration\n\n \u2713 tests/frontend/mandate-and-capital.test.ts (2 tests) 12ms\n \u2713 tests/frontend/execution-result.test.ts (8 tests) 23ms\n\n Test Files  2 passed (2)\n      Tests  10 passed (10)\n   Start at  13:30:08\n   Duration  741ms (transform 146ms, setup 0ms, collect 230ms, tests 35ms, environment 1ms, prepare 459ms)"
+    },
+    {
+      "name": "Foundry Contract Suite (forge test)",
+      "command": "/home/arkosaha/.foundry/bin/forge test --root contracts",
+      "exit_code": 0,
+      "passed": true,
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 0.14,
+      "output_tail": "[PASS] test_revertOnExpiredSessionInEscrow() (gas: 174770)\n[PASS] test_revertOnForgedBorrowerSignature() (gas: 202440)\n[PASS] test_revertOnForgedGuarantorSignature() (gas: 277072)\n[PASS] test_revertOnInsufficientRealCollateral() (gas: 276040)\n[PASS] test_revertOnMonsoonAfterDefaultOrRepay() (gas: 891441)\n[PASS] test_revertOnMonsoonAfterRepay() (gas: 1050644)\n[PASS] test_revertOnRevokedBorrowerSessionInEscrow() (gas: 215231)\n[PASS] test_revertOnStakeExceeding40PercentCap() (gas: 181471)\n[PASS] test_revertOnStakeMoreThanOnePaisaOverCap() (gas: 181147)\n[PASS] test_revertOnStakeMutationEvenWithinCap() (gas: 190708)\n[PASS] test_revertOnTenorDeadlineFunderOrRiskMutation() (gas: 848406)\n[PASS] test_revertOnUnauthorizedCaller() (gas: 147091)\n[PASS] test_revertOnUnauthorizedFunderEvenWhenSigned() (gas: 148136)\n[PASS] test_revertOnUnregisteredAgent() (gas: 208843)\n[PASS] test_revertOnUnverifiedSupplierAddress() (gas: 154738)\n[PASS] test_revertOnYieldExceedingInterest() (gas: 151155)\n[PASS] test_revertWhenStakeExceedsGuarantorSessionPolicy() (gas: 244002)\n[PASS] test_revokedOrExpiredSessionFailsUserOperationPath() (gas: 151438)\n[PASS] test_sessionAllowsOnlyOriginationAndRepayment() (gas: 402619)\n[PASS] test_sessionCannotApproveTokensSendValueOrLeaveTarget() (gas: 1487910)\n[PASS] test_sessionRejectsOriginationWhereAccountIsNotAParty() (gas: 1497614)\n[PASS] test_zeroGraceOneDayFacilityDefaultsAfterMaturity() (gas: 834687)\nSuite result: ok. 42 passed; 0 failed; 0 skipped; finished in 15.18ms (93.72ms CPU time)\n\nRan 1 test suite in 16.31ms (15.18ms CPU time): 42 tests passed, 0 failed, 0 skipped (42 total tests)"
+    },
+    {
+      "name": "Playwright Chromium E2E Suite (fixture-contract + unmocked integration + chain-failure)",
+      "command": "node node_modules/@playwright/test/cli.js test --reporter=list",
+      "exit_code": 0,
+      "passed": true,
+      "status": "PASS",
+      "required": true,
+      "duration_seconds": 124.87,
+      "output_tail": "  \u2713   5 [fixture-contract] \u203a tests/e2e/evidence-integrity.spec.ts:48:5 \u203a blocked and chain-error runs show no downstream proof or approval (4.3s)\n  \u2713   6 [fixture-contract] \u203a tests/e2e/evidence-integrity.spec.ts:69:5 \u203a a failed chain settlement is reported as failed, never as success (3.9s)\n  \u2713   7 [fixture-contract] \u203a tests/e2e/judge-hardening.spec.ts:12:5 \u203a Bilingual toggle, custom Bangla request, honest offline mode, and shopkeeper appeal UX (6.2s)\n  \u2713   8 [fixture-contract] \u203a tests/e2e/mandate-capital.spec.ts:14:5 \u203a workspace shows the full capital stack and owner-mandate consent model (3.9s)\n  \u2713   9 [fixture-contract] \u203a tests/e2e/mandate-capital.spec.ts:43:5 \u203a Risk Study is presented as a synthetic mechanism simulation, never an empirical backtest (2.4s)\n  \u2713  10 [fixture-contract] \u203a tests/e2e/scenario-a.spec.ts:17:5 \u203a Scenario A renders locked CNP negotiation, settlement and signers from mocked execute API (4.5s)\n  \u2713  11 [integration] \u203a tests/e2e/full-stack-journey.spec.ts:4:5 \u203a Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + 2-of-3 Endorse (9.0s)\n  \u2713  12 [integration] \u203a tests/e2e/protocol-lifecycle.spec.ts:27:5 \u203a a slow real response cannot be overtaken: every request control stays locked until it lands (5.7s)\n  \u2713  13 [integration] \u203a tests/e2e/protocol-lifecycle.spec.ts:60:5 \u203a a risk-blocked request shows its own block and no deal artifacts (5.3s)\n  \u2713  14 [integration] \u203a tests/e2e/protocol-lifecycle.spec.ts:75:5 \u203a no fixture file or fixture identifier reaches the browser on the live path (5.1s)\n  \u2713  15 [integration] \u203a tests/integration/test_frontend_backend.spec.ts:33:5 \u203a real custom execution renders only its actual evidence (5.4s)\n  \u2713  16 [integration] \u203a tests/integration/test_frontend_backend.spec.ts:54:5 \u203a reload rehydrates the facility from the server ledger without re-executing (7.4s)\n  \u2713  17 [integration] \u203a tests/integration/test_frontend_backend.spec.ts:74:5 \u203a evidence-driven holds render their own durable state and no deal artifacts (5.6s)\n  \u2713  18 [integration-chain-failure] \u203a tests/integration/test_frontend_backend.spec.ts:90:5 \u203a @chain-failure real chain failure cannot fall back to fixture proof (4.5s)\n\n  18 passed (2.1m)\n\n[WebServer] INFO:     Started server process [172292]\n[WebServer] INFO:     Waiting for application startup.\n[WebServer] INFO:     Application startup complete.\n[WebServer] INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)\n[WebServer] INFO:     Started server process [172307]\n[WebServer] INFO:     Waiting for application startup.\n[WebServer] INFO:     Application startup complete.\n[WebServer] INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)"
+    },
+    {
+      "name": "Base Sepolia Protocol Evidence (verify_testnet_protocol.py)",
+      "command": "/run/media/arkosaha/Volume1/KendraFi-integration/.venv/bin/python scripts/verify_testnet_protocol.py",
       "exit_code": 1,
       "passed": false,
-      "duration_seconds": 41.9,
-      "output_tail": "      - waiting for getByText('[OFFLINE SIMULATION]').first()\n\n\n      11 |   // 2. Navigate to Workspace -> runs real Scenario A against live Next.js + FastAPI\n      12 |   await page.getByRole(\"button\", { name: \"Workspace\", exact: true }).first().click();\n    > 13 |   await expect(page.getByText(\"[OFFLINE SIMULATION]\").first()).toBeVisible({ timeout: 30_000 });\n         |                                                                ^\n      14 |\n      15 |   // 3. Submit custom valid Bangla restock request (25,000 BDT / 15 days)\n      16 |   await page.getByRole(\"button\", { name: /Evaluate Live/i }).click();\n        at F:\\Hackaton\\KendraFi\\tests\\e2e\\full-stack-journey.spec.ts:13:64\n\n    Error Context: test-results\\full-stack-journey-Real-fu-8d650--DSCR-Appeal-2-of-3-Endorse-chromium\\error-context.md\n\n    attachment #2: trace (application/zip) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n    test-results\\full-stack-journey-Real-fu-8d650--DSCR-Appeal-2-of-3-Endorse-chromium\\trace.zip\n    Usage:\n\n        npx playwright show-trace test-results\\full-stack-journey-Real-fu-8d650--DSCR-Appeal-2-of-3-Endorse-chromium\\trace.zip\n\n    \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n  1 failed\n    [chromium] \u203a tests\\e2e\\full-stack-journey.spec.ts:3:5 \u203a Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + 2-of-3 Endorse \n  2 passed (41.1s)"
+      "status": "PENDING",
+      "required": false,
+      "duration_seconds": 0.07,
+      "output_tail": "FAIL NO_EVIDENCE: /run/media/arkosaha/Volume1/KendraFi-integration/contracts/deployment_receipt.json does not exist (no live Base Sepolia run recorded)"
+    },
+    {
+      "name": "Usability Session Evidence (validate_usability_evidence.py)",
+      "command": "/run/media/arkosaha/Volume1/KendraFi-integration/.venv/bin/python scripts/validate_usability_evidence.py",
+      "exit_code": 1,
+      "passed": false,
+      "status": "PENDING",
+      "required": false,
+      "duration_seconds": 0.04,
+      "output_tail": "EVIDENCE_PENDING\n- expected exactly 5 sessions, found 0\nRun the five consented fixture-backed UI sessions per docs/USABILITY_PILOT_PROTOCOL.md before claiming evidence."
+    },
+    {
+      "name": "Partner Claim Evidence (validate_partner_evidence.py)",
+      "command": "/run/media/arkosaha/Volume1/KendraFi-integration/.venv/bin/python scripts/validate_partner_evidence.py",
+      "exit_code": 0,
+      "passed": true,
+      "status": "PASS",
+      "required": false,
+      "duration_seconds": 0.04,
+      "output_tail": "5 claims checked; 4 outreach slots still PENDING (no partnership claimed)"
+    },
+    {
+      "name": "Live Postgres Security Proof",
+      "command": "scripts/verify_postgres_security_live.py --dsn <DISPOSABLE_DSN>",
+      "exit_code": null,
+      "passed": false,
+      "status": "PENDING",
+      "required": false,
+      "duration_seconds": 0,
+      "output_tail": "PENDING (no DISPOSABLE_POSTGRES_DSN supplied; nothing was run)"
     }
   ]
 }

@@ -185,7 +185,7 @@ def test_tampering_with_bit_commitment_breaks_homomorphic_sum():
         solvency_floor_t=56828,
         supplier_wallet=VALID_SUPPLIER_MEGHNA,
     )
-    assert verify_zk_solvency_proof(proof, 56828, VALID_SUPPLIER_MEGHNA) is True
+    assert verify_zk_solvency_proof(proof, solvency_floor_t=56828, supplier_wallet=VALID_SUPPLIER_MEGHNA) is True
 
     # Tamper with bit commitment at index 3
     tampered_proofs = list(proof.bit_range_proofs)
@@ -205,7 +205,7 @@ def test_tampering_with_bit_commitment_breaks_homomorphic_sum():
     tampered_zk = proof.model_copy(update={"bit_range_proofs": tampered_proofs})
 
     # Verifier MUST reject the tampered commitment
-    assert verify_zk_solvency_proof(tampered_zk, 56828, VALID_SUPPLIER_MEGHNA) is False
+    assert verify_zk_solvency_proof(tampered_zk, solvency_floor_t=56828, supplier_wallet=VALID_SUPPLIER_MEGHNA) is False
 
 
 def test_tampering_with_challenge_scalar_breaks_cds94_verification():
@@ -234,7 +234,7 @@ def test_tampering_with_challenge_scalar_breaks_cds94_verification():
     )
 
     tampered_zk = proof.model_copy(update={"bit_range_proofs": tampered_proofs})
-    assert verify_zk_solvency_proof(tampered_zk, 56828, VALID_SUPPLIER_MEGHNA) is False
+    assert verify_zk_solvency_proof(tampered_zk, solvency_floor_t=56828, supplier_wallet=VALID_SUPPLIER_MEGHNA) is False
 
 
 def test_tampering_with_response_scalar_breaks_cds94_verification():
@@ -263,7 +263,7 @@ def test_tampering_with_response_scalar_breaks_cds94_verification():
     )
 
     tampered_zk = proof.model_copy(update={"bit_range_proofs": tampered_proofs})
-    assert verify_zk_solvency_proof(tampered_zk, 56828, VALID_SUPPLIER_MEGHNA) is False
+    assert verify_zk_solvency_proof(tampered_zk, solvency_floor_t=56828, supplier_wallet=VALID_SUPPLIER_MEGHNA) is False
 
 
 # ==============================================================================
@@ -285,8 +285,8 @@ def test_psi_supplier_token_verification():
 
     # Proof created with unverified supplier must fail verify_zk_solvency_proof
     proof_valid = create_zk_solvency_proof(supplier_wallet=VALID_SUPPLIER_MEGHNA)
-    assert verify_zk_solvency_proof(proof_valid, 56828, VALID_SUPPLIER_MEGHNA) is True
-    assert verify_zk_solvency_proof(proof_valid, 56828, UNVERIFIED_SUPPLIER_PATUATULI) is False
+    assert verify_zk_solvency_proof(proof_valid, solvency_floor_t=56828, supplier_wallet=VALID_SUPPLIER_MEGHNA) is True
+    assert verify_zk_solvency_proof(proof_valid, solvency_floor_t=56828, supplier_wallet=UNVERIFIED_SUPPLIER_PATUATULI) is False
 
 
 # ==============================================================================

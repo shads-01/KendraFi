@@ -1,113 +1,170 @@
 /**
  * types/index.ts
- * Master TypeScript definitions mirroring Pydantic v2 schemas and domain entities.
- * Ensures complete type parity across Next.js frontend, BFF routes, and FastAPI backend.
+ * Shared TypeScript mirror of contract pack v1.1
+ * (`docs/superpowers/contracts/interface-v1.json`).
+ *
+ * Every evidence field is nullable or empty when the active execution did not
+ * produce it. Nothing here may be pre-filled with a demo value.
  */
 
-export type FSMState =
-  | "IDLE_MONITORING"
-  | "INTENT_PERCEPTION"
-  | "DETERMINISTIC_AUDIT"
-  | "SYNDICATE_P2P_NEGOTIATION"
-  | "ESCROW_COSIGN_AND_SETTLE"
-  | "BLOCKED_ADVERSARIAL"
-  | "FLASH_BAILOUT_ACTIVE";
+export const DURABLE_STATES = [
+  "DRAFT",
+  "NEGOTIATING",
+  "READY_FOR_CHAIN",
+  "CHAIN_SETTLEMENT_PENDING",
+  "CHAIN_SETTLEMENT_FAILED",
+  "ACTIVE",
+  "OFFCHAIN_PAID",
+  "REPAID",
+  "DEFAULTED",
+  "GRACE_EXTENDED",
+  "BLOCKED_ADVERSARIAL",
+  "SYBIL_WASH_COLLUSION_HOLD",
+  "INSUFFICIENT_EVIDENCE",
+  "NO_DEAL",
+] as const;
 
-export interface ExtractedInvoiceIntent {
-  borrower_agent_id: string; // "AGT-01" to "AGT-05"
-  supplier_wallet: string;   // EIP-55 checksummed 0x... address
-  supplier_id: string;       // e.g. "MEGHNA-01"
-  amount_bdt: number;        // Principal in BDT
-  tenor_days: number;        // Loan tenor
-  raw_ocr_text: string;      // Raw OCR transcription
-  item_summary: string;      // Restock item summary
-}
+/** `BAILED_OUT` is legacy-row only; it is deliberately not in DURABLE_STATES. */
+export type DurableState = (typeof DURABLE_STATES)[number];
 
-export interface BitRangeProof {
-  bit_index: number;            // 0 to 15
-  commitment_point_hex: string; // 66 hex chars (02... / 03...)
-  e0_hex: string;               // 64 hex chars
-  z0_hex: string;               // 64 hex chars
-  e1_hex: string;               // 64 hex chars
-  z1_hex: string;               // 64 hex chars
-}
+export const FSM_STAGES = [
+  "IDLE_MONITORING",
+  "INTENT_PERCEPTION",
+  "DETERMINISTIC_AUDIT",
+  "SYNDICATE_P2P_NEGOTIATION",
+  "ESCROW_COSIGN_AND_SETTLE",
+  "BLOCKED_ADVERSARIAL",
+] as const;
+export type FsmStage = (typeof FSM_STAGES)[number];
 
-export interface ZKCommitmentProof {
-  commitment_hex: string;          // 66 hex chars
-  display_short_hex: string;       // "0x029f8a..."
-  excess_commitment_hex: string;   // 66 hex chars
-  bit_range_proofs: BitRangeProof[]; // 16 CDS94 proofs
-  psi_supplier_hmac_hex: string;   // 64 hex chars
-  dscr_verified_ge_125: boolean;   // Verified cryptographically
-  supplier_kyb_verified: boolean;  // KYB registry whitelist check
-  collusion_entropy_pass: boolean; // H_st >= 0.65 check
-  fate_survival_prob_p: number;    // Hetero-LR probability (e.g. 0.985)
-}
+export const TRANSACTION_MODES = [
+  "LIVE_AA_USEROP",
+  "LIVE_RPC_BROADCAST",
+  "REPLAY_OF_VERIFIED_TESTNET_TX",
+  "OFFLINE_SIMULATION",
+  "ONCHAIN_ERROR",
+] as const;
+export type TransactionMode = (typeof TRANSACTION_MODES)[number];
 
-export type CNPMessageType =
+export const TRANSACTION_STATUSES = [
+  "CHAIN_SETTLEMENT_PENDING",
+  "CHAIN_SETTLEMENT_FAILED",
+  "CHAIN_SETTLED",
+  "OFFLINE_SIMULATED",
+] as const;
+export type TransactionStatus = (typeof TRANSACTION_STATUSES)[number];
+
+export type CnpMessageType =
   | "CFP_BROADCAST"
   | "PROVISIONAL_BID"
   | "DEFICIT_REALLOCATION"
-  | "NASH_EQUILIBRIUM_CLEARED";
+  | "REPRICE_OFFER"
+  | "QUORUM_LOCKED"
+  | "NO_DEAL";
+
+export type PeerVoteDecision =
+  | "SIGNED_EIP712"
+  | "ABSTAINED_CV_EXCEEDED"
+  | "ABSTAINED_LOW_P"
+  | "ABSTAINED_INSUFFICIENT_EVIDENCE"
+  | "REJECTED_YIELD";
+
+export type RiskReportStatus = "VERIFIED" | "INSUFFICIENT_EVIDENCE" | "SYBIL_WASH_COLLUSION_HOLD";
+
+export interface UtilityBreakdown {
+  cash_yield_bdt: number;
+  expected_loss_bdt: number;
+  volatility_cost_bdt: number;
+  enforceable_benefit_bdt: number;
+  expected_cash_utility_bdt: number;
+}
 
 export interface CNPWallMessage {
   round_num: number;
   sender_agent: string;
-  message_type: CNPMessageType;
+  message_type: CnpMessageType;
   proposed_alpha: number;
   proposed_yield_apr_bps: number;
-  expected_utility_bdt: number;
+  expected_cash_utility_bdt: number;
   detail: string;
 }
-
-export type PeerAgentDecision =
-  | "SIGNED_EIP712"
-  | "ABSTAINED_CV_EXCEEDED"
-  | "ABSTAINED_LOW_P";
 
 export interface PeerAgentVote {
   agent_id: string;
   alpha_star: number;
   stake_bdt: number;
-  expected_utility_bdt: number;
-  decision: PeerAgentDecision;
-  abstention_reason?: string | null;
+  decision: PeerVoteDecision;
+  abstention_reason: string | null;
+  utility: UtilityBreakdown | null;
+  authorized_subsidy_bdt: number;
 }
 
-export type TransactionMode =
-  | "LIVE_RPC_BROADCAST"
-  | "REPLAY_OF_VERIFIED_TESTNET_TX";
+export interface BitRangeProof {
+  bit_index: number;
+  commitment_point_hex: string;
+  e0_hex: string;
+  z0_hex: string;
+  e1_hex: string;
+  z1_hex: string;
+}
 
-export interface EscrowExecutionResult {
-  fsm_trace: FSMState[];
-  cnp_negotiation_log: CNPWallMessage[];
-  peer_votes: PeerAgentVote[];
-  zk_proof: ZKCommitmentProof;
-  dscr: number;                  // 1.6800 for AGT-01
-  gross_repayment_bdt: number;   // 45,462.33 BDT
-  net_supplier_payout_bdt: number; // 44,325.00 BDTc
+export interface ZKCommitmentProof {
+  commitment_hex: string;
+  display_short_hex: string;
+  excess_commitment_hex: string;
+  bit_range_proofs: BitRangeProof[];
+  psi_supplier_hmac_hex: string;
+  dscr_verified_ge_125: boolean;
+  supplier_kyb_verified: boolean;
+  collusion_entropy_pass: boolean;
+  fate_survival_prob_p: number;
+}
+
+export interface RiskReport {
+  borrower_id: string;
+  status: RiskReportStatus;
+  dscr: number | null;
+  gross_repayment_bdt: number | null;
+  projected_net_cashflow_bdt: number | null;
+  entropy_metrics: Record<string, number>;
+  data_root_hex: string;
+  model_version: string;
+  evidence_timestamp: number;
+}
+
+export interface SignerProof {
+  agent_id: string;
+  name: string;
+  role: string;
+  address: string;
+  signature: string;
+  stake?: string;
+}
+
+export interface TransactionResult {
   tx_mode: TransactionMode;
-  tx_hash?: string | null;
-  blockscout_url?: string | null;
+  status: TransactionStatus;
+  userOpHash: string | null;
+  tx_hash: string | null;
+  explorer_url: string | null;
+  simulation_id: string | null;
+  error: string | null;
+  signer_proofs?: SignerProof[];
 }
 
-export type ScenarioType =
-  | "SCENARIO_A_VALID"
-  | "SCENARIO_B_REDTEAM"
-  | "SCENARIO_C_SYBIL_WASH";
-
-export interface ExecuteScenarioRequest {
-  scenario: ScenarioType;
-}
-
-export interface FlashBailoutRequest {
+export interface FacilityLedger {
   facility_id: string;
-  trigger_reason?: string;
-}
-
-export interface RepaymentSweepRequest {
-  facility_id: string;
-  amount_bdt?: number;
+  status: string;
+  tenor_days?: number;
+  gross_repayment_bdt?: number;
+  paid_bdt?: number;
+  remaining_bdt?: number;
+  installments_count?: number;
+  collateral_unlocked?: boolean;
+  borrower_agent_id?: string;
+  principal_bdt?: number;
+  repayment_progress_pct?: number;
+  yield_distributed_bdt?: number;
 }
 
 export interface ZeroTrustInterceptLog {
@@ -117,6 +174,46 @@ export interface ZeroTrustInterceptLog {
   reason: string;
   payload_digest: string;
   action_taken?: string;
+}
+
+export interface EscrowExecutionResult {
+  facility_id: string;
+  status: DurableState;
+  fsm_trace: string[];
+  cnp_negotiation_log: CNPWallMessage[];
+  peer_votes: PeerAgentVote[];
+  zk_proof: ZKCommitmentProof | null;
+  risk_report: RiskReport | null;
+  principal_bdt: number;
+  gross_repayment_bdt: number;
+  net_supplier_payout_bdt: number;
+  capital_stack_bdt: number;
+  tx_result: TransactionResult | null;
+  ledger: FacilityLedger | null;
+  intercept_logs: ZeroTrustInterceptLog[];
+}
+
+// --- Tier-0 intent and sandbox domain entities (unchanged by v1.1) ---
+
+export interface ExtractedInvoiceIntent {
+  borrower_agent_id: string; // "AGT-01" to "AGT-05"
+  supplier_wallet: string; // EIP-55 checksummed 0x... address
+  supplier_id: string; // e.g. "MEGHNA-01"
+  amount_bdt: number; // Principal in BDT
+  tenor_days: number; // Loan tenor
+  raw_ocr_text: string; // Raw OCR transcription
+  item_summary: string; // Restock item summary
+}
+
+export type ScenarioType = "SCENARIO_A_VALID" | "SCENARIO_B_REDTEAM" | "SCENARIO_C_SYBIL_WASH";
+
+export interface ExecuteScenarioRequest {
+  scenario: ScenarioType;
+}
+
+export interface RepaymentSweepRequest {
+  facility_id: string;
+  amount_bdt?: number;
 }
 
 export interface KendraAgent {

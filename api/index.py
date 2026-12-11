@@ -27,19 +27,23 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
 from api.core.schemas import (
+    minor_to_bdt,
     ExecuteScenarioRequest,
     RepaymentSweepRequest,
+    DefaultSweepRequest,
+    ReconcileRequest,
     FlashBailoutRequest,
     MFSWebhookRequest,
     MerchantAppealRequest,
     EndorseAppealRequest,
 )
+from api.core.mfs_provider import SimulatedMFSProvider
 from api.core.mfs_security import (
-    verify_mfs_provider_signature,
     build_mfs_canonical_message,
     get_mfs_provider_secret,
 )
 from api.core.persistence import (
+    FacilityNotFoundError,
     PersistenceError,
     process_mfs_payment_atomic,
     create_or_update_appeal,
@@ -56,6 +60,7 @@ from api.core.zerotrust_guard import (
     get_supabase_client,
     is_production_runtime,
 )
+from api.agents.chain_gateway import select_chain_gateway
 from api.core.syndicate_fsm import SyndicateFSMRunner
 from api.core.rate_limit import rate_limit
 from api.core.logging_mw import StructuredLoggingMiddleware
@@ -163,7 +168,9 @@ async def persistence_exception_handler(request: Request, exc: PersistenceError)
         content={"error": {"code": exc.status_code, "reason": exc.code, "message": str(exc)}},
     )
 
-runner = SyndicateFSMRunner()
+# AA worker + relayer when AA_WORKER_URL / WORKER_HMAC_SECRET are set; otherwise labelled offline simulation.
+runner = SyndicateFSMRunner(chain_gateway=select_chain_gateway())
+mfs_provider = SimulatedMFSProvider()  # explicitly simulated until real provider credentials exist
 
 
 # ==============================================================================
@@ -343,13 +350,13 @@ async def ingest_mfs_repayment_webhook(
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
 
-    sig_valid, sig_err = verify_mfs_provider_signature(
-        provider=payload.provider,
-        provider_tx_id=payload.provider_tx_id,
-        facility_id=payload.facility_id,
-        amount_bdt=payload.amount_bdt,
-        signature=x_mfs_signature,
-        timestamp=x_mfs_timestamp,
+    sig_valid, sig_err = mfs_provider.verify_receipt(
+        payload.provider,
+        payload.provider_tx_id,
+        payload.facility_id,
+        payload.amount_bdt,
+        x_mfs_signature,
+        x_mfs_timestamp,
     )
     if not sig_valid:
         raise HTTPException(
@@ -384,27 +391,30 @@ async def ingest_mfs_repayment_webhook(
             "ledger": ledger_row,
         }
 
-    if ledger_row.get("status") == "REPAID":
+    if ledger_row.get("status") == "OFFCHAIN_PAID":
+        # Two ledgers: the MFS credit is durable; the chain repayment is submitted (or reconciled) once.
         sweep_res = runner.run_repayment_sweep(
             facility_id=payload.facility_id,
-            amount_bdt=float(ledger_row.get("paid_bdt", payload.amount_bdt)),
+            amount_bdt=float(ledger_row["paid_bdt"]),
             from_mfs_webhook=True,
         )
         return {
-            "webhook_status": "MFS_SWEEP_RECONCILED",
+            "webhook_status": "MFS_RECEIPT_CREDITED",
+            "offchain_status": "OFFCHAIN_PAID",
             "provider": payload.provider,
             "provider_tx_id": payload.provider_tx_id,
             "msisdn_masked": payload.msisdn_masked,
-            "ledger": ledger_row,
+            "simulated_provider": mfs_provider.simulated,
             **sweep_res,
         }
 
     return {
         "webhook_status": "MFS_INSTALLMENT_RECORDED",
-        "status": "PARTIALLY_PAID",
+        "status": ledger_row["status"],
         "provider": payload.provider,
         "provider_tx_id": payload.provider_tx_id,
         "msisdn_masked": payload.msisdn_masked,
+        "simulated_provider": mfs_provider.simulated,
         "facility_id": payload.facility_id,
         "ledger": ledger_row,
     }
@@ -417,10 +427,12 @@ async def get_credit_ledger(
     x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
     x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
 ):
-    """Returns persistent loan servicing balances and installment progress."""
+    """Durable facility state for reload rehydration (removed in 8138683; the BFF and UI depend on it)."""
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
     if facility_id:
         row = get_facility_ledger(facility_id)
+        if row is None:
+            raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
         return {"facility": row, "appeals": list_appeals(facility_id=facility_id)}
     return {"facilities": list_facility_ledgers(limit=25), "appeals": list_appeals(limit=25)}
 
@@ -497,6 +509,38 @@ async def execute_repayment_sweep(
     return result
 
 
+@app.post("/api/kendra/default", dependencies=[Depends(rate_limit("default", limit=10, per_seconds=60))])
+async def execute_default_liquidation(
+    payload: DefaultSweepRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """
+    Internal (HMAC) trigger for the scheduled default sweep: liquidates one facility past maturity + grace.
+    On-chain liquidation is permissionless after maturity, so the authenticated caller only chooses when it runs.
+    """
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return runner.run_default_sweep(payload.facility_id)
+
+
+@app.post("/api/kendra/reconcile", dependencies=[Depends(rate_limit("reconcile", limit=30, per_seconds=60))])
+async def reconcile_chain_submission(
+    payload: ReconcileRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """
+    Internal (HMAC) trigger for the scheduled reconciler: resolves a pending submission by its hash, or an
+    unanswered one by its idempotency key. Never resubmits; a facility with nothing pending is returned as is.
+    """
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if get_facility_ledger(payload.facility_id) is None:
+        raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{payload.facility_id}' does not exist.")
+    return runner.reconcile_pending(payload.facility_id)
+
+
 @app.post("/api/kendra/bailout", dependencies=[Depends(rate_limit("bailout", limit=10, per_seconds=60))])
 async def execute_flash_bailout(
     payload: FlashBailoutRequest,
@@ -505,12 +549,13 @@ async def execute_flash_bailout(
     x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
 ):
     """
-    Triggers emergency autonomous monsoon flash bailout for covariant weather shocks.
-    Unlocks peer collateral without slashing social reputation.
+    Deprecated route name: requests the one-shot 14-day monsoon grace extension on an ACTIVE facility.
+    The signed weather attestation is verified off-chain before the relayer call. Collateral stays locked.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
-    result = runner.run_flash_bailout(
+    result = runner.run_monsoon_grace(
         facility_id=payload.facility_id,
+        weather_attestation=payload.weather_attestation,
         reason=payload.trigger_reason,
     )
     return result
@@ -522,25 +567,23 @@ async def get_system_state(
     x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
     x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
 ):
-    """Returns current syndicate system state, agents, and contract parameters."""
+    """Current state from the durable ledger: the latest facility and its signed quorum (none before any run)."""
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    latest = (list_facility_ledgers(limit=1) or [None])[0]
+    terms = (latest or {}).get("terms") or {}
+    stakes = {g.lower(): int(st) for g, st in zip(terms.get("guarantors") or [], terms.get("guarantor_stakes") or [])}
     return {
         "status": "OPERATIONAL",
-        "current_facility": {
-            "invoice_id": "INV-2026-DHAKA-001",
-            "borrower": "AGT-01 (Rahim Store)",
-            "supplier": "Meghna Group Wholesale (0x71c...a91)",
-            "principal_bdt": 45000.00,
-            "gross_repayment_bdt": 45462.33,
-            "dscr": 1.6800,
-            "tenor_days": 30,
-            "status": "ACTIVE",
-        },
+        "current_facility": latest,
         "guarantor_quorum": [
-            {"agent_id": "AGT-04", "name": "Nasrin Pharmacy", "stake_pct": 40.0, "stake_bdt": 18184.93},
-            {"agent_id": "AGT-02", "name": "Fatema Textiles", "stake_pct": 35.0, "stake_bdt": 15911.82},
-            {"agent_id": "AGT-03", "name": "Kamal Agro", "stake_pct": 25.0, "stake_bdt": 11365.58},
-            {"agent_id": "AGT-05", "name": "Sohel Electronics", "stake_pct": 0.0, "stake_bdt": 0.00, "status": "ABSTAINED_CV_EXCEEDED"},
+            {"agent_id": aid, "alpha_star": alpha,
+             "stake_bdt": minor_to_bdt(stakes[runner.policies[aid].account_address.lower()])}
+            for aid, alpha in (terms.get("allocations") or {}).items()
+        ],
+        "agent_mandates": [
+            {"agent_id": p.agent_id, "max_alpha_bps": p.max_alpha_bps, "min_yield_apr_bps": p.min_yield_apr_bps,
+             "max_cv": p.max_cv}
+            for p in runner.policies.values()
         ],
         "macro_parameters": {
             "apr": 12.50,

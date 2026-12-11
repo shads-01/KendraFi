@@ -164,10 +164,10 @@ def get_active_persona_for_scenario(scenario: str) -> Dict[str, Any]:
     Guarantees 100% consistency between the phone header and the payload:
       - SCENARIO_A_VALID -> AGT-01 (Rahim Store)
       - SCENARIO_B_REDTEAM -> AGT-05 (Sohel Electronics - Adversarial Node)
-      - SCENARIO_C_SYBIL_WASH -> AGT-01 (Rahim Store)
+      - SCENARIO_C_SYBIL_WASH -> AGT-05 (Sohel Electronics - its own MFS transfers form the wash ring)
     """
     clean_scenario = scenario.strip().upper()
-    if clean_scenario == "SCENARIO_B_REDTEAM":
+    if clean_scenario in ("SCENARIO_B_REDTEAM", "SCENARIO_C_SYBIL_WASH"):
         return PERSONAS["AGT-05"]
     return PERSONAS["AGT-01"]
 

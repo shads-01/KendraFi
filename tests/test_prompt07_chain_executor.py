@@ -17,8 +17,9 @@ import subprocess
 import time
 from pathlib import Path
 import pytest
-from web3 import Web3
+from eth_abi import encode
 from eth_account import Account
+from web3 import Web3
 
 from api.core.chain_executor import (
     ZeroTrustSessionKeySigner,
@@ -26,6 +27,8 @@ from api.core.chain_executor import (
     EIP712_DOMAIN_TYPEHASH,
     BORROWER_INTENT_TYPEHASH,
     GUARANTEE_STAKE_TYPEHASH,
+    build_facility_terms,
+    hash_facility_terms,
     to_bytes32,
     to_bdtc_wei,
     from_bdtc_wei,
@@ -86,48 +89,44 @@ def test_address_normalization_and_checksumming():
     assert normalized == "0x71c0000000000000000000000000000000000a91"
 
 
-def test_borrower_intent_struct_hash(signer):
-    """Verifies borrower struct hash matches BORROWER_INTENT_TYPEHASH."""
-    invoice_id = "INV-2026-DHAKA-001"
-    borrower = signer.agent_wallets["AGT-01"]
-    supplier = "0x71c0000000000000000000000000000000000a91"
-    principal_wei = to_bdtc_wei(45000)
-    gross_wei = to_bdtc_wei(45462.33)
-
-    shash = signer.compute_borrower_struct_hash(
-        invoice_id=invoice_id,
-        borrower=borrower,
-        supplier=supplier,
-        principal_wei=principal_wei,
-        gross_repayment_wei=gross_wei,
+def _canonical_terms(signer, **overrides):
+    kwargs = dict(
+        invoice_id="INV-2026-DHAKA-001",
+        borrower=signer.agent_wallets["AGT-01"],
+        supplier="0x71c0000000000000000000000000000000000a91",
+        funder="0x" + "99" * 20,
+        principal=to_bdtc_wei(45000.00),
+        gross_repayment=to_bdtc_wei(45462.33),
+        tenor_days=30,
+        guarantors=[signer.agent_wallets[a] for a in ("AGT-04", "AGT-02", "AGT-03")],
+        guarantor_stakes=[to_bdtc_wei(18184.93), to_bdtc_wei(15911.82), to_bdtc_wei(11365.58)],
+        deadline=1767225600,
     )
-    assert isinstance(shash, bytes)
-    assert len(shash) == 32
+    kwargs.update(overrides)
+    return build_facility_terms(**kwargs)
 
-    typed_hash = signer.compute_typed_data_hash(shash)
-    assert isinstance(typed_hash, bytes)
-    assert len(typed_hash) == 32
+
+def test_borrower_intent_struct_hash(signer):
+    """BorrowerIntent(bytes32 termsHash,address borrower) binds the complete terms hash."""
+    terms = _canonical_terms(signer)
+    th = hash_facility_terms(terms)
+    shash = signer.compute_borrower_struct_hash(th, terms["borrower"])
+    assert shash == Web3.keccak(encode(["bytes32", "bytes32", "address"], [BORROWER_INTENT_TYPEHASH, th, terms["borrower"]]))
+    assert BORROWER_INTENT_TYPEHASH == Web3.keccak(text="BorrowerIntent(bytes32 termsHash,address borrower)")
 
 
 def test_guarantee_stake_struct_hash(signer):
-    """Verifies guarantee stake struct hash matches GUARANTEE_STAKE_TYPEHASH."""
-    invoice_id = "INV-2026-DHAKA-001"
-    borrower = signer.agent_wallets["AGT-01"]
-    supplier = "0x71c0000000000000000000000000000000000a91"
-    guarantor = signer.agent_wallets["AGT-04"]
-    principal_wei = to_bdtc_wei(45000)
-    stake_wei = to_bdtc_wei(18184.93)
-
-    shash = signer.compute_guarantee_struct_hash(
-        invoice_id=invoice_id,
-        borrower=borrower,
-        supplier=supplier,
-        principal_wei=principal_wei,
-        guarantor=guarantor,
-        stake_amount_wei=stake_wei,
+    """GuaranteeStake(bytes32 termsHash,address guarantor,uint256 stakeAmount)."""
+    terms = _canonical_terms(signer)
+    th = hash_facility_terms(terms)
+    g, stake = terms["guarantors"][0], terms["guarantorStakes"][0]
+    shash = signer.compute_guarantee_struct_hash(th, g, stake)
+    assert shash == Web3.keccak(
+        encode(["bytes32", "bytes32", "address", "uint256"], [GUARANTEE_STAKE_TYPEHASH, th, g, stake])
     )
-    assert isinstance(shash, bytes)
-    assert len(shash) == 32
+    assert GUARANTEE_STAKE_TYPEHASH == Web3.keccak(
+        text="GuaranteeStake(bytes32 termsHash,address guarantor,uint256 stakeAmount)"
+    )
 
 
 # ==============================================================================
@@ -135,89 +134,39 @@ def test_guarantee_stake_struct_hash(signer):
 # ==============================================================================
 
 def test_generate_and_verify_quorum_signatures(signer):
-    """
-    Verifies generation of 4-element quorumSignatures array:
-    [sig_borrower_AGT01, sig_AGT04, sig_AGT02, sig_AGT03].
-    Recovers each signature and asserts matching expected addresses.
-    """
-    invoice_id = "INV-2026-DHAKA-001"
-    borrower = signer.agent_wallets["AGT-01"]
-    supplier = "0x71c0000000000000000000000000000000000a91"
-    principal_wei = to_bdtc_wei(45000.00)
-    gross_wei = to_bdtc_wei(45462.33)
+    """Signature order: borrower, guarantor[0], guarantor[1], guarantor[2], all over the terms hash."""
+    terms = _canonical_terms(signer)
+    th = hash_facility_terms(terms)
+    quorum = signer.generate_quorum_signatures(terms=terms)
+    assert len(quorum) == 4 and all(isinstance(s, bytes) and len(s) == 65 for s in quorum)
 
-    guarantors = [
-        signer.agent_wallets["AGT-04"],
-        signer.agent_wallets["AGT-02"],
-        signer.agent_wallets["AGT-03"],
-    ]
-    stakes_wei = [
-        to_bdtc_wei(18184.93),
-        to_bdtc_wei(15911.82),
-        to_bdtc_wei(11365.58),
-    ]
-
-    quorum = signer.generate_quorum_signatures(
-        invoice_id=invoice_id,
-        borrower=borrower,
-        supplier=supplier,
-        principal_wei=principal_wei,
-        gross_repayment_wei=gross_wei,
-        guarantors=guarantors,
-        guarantor_stakes_wei=stakes_wei,
-    )
-
-    assert len(quorum) == 4
-    for sig in quorum:
-        assert isinstance(sig, bytes)
-        assert len(sig) == 65  # 32 bytes r + 32 bytes s + 1 byte v
-
-    # 1. Verify Borrower Signature (sig 0)
-    b_shash = signer.compute_borrower_struct_hash(
-        invoice_id, borrower, supplier, principal_wei, gross_wei
-    )
-    b_digest = signer.compute_typed_data_hash(b_shash)
-    assert signer.verify_signature(b_digest, quorum[0], borrower) is True
-
-    # 2. Verify Guarantor Signatures (sig 1, 2, 3)
+    b_digest = signer.compute_typed_data_hash(signer.compute_borrower_struct_hash(th, terms["borrower"]))
+    assert signer.verify_signature(b_digest, quorum[0], terms["borrower"]) is True
     for i in range(3):
-        g_shash = signer.compute_guarantee_struct_hash(
-            invoice_id, borrower, supplier, principal_wei, guarantors[i], stakes_wei[i]
+        g_digest = signer.compute_typed_data_hash(
+            signer.compute_guarantee_struct_hash(th, terms["guarantors"][i], terms["guarantorStakes"][i])
         )
-        g_digest = signer.compute_typed_data_hash(g_shash)
-        assert signer.verify_signature(g_digest, quorum[i + 1], guarantors[i]) is True
+        assert signer.verify_signature(g_digest, quorum[i + 1], terms["guarantors"][i]) is True
 
 
-def test_tampered_signature_fails_verification(signer):
-    """Verifies that tampering with signed data or signature causes verification to fail."""
-    invoice_id = "INV-2026-DHAKA-001"
-    borrower = signer.agent_wallets["AGT-01"]
-    supplier = "0x71c0000000000000000000000000000000000a91"
-    principal_wei = to_bdtc_wei(45000.00)
-    gross_wei = to_bdtc_wei(45462.33)
+def test_tampered_terms_fail_verification(signer):
+    """Changing any signed field (here tenor and grace) changes the terms hash and breaks the signature."""
+    terms = _canonical_terms(signer)
+    sig = signer.sign_borrower_intent(signer.agent_keys["AGT-01"], hash_facility_terms(terms), terms["borrower"])
+    for field, value in (("tenorDays", 31), ("graceDays", 0), ("funder", signer.agent_wallets["AGT-01"])):
+        tampered = hash_facility_terms({**terms, field: value})
+        digest = signer.compute_typed_data_hash(signer.compute_borrower_struct_hash(tampered, terms["borrower"]))
+        assert signer.verify_signature(digest, sig, terms["borrower"]) is False
 
-    sig = signer.sign_borrower_intent(
-        borrower_key=signer.agent_keys["AGT-01"],
-        invoice_id=invoice_id,
-        borrower=borrower,
-        supplier=supplier,
-        principal_wei=principal_wei,
-        gross_repayment_wei=gross_wei,
-    )
 
-    # Verify original
-    b_shash = signer.compute_borrower_struct_hash(
-        invoice_id, borrower, supplier, principal_wei, gross_wei
-    )
-    b_digest = signer.compute_typed_data_hash(b_shash)
-    assert signer.verify_signature(b_digest, sig, borrower) is True
-
-    # Tamper with gross repayment in struct hash
-    tampered_shash = signer.compute_borrower_struct_hash(
-        invoice_id, borrower, supplier, principal_wei, gross_wei + 1
-    )
-    tampered_digest = signer.compute_typed_data_hash(tampered_shash)
-    assert signer.verify_signature(tampered_digest, sig, borrower) is False
+def test_terms_builder_validates_shape(signer):
+    with pytest.raises(ValueError):
+        _canonical_terms(signer, guarantors=[signer.agent_wallets["AGT-04"]])
+    with pytest.raises(ValueError):
+        _canonical_terms(signer, grace_days=15)
+    terms = _canonical_terms(signer)
+    assert sum(terms["guarantorStakes"]) == terms["grossRepayment"]
+    assert Web3.is_checksum_address(terms["funder"])
 
 
 # ==============================================================================
@@ -312,6 +261,17 @@ def test_execute_onchain_monsoon_bailout_replay_mode(relayer):
     assert res["status"] == "SUCCESS"
     assert res["tx_hash"] is None
     assert res["bailout_reason"] == "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"
+
+
+def test_monsoon_grace_and_default_offline_modes_never_fake_hashes(relayer):
+    relayer.w3 = Web3(Web3.HTTPProvider("http://127.0.0.1:9999"))
+    grace = relayer.execute_onchain_monsoon_grace("INV-2026-DHAKA-001", Web3.keccak(text="TEST weather attestation"))
+    assert grace["tx_mode"] == "OFFLINE_SIMULATION" and grace["tx_hash"] is None
+    assert grace["extension_days"] == 14
+    default = relayer.execute_onchain_default_liquidation("INV-2026-DHAKA-001")
+    assert default["tx_mode"] == "OFFLINE_SIMULATION" and default["tx_hash"] is None
+    with pytest.raises(ValueError):
+        relayer.execute_onchain_monsoon_grace("INV-2026-DHAKA-001", b"\x00" * 32)
 
 
 def test_execute_onchain_adversarial_log_replay_mode(relayer):
@@ -593,6 +553,18 @@ def test_live_anvil_escrow_execution_and_repayment():
             signed_dep = w3.eth.account.sign_transaction(tx_dep, deployer_key)
             w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_dep.raw_transaction))
 
+        # Governance registers the Kendra members (EOA agents sign for themselves).
+        for member in [borrower_addr, *guarantor_addrs]:
+            tx_reg = escrow_contract.functions.registerAgentSessionSigner(member, member).build_transaction({
+                "from": deployer_acct.address,
+                "nonce": w3.eth.get_transaction_count(deployer_acct.address, "pending"),
+                "gas": 200000,
+                "gasPrice": max(w3.eth.gas_price, 10**9),
+                "chainId": chain_id,
+            })
+            signed_reg = w3.eth.account.sign_transaction(tx_reg, deployer_key)
+            w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_reg.raw_transaction))
+
         # 4. Initialize Relayer on HTTP JSON-RPC
         live_relayer = KendraChainRelayer(
             rpc_url=rpc_url,
@@ -626,7 +598,17 @@ def test_live_anvil_escrow_execution_and_repayment():
         sup_bal = bdtc_contract.functions.balanceOf(supplier).call()
         assert sup_bal == to_bdtc_wei(44325.00)
 
-        # 6. Execute Repayment Sweep Live
+        # 6. Monsoon grace: relayer-only one-shot +14 days on the live facility, collateral stays locked
+        inv_b32 = to_bytes32(invoice_id)
+        due_before = escrow_contract.functions.dueAt(inv_b32).call()
+        res_grace = live_relayer.execute_onchain_monsoon_grace(invoice_id, Web3.keccak(text="TEST-LABELLED weather"))
+        assert res_grace["tx_mode"] == "LIVE_RPC_BROADCAST", res_grace.get("error")
+        assert escrow_contract.functions.dueAt(inv_b32).call() - due_before == 14 * 86400
+        # The removed bailout is never broadcast, even when a live chain is configured.
+        shim = live_relayer.execute_onchain_monsoon_bailout(invoice_id)
+        assert shim["tx_mode"] == "ONCHAIN_ERROR" and shim["tx_hash"] is None
+
+        # 7. Execute Repayment Sweep Live
         res_sweep = live_relayer.execute_onchain_repayment_sweep(
             invoice_id=invoice_id,
             amount_bdt=45462.33,
@@ -644,3 +626,22 @@ def test_live_anvil_escrow_execution_and_repayment():
         if pyevm_server is not None:
             pyevm_server.shutdown()
             pyevm_server.server_close()
+
+
+def test_fallback_escrow_abi_matches_compiled_artifact(relayer, monkeypatch):
+    """The inline ABI (used when contracts/out is absent, e.g. on Vercel) must match the compiled contract."""
+    artifact = Path(__file__).resolve().parent.parent / "contracts" / "out" / "KendraEscrow.sol" / "KendraEscrow.json"
+    if not artifact.exists():
+        pytest.skip("contracts/out not built")
+    compiled = {f["name"]: f for f in json.loads(artifact.read_text())["abi"] if f.get("type") == "function"}
+    monkeypatch.setattr(Path, "exists", lambda self: False)
+    fallback = relayer._load_contract_abi("KendraEscrow")
+
+    def sig(fn):
+        def t(i):
+            return "(" + ",".join(t(c) for c in i["components"]) + ")" if i["type"] == "tuple" else i["type"]
+        return [t(i) for i in fn["inputs"]], [o["type"] for o in fn["outputs"]]
+
+    for fn in fallback:
+        assert fn["name"] in compiled, f"fallback ABI names removed function {fn['name']}"
+        assert sig(fn) == sig(compiled[fn["name"]]), fn["name"]

@@ -1,7 +1,9 @@
 {
-  "benchmark_label": "Empirical Synthetic Karwan Bazar Monte Carlo Backtest (1,000 Kendras / 5,000 Merchants) - GroupKFold out-of-sample validated vs WeBank +12% FATE target.",
+  "benchmark_kind": "SYNTHETIC_MECHANISM_SIMULATION",
+  "benchmark_label": "Synthetic mechanism simulation (1,000 Kendras / 5,000 merchants): a designed peer-staking, entropy-gating and monsoon-buffer mechanism parameterises default propensity, so the measured difference is within-simulation signal, not field or causal evidence.",
+  "canonical_capital_stack_bdt": 90462.33,
   "scientific_citations": [
-    "WeBank FATE (Federated AI Technology Enabler) IEEE P3652.1 Published Benchmark (+12% AUC Uplift in Micro-Enterprise Underwriting)",
+    "WeBank FATE (Federated AI Technology Enabler) IEEE P3652.1 published work on federated credit modelling (reference point, not a validated target here)",
     "Ghatak, M. (1999) 'Group Lending, Local Information and Peer Selection', Journal of Development Economics",
     "Besley, T. and Coate, S. (1995) 'Group Lending, Repayment Incentives and Social Collateral', Journal of Development Economics",
     "Stiglitz, J. E. (1990) 'Peer Monitoring and Credit Markets', World Bank Economic Review"
@@ -13,7 +15,15 @@
     "test_merchants": 1000,
     "monsoon_shock_prob_pct": 10.0,
     "ground_truth_test_defaults": 367,
-    "test_default_rate_pct": 36.7
+    "test_default_rate_pct": 36.7,
+    "structural_circularity_disclosed": true,
+    "structural_circularity_note": "peer stake share, H_st gating and the monsoon buffer are terms in the generator's default propensity, so the KendraFi advantage is partly built into the synthetic world",
+    "canonical_facility": {
+      "principal_bdt": 45000.0,
+      "gross_repayment_bdt": 45462.33,
+      "apr": 0.125,
+      "tenor_days": 30
+    }
   },
   "solo_mfs_baseline": {
     "model_type": "Logistic Regression (Solo MFS Features X_A only)",
@@ -25,22 +35,32 @@
     "approval_rate_pct": 69.1
   },
   "kendrafi_fate_protocol": {
-    "model_type": "Logistic Regression (WeBank FATE X_A, X_B + Besley-Coate Peer Staking)",
+    "model_type": "Local logistic regression (synthetic features + peer staking; not a FATE federation)",
     "roc_auc": 0.8769,
     "pr_auc": 0.8233,
     "brier_score": 0.1338,
     "raw_borrower_stress_rate_pct": 15.54,
     "net_bank_loss_pct": 10.68,
     "peer_stake_absorption_rate_pct": 31.31,
-    "approval_rate_pct": 63.7
+    "approval_rate_pct": 63.7,
+    "approved_loans": 637,
+    "defaulted_approved_loans": 99,
+    "exposure_bdt": 28665000.0,
+    "default_exposure_bdt": 4455000.0,
+    "guarantee_recovery_bdt": 3291026.49,
+    "exposure_weighted_lgd_bdt": 1163973.51,
+    "reserve_depletion_bdt": 994780.99,
+    "bdt_accounting_note": "exposure = approved loans x 45,000 BDT; guarantee_recovery + exposure_weighted_lgd = default_exposure; reserve_depletion is the LGD left by loans whose peer coverage falls below 80% (covariant shock)"
   },
   "empirical_uplifts": {
+    "uplift_interpretation": "within_simulation_difference_not_field_evidence",
     "absolute_auc_increase": 0.1579,
     "relative_auc_uplift_pct": 21.96,
-    "published_webank_target_pct": 12.0,
-    "meets_webank_target": true,
+    "reference_model_target_pct": 12.0,
+    "meets_reference_target_in_simulation": true,
     "net_bank_loss_reduction_pct": 60.76,
-    "brier_error_reduction_pct": 33.71
+    "brier_error_reduction_pct": 33.71,
+    "note": "uplifts are differences between two models inside one synthetic world; they are not observed SME outcomes"
   },
   "cross_validation_5fold": {
     "method": "5-Fold GroupKFold (Cluster-Isolated Kendras)",

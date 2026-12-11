@@ -48,6 +48,14 @@ Variable names and placeholders are in `.env.example`. Each process gets only th
 | `/etc/kendrafi/agent-0N.env` (N = 1…5) | that agent's process only (unit added at integration by Lead 2) | `AGT_0N_SESSION_PRIVATE_KEY` and nothing else secret. If all five agents share this host, disclose it (CONTEXT.md Hosting). |
 | `/etc/kendrafi/next.env` | `kendrafi-next` only | Supabase URL/keys, `ZEROTRUST_*` HMAC, `MFS_WEBHOOK_SECRET`, `PYTHON_RISK_ENGINE_URL`. **No relayer or agent keys.** |
 
+> **As integrated (independent review I3/I5, 2026-12-11): the table above is the target, not the current code.**
+> In the integrated branch the FastAPI process (a) reads all five `AGT_0N_SESSION_PRIVATE_KEY` values itself
+> (`api/agents/signer.py`) and (b) broadcasts `extendMonsoonGrace` and `liquidateDefault` with its own
+> `RELAYER_PRIVATE_KEY` (`api/agents/chain_gateway.py` `_via_relayer`). So the FastAPI host must hold those
+> keys for monsoon/default to go live, and it is a **second relayer** sharing the relayer nonce with the worker.
+> Run FastAPI on this same single host, never on Vercel serverless with these keys, and never run grace/default
+> concurrently with an origination. Moving both into the worker is open work, not a delivered control.
+
 Rules: files are `root:kendrafi 0640`; never put a secret in a unit file, a command line or git;
 `TEST_BYPASS_AUTH` and `ALLOW_DEMO_SIMULATION` must be `"false"` on every public host; the worker must log
 transaction hashes and states only, never keys, raw signatures-in-progress or environment values.

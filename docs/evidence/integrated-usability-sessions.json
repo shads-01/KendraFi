@@ -1,0 +1,7 @@
+{
+  "evidence_mode": "INTEGRATED_PROTOCOL_REVIEW",
+  "status": "EVIDENCE_PENDING",
+  "invented_metrics": false,
+  "note": "No integrated-backend sessions have been conducted. Record the five consented merchant sessions run against the integrated backend here, separately from docs/evidence/usability-sessions.json (FIXTURE_BACKED_UI_REVIEW). Never populate it with invented data.",
+  "sessions": []
+}

@@ -1,8 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { asNewVisitor } from "./visitor";
 
 test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> Escrow -> bKash Ledger -> DSCR Appeal + 2-of-3 Endorse", async ({
   page,
 }) => {
+  await asNewVisitor(page);
   await page.goto("/");
 
   // Switch default Bangla landing to EN before verifying English journey selectors
@@ -22,7 +24,8 @@ test("Real full-stack start-to-finish journey (no API mocks): Bangla request -> 
 
   // 4. Record 1 real daily bKash installment through HMAC-signed BFF -> SQLite ledger
   await page.getByRole("button", { name: /Record 1 Daily bKash Installment/i }).click();
-  await expect(page.getByText(/PARTIALLY_PAID · 1 pmt/i)).toBeVisible({ timeout: 20_000 });
+  // v1.1 durable state: a partial MFS receipt keeps the facility ACTIVE (PARTIALLY_PAID is retired).
+  await expect(page.getByText(/ACTIVE · 1 pmt/i)).toBeVisible({ timeout: 20_000 });
 
   // 5. Switch to Over-Limit Bangla request (2.5L -> real Tier-2 DSCR block) + Peer Second-Look Endorsement
   await page.getByRole("button", { name: /Over-Limit ৳250k/i }).click();

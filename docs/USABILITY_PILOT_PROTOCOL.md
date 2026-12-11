@@ -1,6 +1,13 @@
-# KendraFi — Karwan Bazar Shopkeeper Usability & Appeal Pilot Protocol
+# KendraFi - Karwan Bazar Shopkeeper Usability & Appeal Pilot Protocol
 
 > **Honesty Disclosure:** This protocol defines our structured Bangla field testing rubric and SUS (System Usability Scale) scorecard for real Karwan Bazar retailers. No fabricated participant quotes or invented test metrics are included here; field scores should be populated strictly after live merchant sessions.
+
+## 0. Evidence Mode (F5)
+
+- **Mode:** `FIXTURE_BACKED_UI_REVIEW` — every session reviews the UI prototype against the frozen v1.1 fixture API. Participants are told explicitly that this is a **UI prototype review, not a live lending decision** and no real money moves.
+- **Status:** `EVIDENCE_PENDING` (`docs/evidence/usability-sessions.json`). The gate (`scripts/validate_usability_evidence.py`, `tests/test_usability_evidence.py`) passes only with five complete consented sessions; it must never be satisfied with placeholders.
+- **Scope limit:** findings cover UI observations only (task completion, confusion, copy clarity). They do **not** validate the integrated lending protocol, DSCR accuracy, or on-chain behaviour; integrated-protocol validation is a separate integration-phase task.
+- **Consent:** record explicit verbal consent per participant (`consent_recorded: true`) and redact names to participant IDs (e.g. `KB-R01`).
 
 ---
 
@@ -24,3 +31,11 @@
 - **Measured SUS Score (Target >= 75 / 100):** `[Pending Field Session]`
 - **Unassisted Task Completion Rate:** `[Pending Field Session]`
 - **Top Bangla Copy Confusion Notes:** `[Pending Field Session]`
+
+Recorded sessions go to `docs/evidence/usability-sessions.json` (one record per
+participant: `participant_id`, `consent_recorded`, `session_minutes`,
+`evidence_mode: "FIXTURE_BACKED_UI_REVIEW"`, `task_results` keyed `UX-01`..`UX-05`
+with `{completed, seconds_unassisted, notes}`, optional `sus_score`, and
+`bangla_confusion_notes`). Observations land in
+`docs/research/ui-usability-findings.md`. Validate with
+`python scripts/validate_usability_evidence.py` before citing any number.

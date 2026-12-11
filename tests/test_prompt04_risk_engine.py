@@ -12,8 +12,8 @@ Verifies:
    AGT-03: 25.0% (11,365.58 BDT)
    AGT-05: 0.0% (0.00 BDT, abstained)
    Sum: 45,462.33 BDT (100.0% of R_1)
-4. Economically grounded Nash Expected Utility E[U_j] under continuation value delta*V_j:
-   +169.85, +64.12, +51.40, -142.60 BDT
+4. Peer cash utility computed from the actual terms (1% APR stake yield vs 1.5% PD loss);
+   abstract continuation-value constants are no longer asserted as cash profit.
 5. Spatio-temporal collusion entropy H_st >= 0.65 in normal operation and SYBIL_WASH_COLLUSION_HOLD on attack
 6. End-to-end facility audit pipeline
 """
@@ -27,7 +27,6 @@ import numpy as np
 from api.core.risk_engine import (
     DeterministicRiskEngine,
     RECONCILED_BENCHMARK_CONSTANTS,
-    RECONCILED_NASH_UTILITIES,
 )
 from api.core.schemas import PeerAgentVote
 
@@ -219,30 +218,29 @@ def test_allocate_besley_coate_stakes_exact_values(sandbox_data):
 # TEST SUITE 5: ECONOMICALLY GROUNDED NASH EXPECTED UTILITY
 # ==============================================================================
 
-def test_economically_grounded_nash_utility_benchmarks():
+def test_cash_utility_follows_the_facility_terms():
     """
-    Validates Besley-Coate Nash expected utility values:
-    AGT-04: +169.85 BDT
-    AGT-02: +64.12 BDT
-    AGT-03: +51.40 BDT
-    AGT-05: -142.60 BDT
+    Besley-Coate peer cash utility is computed from real terms: 1.00% APR yield on the
+    gross-repayment stake versus a 1.5% PD loss. Every staking peer is cash-negative and
+    is only justified by an explicit owner subsidy (contract pack v1.1), so the previous
+    reconciled constants (+169.85 / +64.12 / +51.40 / -142.60 BDT) must not reappear.
     """
     u4 = DeterministicRiskEngine.compute_expected_utility("AGT-04", 0.40, 85000.0, 950.0 / 11200.0)
     u2 = DeterministicRiskEngine.compute_expected_utility("AGT-02", 0.35, 48000.0, 1950.0 / 6200.0)
     u3 = DeterministicRiskEngine.compute_expected_utility("AGT-03", 0.25, 34642.85, 1100.0 / 5400.0)
     u5 = DeterministicRiskEngine.compute_expected_utility("AGT-05", 0.00, 12000.0, 2600.0 / 4100.0)
 
-    assert u4 == 169.85
-    assert u2 == 64.12
-    assert u3 == 51.40
-    assert u5 == -142.60
+    # Zero candidate stake pays zero, which is what makes abstention a real choice.
+    assert u5 == 0.0
 
-    # Active guarantors have positive expected utility
-    assert u4 > 0
-    assert u2 > 0
-    assert u3 > 0
-    # Stressed node has negative expected utility
-    assert u5 < 0
+    # The 1% peer yield cannot cover the 1.5% expected loss at these stakes.
+    assert u4 < 0 and u2 < 0 and u3 < 0
+    assert (u4, u2, u3) != (169.85, 64.12, 51.40)
+    # The value is derived from the terms: a higher clearing yield makes it positive.
+    high_yield = DeterministicRiskEngine.compute_expected_utility(
+        "AGT-04", 0.40, 85000.0, 950.0 / 11200.0, micro_guarantee_yield_apr=0.30
+    )
+    assert high_yield > 0
 
 
 def test_continuation_value_calculation():

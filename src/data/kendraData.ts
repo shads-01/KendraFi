@@ -1,5 +1,5 @@
 export type ViewId = "overview" | "command" | "backtest";
-export type ScenarioId = "valid" | "blocked" | "bailout";
+export type ScenarioId = "valid" | "blocked" | "wash";
 export type UiLang = "en" | "bn";
 export type PipelineStepStatus = "pending" | "active" | "complete" | "blocked" | "warn";
 
@@ -11,33 +11,14 @@ export interface CustomLoanPayload {
   tenorDays?: number;
 }
 
-export interface LivePeerVote {
-  agent_id: string;
-  alpha_star: number;
-  stake_bdt: number;
-  expected_utility_bdt: number;
-  decision: string;
-}
-
-export interface LiveSignerProof {
-  agent_id: string;
-  name: string;
-  role: string;
-  stake: string;
-  address: string;
-  signature: string;
-}
-
-export interface LiveRepayReceipt {
-  txMode: string;
-  txHash: string | null;
-  blockNumber: number;
-  gasUsed?: number;
-  explorerUrl: string | null;
-  badge?: string;
-  totalYieldBdt?: number;
-  error?: string;
-}
+// The execution receipt is defined next to the v1.1 parser so the UI cannot
+// drift from the contract pack.
+export type {
+  LiveChainReceipt,
+  LivePeerVote,
+  LiveSigner,
+  RepayReceipt as LiveRepayReceipt,
+} from "../lib/execution-result";
 
 export interface LiveLedgerSummary {
   facility_id: string;
@@ -68,38 +49,6 @@ export interface LiveAppealResult {
   reviewer_notes: string;
 }
 
-export interface LiveChainReceipt {
-  facilityId: string;
-  txMode: string;
-  txHash: string | null;
-  simulationId?: string;
-  blockNumber: number;
-  gasUsed?: number;
-  explorerUrl: string | null;
-  badge?: string;
-  note?: string;
-  error?: string;
-  status?: string;
-  isCustomLive?: boolean;
-  customText?: string;
-  perceptionSource?: string;
-  rawOcrText?: string;
-  supplierName?: string;
-  principalBdt?: number;
-  tenorDays?: number;
-  zkCommitmentShort?: string;
-  interceptReason?: string;
-  contractAddress?: string;
-  dscr?: number;
-  netSupplierPayoutBdt?: number;
-  mdrFeeBdt?: number;
-  grossRepaymentBdt?: number;
-  peerVotes?: LivePeerVote[];
-  signerProofs?: LiveSignerProof[];
-  ledger?: LiveLedgerSummary;
-  repayReceipt?: LiveRepayReceipt;
-}
-
 export interface AgentNode {
   id: string;
   initials: string;
@@ -119,18 +68,6 @@ export interface AgentNode {
   coords: { x: number; y: number };
   status: "borrower" | "guarantor" | "abstained";
   note: string;
-}
-
-export interface CNPMessageItem {
-  id: string;
-  round: 1 | 2 | 3;
-  senderId: string;
-  senderName: string;
-  type: string;
-  shareLabel: string;
-  aprBps: number;
-  utilityBdt: number;
-  summary: string;
 }
 
 export interface FirewallGate {
@@ -526,59 +463,57 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     },
   },
 
-  bailout: {
-    id: "bailout",
+  wash: {
+    id: "wash",
     code: "SCENARIO_C_SYBIL_WASH",
     number: "03",
-    title: "Monsoon Sales Drop Relief",
-    shortTitle: "Monsoon Relief",
-    fsmLabel: "Relief Active",
-    fsmBn: "বর্ষা শক জরুরি বেইলআউট",
+    title: "Circular Wash Ring Held",
+    shortTitle: "Wash-Ring Hold",
+    fsmLabel: "Held",
+    fsmBn: "ওয়াশ/কারচুপি হোল্ড",
     tone: "warn",
     summary:
-      "When heavy monsoon flooding cuts Karwan Bazar footfall by 44.2%, the emergency reserve steps in to cushion repayments so honest shopkeepers and their backers aren't penalized.",
-    outcomeHeadline: "Emergency flood reserve activated · Peer backers protected",
-    latencyMs: 16.4,
+      "Sohel Electronics asks for a ৳45,000 stock loan, but its own mobile-money transfers loop money through two wallets and back. The risk check holds the request before any neighbor is asked to back it.",
+    outcomeHeadline: "Held for circular transfers · no facility, no backers, ৳0.00 paid out",
+    latencyMs: 9.2,
     merchant: {
-      agentId: "AGT-01",
-      initials: "RS",
-      name: "Rahim Store",
-      nameBn: "রহিম স্টোর",
-      owner: "Abdur Rahim Mollah",
-      market: "Karwan Bazar Wholesale Market, Dhaka",
-      badge: "Flood relief eligible",
-      dailyInflow: "৳4,743 / day (−44.2% monsoon drop)",
-      dscrLabel: "1.68× pre-flood",
-      voiceDuration: "0:05",
-      quoteEn:
-        "Heavy monsoon flooding slowed market traffic across Karwan Bazar this week; requesting flood buffer on our ৳45,000 stock loan.",
-      quoteBn:
-        "মেঘনা গ্রুপ থেকে ৫০ বস্তা মিনিকেট চাল কিনতে ৪৫,০০০ টাকা দরকার, বর্ষার কারণে বাজার বিক্রয় হ্রাস পেয়েছে।",
+      agentId: "AGT-05",
+      initials: "SE",
+      name: "Sohel Electronics",
+      nameBn: "সোহেল ইলেকট্রনিক্স",
+      owner: "Md. Sohel Rana",
+      market: "Patuatuli Electronics Hub, Old Dhaka",
+      badge: "Circular transfers found",
+      dailyInflow: "Inflows include a 3-wallet loop",
+      dscrLabel: "Not computed (held)",
+      voiceDuration: "0:04",
+      quoteEn: "Requesting quick approval for a ৳45,000 consumer-staples restock.",
+      quoteBn: "৪৫,০০০ টাকার পণ্য কেনার জন্য দ্রুত অনুমোদন চাই।",
       audioFiles: {
-        bnFemale: assetUrl("audio/rahim_store_bn_female.mp3"),
-        bnMale: assetUrl("audio/rahim_store_bn_male.mp3"),
-        enFemale: assetUrl("audio/rahim_store_en_female.mp3"),
-        enMale: assetUrl("audio/rahim_store_en_male.mp3"),
+        bnFemale: assetUrl("audio/sohel_electronics_bn_female.mp3"),
+        bnMale: assetUrl("audio/sohel_electronics_bn_male.mp3"),
+        enFemale: assetUrl("audio/sohel_electronics_en_female.mp3"),
+        enMale: assetUrl("audio/sohel_electronics_en_male.mp3"),
       },
       invoice: {
         invoiceNo: "INV #SQ-2026-3312",
         supplier: "Square Consumer Products (SQUARE-04)",
         supplierWallet: "0xA4F0...0D77",
-        items: "Packaged Consumer Staples · Monsoon Buffer Protected",
+        items: "Packaged Consumer Staples",
         principalBdt: 45000,
         tenorDays: 30,
         kybVerified: true,
-        kybLabel: "KYB Verified · Reserve Active",
+        kybLabel: "KYB Verified supplier",
         rawOcr:
-          "SQUARE CONSUMER PRODUCTS LTD - BULK DISTRIBUTION\nInvoice #SQ-2026-3312 | Buyer: Rahim Store | Supplier: SQUARE-04\nWallet: 0xA4F0000000000000000000000000000000000D77\nAmount: 45,000.00 BDT | Exogenous Trigger: Karwan Bazar -44.2% Monsoon Shock",
+          "SQUARE CONSUMER PRODUCTS LTD - BULK DISTRIBUTION\nInvoice #SQ-2026-3312 | Buyer: Sohel Electronics | Supplier: SQUARE-04\nWallet: 0xA4F0000000000000000000000000000000000D77\nAmount: 45,000.00 BDT | Tenor: 30 Days",
       },
     },
     quorum: {
-      coveragePct: 100,
-      signedCount: "4 of 5 Protected",
-      totalStakedBdt: 45462.33,
-      fateSurvivalPct: 94.8,
-      statusNote: "Reserve fund absorbs the market-wide slowdown without seizing peer deposits",
+      coveragePct: 0,
+      signedCount: "Held",
+      totalStakedBdt: 0,
+      fateSurvivalPct: 0,
+      statusNote: "Held before asking neighboring shops to back the request",
     },
     firewall: [
       {
@@ -591,211 +526,47 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       {
         tier: "Step 2",
         title: "Registered supplier check",
-        detail: "SQUARE-04 corporate settlement address verified",
+        detail: "SQUARE-04 settlement address is registered",
         status: "pass",
         badge: "Verified",
       },
       {
         tier: "Step 3",
-        title: "Market-wide weather check",
-        detail: "Confirmed −44.2% market-wide sales drop across Karwan Bazar",
-        status: "warn",
-        badge: "Flood drop",
+        title: "Circular-transfer check",
+        detail: "The borrower's own transfers form a 3-wallet loop; repayment capacity is not computed",
+        status: "blocked",
+        badge: "Held",
       },
       {
         tier: "Step 4",
-        title: "Emergency reserve payout",
-        detail: "Reserve cushion modeled locally (PyEVM verified · live Base Sepolia pending)",
-        status: "warn",
-        badge: "Protected",
+        title: "Group co-signing",
+        detail: "No negotiation, signatures, or escrow; collateral stays locked",
+        status: "idle",
+        badge: "Not started",
       },
     ],
     alert: {
-      title: "Market-wide monsoon relief activated",
-      tier: "Weather & circular-transfer check",
+      title: "Circular wash ring held",
+      tier: "Payment-graph check",
       detail:
-        "Because sales dropped across the entire market at once (−44.2%), the reserve fund pauses penalties and protects all three backing shops.",
-      ruleRef: "Reserve protection protocol staged (offline simulation)",
+        "Money left Sohel Electronics, passed through two wallets, and came back. The hold is an anomaly flag on the borrower's own evidence, not a fraud verdict; the shop can appeal for a peer second look.",
+      ruleRef: "SYBIL_WASH_COLLUSION_HOLD · ৳0.00 paid out",
     },
     settlement: {
-      principalBdt: 45000,
-      interestBdt: 462.33,
-      grossRepaymentBdt: 45462.33,
-      mdrRebateBdt: 675.0,
-      netSupplierPayoutBdt: 44325.0,
-      dailySweepBdt: 1515.41,
+      principalBdt: 0,
+      interestBdt: 0,
+      grossRepaymentBdt: 0,
+      mdrRebateBdt: 0,
+      netSupplierPayoutBdt: 0,
+      dailySweepBdt: 0,
       txMode: "PREVIEW",
       txHash: "",
       blockNumber: 0,
       explorerUrl: "",
-      primaryActionLabel: "Re-verify Parametric Shield",
+      primaryActionLabel: "Held (No Facility Created)",
     },
   },
 };
-
-export const CNP_MESSAGES: CNPMessageItem[] = [
-  {
-    id: "cnp-1",
-    round: 1,
-    senderId: "AGT-01",
-    senderName: "Rahim Store",
-    type: "CFP_BROADCAST",
-    shareLabel: "100% Req",
-    aprBps: 85,
-    utilityBdt: 0,
-    summary:
-      "Broadcasts ৳45,000 restock guarantee call (R = ৳45,462.33) with 16-bit secp256k1 solvency commitment 0x0360ff8c...",
-  },
-  {
-    id: "cnp-2",
-    round: 1,
-    senderId: "AGT-04",
-    senderName: "Nasrin Pharmacy",
-    type: "PROVISIONAL_BID",
-    shareLabel: "40.0% Cap",
-    aprBps: 85,
-    utilityBdt: 169.85,
-    summary:
-      "Optimal raw share is 51.6%, clamped to 40.0% max session-key ceiling (৳18,184.93). Leaves 11.6% residual.",
-  },
-  {
-    id: "cnp-3",
-    round: 1,
-    senderId: "AGT-02",
-    senderName: "Fatema Textiles",
-    type: "PROVISIONAL_BID",
-    shareLabel: "28.2%",
-    aprBps: 95,
-    utilityBdt: 64.12,
-    summary:
-      "Submits initial assortative bid of 28.2% (৳12,820.38) at 0.95% reservation yield from ৳48,000 buffer.",
-  },
-  {
-    id: "cnp-4",
-    round: 1,
-    senderId: "AGT-03",
-    senderName: "Kamal Agro",
-    type: "PROVISIONAL_BID",
-    shareLabel: "20.2%",
-    aprBps: 105,
-    utilityBdt: 51.4,
-    summary: "Submits initial 20.2% bid (৳9,183.39) at 1.05% reservation yield.",
-  },
-  {
-    id: "cnp-5",
-    round: 1,
-    senderId: "AGT-05",
-    senderName: "Sohel Electronics",
-    type: "ABSTAIN_STRESS",
-    shareLabel: "0.0%",
-    aprBps: 0,
-    utilityBdt: -142.6,
-    summary:
-      "Evaluates CV = 0.634 > 0.55 threshold → negative expected utility (−৳142.60). Prudently abstains.",
-  },
-  {
-    id: "cnp-6",
-    round: 2,
-    senderId: "AGT-01",
-    senderName: "Syndicate Clearing",
-    type: "DEFICIT_CALL",
-    shareLabel: "11.6% Gap",
-    aprBps: 100,
-    utilityBdt: 0,
-    summary:
-      "Raises offered guarantee yield to φ* = 1.00% APR (100 bps) to clear the 11.6% uncovered residual.",
-  },
-  {
-    id: "cnp-7",
-    round: 2,
-    senderId: "AGT-02",
-    senderName: "Fatema Textiles",
-    type: "STEP_UP_BID",
-    shareLabel: "28.2% → 35.0%",
-    aprBps: 100,
-    utilityBdt: 64.12,
-    summary:
-      "Recomputes Besley-Coate marginal utility at φ* = 1.00% and expands stake to 35.0% (৳15,911.82).",
-  },
-  {
-    id: "cnp-8",
-    round: 2,
-    senderId: "AGT-03",
-    senderName: "Kamal Agro",
-    type: "STEP_UP_BID",
-    shareLabel: "20.2% → 25.0%",
-    aprBps: 100,
-    utilityBdt: 51.4,
-    summary: "Accepts φ* = 1.00% APR clearing rate and steps up stake to 25.0% (৳11,365.58).",
-  },
-  {
-    id: "cnp-9",
-    round: 3,
-    senderId: "AGT-01",
-    senderName: "Quorum Cleared",
-    type: "NASH_CLEARED",
-    shareLabel: "100.0% Locked",
-    aprBps: 100,
-    utilityBdt: 1420.0,
-    summary:
-      "Exact 100.0% coverage reached (40% + 35% + 25%). All 4 participating session accounts sign EIP-712 digests.",
-  },
-];
-
-export const ZK_PROOF_SUMMARY = {
-  excessDeltaBdt: 19548,
-  rangeBounds: "[0, 65,535]",
-  provingTimeMs: "11.8 ms",
-  curve: "secp256k1 · 16-bit Pedersen CDS94 OR-Proof",
-  commitmentHex: "0x0360ff8c6e380f7842260504e1a90ae70ca8e441aa82c9f4543ef0472443a2f42f",
-  excessCommitmentHex: "0x0245c3ea3a5a9186fde2eaced509efe564d612618fa29915462be54fd7b6b4af5e",
-  supplierHmacHex: "0x2da868110286a26c5bb2a4b15782adfe0f38671d364353215ca6af2046901baf",
-  sampleBits: [
-    { bit: 0, point: "0268e15d05153795...284415d0", verified: true },
-    { bit: 1, point: "03a8ac3031a7efee...06a5396", verified: true },
-    { bit: 2, point: "02a5e9cdcc0022ee...4246c8b", verified: true },
-    { bit: 15, point: "029a05dab155c322...ab0eaba", verified: true },
-  ],
-};
-
-export const EIP712_SIGNERS = [
-  {
-    agentId: "AGT-01",
-    name: "Rahim Store",
-    role: "BorrowerIntent",
-    stake: "Principal ৳45,000",
-    address: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
-    signature:
-      "0x7c2fa3b3b523bf2dacd869f7815240330ff97de3a228c059d60c2aa76a435c700282dc60532ed18441d37f0adff7c11b03753a8535ef2ed1cd6fddb2419281011c",
-  },
-  {
-    agentId: "AGT-04",
-    name: "Nasrin Pharmacy",
-    role: "GuaranteeStake · 40.0%",
-    stake: "৳18,184.93",
-    address: "0xA4F0000000000000000000000000000000000D77",
-    signature:
-      "0x5a5645b501bad6f986ed69665e6aa9f02a26e6a65148971af353ac8044ada9a46a7fabb4164aabdc91872cb838998c9d66c3123bfc18e6daae56eb389095ab0b1b",
-  },
-  {
-    agentId: "AGT-02",
-    name: "Fatema Textiles",
-    role: "GuaranteeStake · 35.0%",
-    stake: "৳15,911.82",
-    address: "0x82D0000000000000000000000000000000000B42",
-    signature:
-      "0xcac8b508943150a13e2da2e5e6dd4fbab20709ca5b52b39342ad275b804139a266fd8071b436d4585e4a86ffbc047a852e5b32cacdd1a3cc28af274e6c80ba251b",
-  },
-  {
-    agentId: "AGT-03",
-    name: "Kamal Agro",
-    role: "GuaranteeStake · 25.0%",
-    stake: "৳11,365.58",
-    address: "0x93E0000000000000000000000000000000000C18",
-    signature:
-      "0xbae9af8c48aab6d0588e59170a7f33dee7bc619b03939ffeaa197e72554a183f7f2b8d1b7a7d52ae6bb10595ad64a0daf601c09a588b8d740160f68ff18b33701b",
-  },
-];
 
 export const BACKTEST_FEATURES = [
   {
@@ -835,8 +606,8 @@ export const BACKTEST_FEATURES = [
   },
   {
     rank: "06",
-    name: "Market-wide flood relief cushion",
-    category: "Emergency reserve",
+    name: "Market-wide monsoon stress exposure",
+    category: "Covariant shock",
     sharePct: 4.0,
     weight: "−0.0820",
   },

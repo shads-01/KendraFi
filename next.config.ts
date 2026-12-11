@@ -9,6 +9,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // A second dev server (the e2e chain-failure backend) needs its own build dir; default stays .next.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   async headers() {
     return [
       {

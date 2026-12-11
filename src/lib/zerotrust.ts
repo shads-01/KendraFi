@@ -170,6 +170,22 @@ export class PythonBackendError extends Error {
 }
 
 /**
+ * The end user's IP as the platform presented it to this BFF request, so FastAPI rate-limits each visitor
+ * instead of putting every visitor in the BFF's single bucket. undefined outside a request scope.
+ * shortcut: trusts the first x-forwarded-for hop (Vercel's edge overwrites it); behind another proxy, make that proxy overwrite it too.
+ */
+export async function endUserIp(): Promise<string | undefined> {
+  try {
+    // Lazy: plain-Node consumers of this module (tests/test_prompt02 HMAC interop) cannot resolve next/headers.
+    const { headers } = await import("next/headers");
+    const incoming = await headers();
+    return (incoming.get("x-forwarded-for") ?? incoming.get("x-real-ip") ?? "").split(",")[0].trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Dispatches an HMAC-authenticated HTTP POST request from Next.js BFF to FastAPI.
  */
 export async function callPythonBackend<T = unknown>(
@@ -186,11 +202,14 @@ export async function callPythonBackend<T = unknown>(
   const signed = (method === "GET" || method === "HEAD")
     ? signZeroTrustPayload("")
     : signZeroTrustPayload(body);
+  const clientIp = await endUserIp();
   const fetchOptions: RequestInit = {
     ...options,
     method,
     headers: {
       ...signed.headers,
+      // Not X-Forwarded-For: Vercel's edge overwrites that with the BFF's own egress IP.
+      ...(clientIp ? { "X-Kendra-End-User-IP": clientIp } : {}),
       ...(options.headers || {}),
     },
   };

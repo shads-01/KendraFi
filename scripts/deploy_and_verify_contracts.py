@@ -1,21 +1,29 @@
 # -*- coding: utf-8 -*-
 """
-Base Sepolia Production Deployment, Funding & Blockscout Source Verification Script
-==================================================================================
+Base Sepolia deployment and configuration for the bounded-autonomy protocol (Lead 1, Task C5).
+==============================================================================================
 Usage:
-    .venv\\Scripts\\python scripts/deploy_and_verify_contracts.py
+    python scripts/deploy_and_verify_contracts.py
 
-Prerequisites:
-    - Fresh wallets already populated in .env via deployment setup (RELAYER_PRIVATE_KEY, AGT_01..04)
-    - Small Base Sepolia ETH gas balance (~0.02 ETH) on RELAYER_ADDRESS
+Deploys MockBDTc, KendraEscrow and one AgentSessionAccount per agent (AGT-01 borrower,
+AGT-02..04 guarantors), registers each account's session key on the account and in the escrow,
+deposits guarantor collateral under the account addresses, gives the borrower account a capped
+repayment allowance, prefunds each account's EntryPoint v0.7 deposit (no paymaster: C0 did not
+prove sponsorship) and submits source verification to Blockscout.
+
+It does NOT execute the protocol. Origination, repayment, default and monsoon grace go through the
+AA worker (worker/src/server.js) and are recorded into contracts/deployment_receipt.json, which
+scripts/verify_testnet_protocol.py then checks against the chain. See
+docs/ONCHAIN_EXECUTION_EVIDENCE.md for the runbook.
+
+Prerequisites (.env, never printed):
+    RELAYER_PRIVATE_KEY with >= 0.02 Base Sepolia ETH, AGT_01..04_SESSION_PRIVATE_KEY.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import sys
-import time
 from pathlib import Path
 from typing import Any, Dict
 
@@ -26,7 +34,7 @@ from web3 import Web3
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from api.core.chain_executor import KNOWN_KYB_SUPPLIERS, KendraChainRelayer, to_bdtc_wei  # noqa: E402
+from api.core.chain_executor import to_bdtc_wei  # noqa: E402
 from scripts.compile_contracts import compile_contracts  # noqa: E402
 
 OUT_DIR = ROOT / "contracts" / "out"
@@ -70,7 +78,7 @@ def send_tx(w3: Web3, account: Account, tx_dict: Dict[str, Any]) -> Any:
     tx_dict["from"] = account.address
     tx_dict["nonce"] = nonce
     tx_dict["chainId"] = w3.eth.chain_id
-    if "gasPrice" not in tx_dict:
+    if "gasPrice" not in tx_dict and "maxFeePerGas" not in tx_dict:  # build_transaction sets EIP-1559 fees
         tx_dict["gasPrice"] = int(w3.eth.gas_price * 1.2)
     signed = w3.eth.account.sign_transaction(tx_dict, account.key)
     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
@@ -100,6 +108,30 @@ def verify_on_blockscout(
         return f"{resp.status_code}: {resp.text[:180]}"
 
 
+STANDARD_INPUT_SETTINGS = {  # must match scripts/compile_contracts.py
+    "evmVersion": "paris",
+    "viaIR": True,
+    "optimizer": {"enabled": True, "runs": 200},
+    "outputSelection": {"*": {"*": ["abi", "evm.bytecode.object", "metadata"]}},
+}
+AGENT_IDS = ("AGT-01", "AGT-02", "AGT-03", "AGT-04")  # borrower, then guarantors
+SESSION_MAX_ALPHA_BPS = 4000
+SESSION_TTL_SECONDS = 30 * 86400
+COLLATERAL_PER_GUARANTOR_BDT = 250_000  # valueless test BDTc, enough for the canonical stakes
+CANONICAL_GROSS_BDT = 45462.33  # contract pack v1.1 capped borrower repayment allowance
+ENTRYPOINT_ABI = [{"name": "depositTo", "type": "function", "stateMutability": "payable",
+                   "inputs": [{"name": "account", "type": "address"}], "outputs": []}]
+
+
+def standard_input() -> Dict[str, Any]:
+    src = ROOT / "contracts" / "src"
+    return {
+        "language": "Solidity",
+        "sources": {f"src/{f.name}": {"content": f.read_text(encoding="utf-8")} for f in sorted(src.glob("*.sol"))},
+        "settings": STANDARD_INPUT_SETTINGS,
+    }
+
+
 def main() -> None:
     env_path = ROOT / ".env"
     env = load_env(env_path)
@@ -108,158 +140,112 @@ def main() -> None:
     relayer_pk = env.get("RELAYER_PRIVATE_KEY", "")
     if not relayer_pk.startswith("0x") or len(relayer_pk) != 66:
         raise SystemExit("ERROR: RELAYER_PRIVATE_KEY missing in .env")
+    missing = [f"AGT_0{i}_SESSION_PRIVATE_KEY" for i in range(1, 5) if not env.get(f"AGT_0{i}_SESSION_PRIVATE_KEY")]
+    if missing:
+        raise SystemExit(f"ERROR: missing session keys in .env: {', '.join(missing)}")
+    prefund_wei = int(env.get("AA_PREFUND_WEI") or 2 * 10**15)  # 0.002 ETH per account
 
     relayer_acct = Account.from_key(relayer_pk)
     w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 30}))
     if not w3.is_connected():
         raise SystemExit(f"ERROR: Could not connect to RPC {rpc_url}")
+    if w3.eth.chain_id != 84532:
+        raise SystemExit(f"ERROR: RPC chain id {w3.eth.chain_id} is not Base Sepolia (84532)")
 
-    bal_wei = w3.eth.get_balance(relayer_acct.address)
-    bal_eth = float(w3.from_wei(bal_wei, "ether"))
+    bal_eth = float(w3.from_wei(w3.eth.get_balance(relayer_acct.address), "ether"))
     print(f"Relayer Address : {relayer_acct.address}")
     print(f"Base Sepolia ETH: {bal_eth:.6f} ETH")
-    if bal_eth < 0.005:
-        print("\n[NEED TESTNET GAS] Insufficient Base Sepolia ETH to deploy contracts.")
-        print(f"Send >= 0.01 Base Sepolia ETH to {relayer_acct.address} from a free faucet and re-run.")
+    if bal_eth < 0.02:
+        print(f"\n[NEED TESTNET GAS] Send >= 0.02 Base Sepolia ETH to {relayer_acct.address} and re-run.")
         raise SystemExit(2)
 
-    # Ensure fresh compilation artifacts exist
     compile_contracts()
+    art = lambda f, c: json.loads((OUT_DIR / f / f"{c}.json").read_text(encoding="utf-8"))  # noqa: E731
+    bdtc_art, escrow_art = art("MockBDTc.sol", "MockBDTc"), art("KendraEscrow.sol", "KendraEscrow")
+    acct_art = art("AgentSessionAccount.sol", "AgentSessionAccount")
+    deployment_txs: Dict[str, str] = {}
 
-    bdtc_art = json.loads((OUT_DIR / "MockBDTc.sol" / "MockBDTc.json").read_text(encoding="utf-8"))
-    escrow_art = json.loads((OUT_DIR / "KendraEscrow.sol" / "KendraEscrow.json").read_text(encoding="utf-8"))
-    acct_art = json.loads((OUT_DIR / "AgentSessionAccount.sol" / "AgentSessionAccount.json").read_text(encoding="utf-8"))
+    def deploy(label: str, artifact: Dict[str, Any], args: list, gas: int):
+        factory = w3.eth.contract(abi=artifact["abi"], bytecode=artifact["bytecode"]["object"])
+        rcpt = send_tx(w3, relayer_acct, factory.constructor(*args).build_transaction({"from": relayer_acct.address, "gas": gas}))
+        addr = Web3.to_checksum_address(rcpt.contractAddress)
+        deployment_txs[label] = "0x" + rcpt.transactionHash.hex().removeprefix("0x")
+        print(f"  -> {label}: {addr} (tx={deployment_txs[label]})")
+        return w3.eth.contract(address=addr, abi=artifact["abi"])
 
-    # 1. Deploy MockBDTc
-    print("\n[1/5] Deploying MockBDTc...")
-    Bdtc = w3.eth.contract(abi=bdtc_art["abi"], bytecode=bdtc_art["bytecode"]["object"])
-    bdtc_tx = Bdtc.constructor().build_transaction({"from": relayer_acct.address, "gas": 1_800_000})
-    bdtc_rcpt = send_tx(w3, relayer_acct, bdtc_tx)
-    bdtc_addr = Web3.to_checksum_address(bdtc_rcpt.contractAddress)
-    bdtc = w3.eth.contract(address=bdtc_addr, abi=bdtc_art["abi"])
-    print(f"  -> MockBDTc deployed: {bdtc_addr} (tx=0x{bdtc_rcpt.transactionHash.hex()})")
+    def call(fn, gas: int = 200_000, value: int = 0) -> None:
+        send_tx(w3, relayer_acct, fn.build_transaction({"from": relayer_acct.address, "gas": gas, "value": value}))
 
-    # 2. Deploy KendraEscrow
-    print("[2/5] Deploying KendraEscrow...")
-    Escrow = w3.eth.contract(abi=escrow_art["abi"], bytecode=escrow_art["bytecode"]["object"])
-    escrow_tx = Escrow.constructor(bdtc_addr, relayer_acct.address).build_transaction(
-        {"from": relayer_acct.address, "gas": 3_500_000}
-    )
-    escrow_rcpt = send_tx(w3, relayer_acct, escrow_tx)
-    escrow_addr = Web3.to_checksum_address(escrow_rcpt.contractAddress)
-    escrow = w3.eth.contract(address=escrow_addr, abi=escrow_art["abi"])
-    print(f"  -> KendraEscrow deployed: {escrow_addr} (tx=0x{escrow_rcpt.transactionHash.hex()})")
+    print("\n[1/5] Deploying MockBDTc and KendraEscrow...")
+    bdtc = deploy("MockBDTc", bdtc_art, [], 1_800_000)
+    escrow = deploy("KendraEscrow", escrow_art, [bdtc.address, relayer_acct.address], 5_000_000)
 
-    # 3. Deploy AgentSessionAccount smart wallets for AGT-01..AGT-04
-    print("[3/5] Deploying ERC-4337 AgentSessionAccounts & configuring policies...")
-    AgentAcct = w3.eth.contract(abi=acct_art["abi"], bytecode=acct_art["bytecode"]["object"])
-    session_expiry = int(time.time()) + 365 * 86400
-    agent_signers = {
-        aid: Account.from_key(env[f"AGT_0{i}_SESSION_PRIVATE_KEY"]).address
-        for i, aid in enumerate(["AGT-01", "AGT-02", "AGT-03", "AGT-04"], start=1)
+    print("[2/5] Deploying AgentSessionAccounts and binding session keys...")
+    session_signers = {
+        aid: Account.from_key(env[f"AGT_0{i}_SESSION_PRIVATE_KEY"]).address for i, aid in enumerate(AGENT_IDS, start=1)
     }
-    agent_accounts: Dict[str, str] = {}
-    for aid, signer_addr in agent_signers.items():
-        sa_tx = AgentAcct.constructor(relayer_acct.address, ENTRYPOINT_V07).build_transaction(
-            {"from": relayer_acct.address, "gas": 1_500_000}
-        )
-        sa_rcpt = send_tx(w3, relayer_acct, sa_tx)
-        sa_addr = Web3.to_checksum_address(sa_rcpt.contractAddress)
-        agent_accounts[aid] = sa_addr
-        sa = w3.eth.contract(address=sa_addr, abi=acct_art["abi"])
-        send_tx(w3, relayer_acct, sa.functions.setAllowedTarget(escrow_addr).build_transaction({"gas": 150_000}))
-        send_tx(
-            w3,
-            relayer_acct,
-            sa.functions.registerSessionKey(signer_addr, 4000, session_expiry).build_transaction({"gas": 150_000}),
-        )
-        print(f"  -> {aid} Smart Account: {sa_addr} (sessionSigner={signer_addr})")
+    expiry = w3.eth.get_block("latest")["timestamp"] + SESSION_TTL_SECONDS
+    accounts: Dict[str, str] = {}
+    for aid in AGENT_IDS:
+        sa = deploy(f"AgentSessionAccount:{aid}", acct_art, [relayer_acct.address, ENTRYPOINT_V07], 2_000_000)
+        accounts[aid] = sa.address
+        call(sa.functions.setAllowedTarget(escrow.address))
+        call(sa.functions.registerSessionKey(session_signers[aid], SESSION_MAX_ALPHA_BPS, expiry))
+        call(escrow.functions.registerAgentSessionSigner(sa.address, session_signers[aid]))
 
-    # 4. Fund Bailout Reserve & Deposit Guarantor Collateral Vaults
-    print("[4/5] Funding reserve pool & guarantor collateral vaults...")
-    send_tx(
-        w3, relayer_acct, bdtc.functions.mint(relayer_acct.address, to_bdtc_wei(1_500_000)).build_transaction({"gas": 150_000})
-    )
-    send_tx(
-        w3, relayer_acct, bdtc.functions.approve(escrow_addr, 2**256 - 1).build_transaction({"gas": 120_000})
-    )
-    send_tx(
-        w3, relayer_acct, escrow.functions.fundBailoutReserve(to_bdtc_wei(200_000)).build_transaction({"gas": 180_000})
-    )
-    for aid in ("AGT-04", "AGT-02", "AGT-03"):
-        send_tx(
-            w3,
-            relayer_acct,
-            escrow.functions.depositCollateral(agent_signers[aid], to_bdtc_wei(250_000)).build_transaction({"gas": 180_000}),
-        )
+    print("[3/5] Funding capital pool, guarantor collateral and capped borrower allowance...")
+    call(bdtc.functions.mint(relayer_acct.address, to_bdtc_wei(1_000_000)))
+    call(bdtc.functions.approve(escrow.address, 2**256 - 1))  # relayer is the facility funder
+    for aid in AGENT_IDS[1:]:
+        call(escrow.functions.depositCollateral(accounts[aid], to_bdtc_wei(COLLATERAL_PER_GUARANTOR_BDT)))
+    borrower = w3.eth.contract(address=accounts["AGT-01"], abi=acct_art["abi"])
+    call(bdtc.functions.mint(accounts["AGT-01"], to_bdtc_wei(100_000)))
+    approve_data = bdtc.encode_abi("approve", args=[escrow.address, to_bdtc_wei(CANONICAL_GROSS_BDT)])
+    call(borrower.functions.execute(bdtc.address, 0, approve_data))
 
-    # Save addresses to .env and process env
+    print("[4/5] Prefunding EntryPoint v0.7 deposits (no paymaster)...")
+    entry_point = w3.eth.contract(address=ENTRYPOINT_V07, abi=ENTRYPOINT_ABI)
+    for aid in AGENT_IDS:
+        call(entry_point.functions.depositTo(accounts[aid]), gas=100_000, value=prefund_wei)
+
     env_updates = {
-        "NEXT_PUBLIC_MOCK_BDTC_ADDRESS": bdtc_addr,
-        "NEXT_PUBLIC_KENDRA_ESCROW_ADDRESS": escrow_addr,
-        "NEXT_PUBLIC_AGENT_ACCOUNT_01": agent_accounts["AGT-01"],
-        "NEXT_PUBLIC_AGENT_ACCOUNT_02": agent_accounts["AGT-02"],
-        "NEXT_PUBLIC_AGENT_ACCOUNT_03": agent_accounts["AGT-03"],
-        "NEXT_PUBLIC_AGENT_ACCOUNT_04": agent_accounts["AGT-04"],
+        "NEXT_PUBLIC_MOCK_BDTC_ADDRESS": bdtc.address,
+        "NEXT_PUBLIC_KENDRA_ESCROW_ADDRESS": escrow.address,
+        "KENDRA_ESCROW_ADDRESS": escrow.address,
+        **{f"AGT_0{i}_ACCOUNT_ADDRESS": accounts[aid] for i, aid in enumerate(AGENT_IDS, start=1)},
     }
     save_env_updates(env_path, env_updates)
-    for k, v in env_updates.items():
-        os.environ[k] = v
 
-    # 5. Verify source on Blockscout
-    print("[5/5] Verifying contracts on Base Sepolia Blockscout...")
+    print("[5/5] Submitting source verification to Blockscout...")
     from eth_abi import encode
 
-    print("  MockBDTc:", verify_on_blockscout(bdtc_addr, "src/MockBDTc.sol:MockBDTc", std_in))
-    escrow_args = encode(["address", "address"], [bdtc_addr, relayer_acct.address]).hex()
-    print("  KendraEscrow:", verify_on_blockscout(escrow_addr, "src/KendraEscrow.sol:KendraEscrow", std_in, escrow_args))
-    sa01_args = encode(["address", "address"], [relayer_acct.address, ENTRYPOINT_V07]).hex()
-    print(
-        "  AgentSessionAccount:",
-        verify_on_blockscout(agent_accounts["AGT-01"], "src/AgentSessionAccount.sol:AgentSessionAccount", std_in, sa01_args),
-    )
-
-    # 6. Execute live smoke verification transactions on Base Sepolia
-    print("\n[LIVE VERIFICATION] Executing live on-chain smoke cycle...")
-    relayer = KendraChainRelayer(
-        rpc_url=rpc_url,
-        relayer_private_key=relayer_pk,
-        escrow_address=escrow_addr,
-        bdtc_address=bdtc_addr,
-        chain_id=84532,
-        allow_anvil_defaults=False,
-    )
-    fac_live = f"INV-2026-DHAKA-LIVE-{int(time.time())}"
-    r_escrow = relayer.execute_onchain_escrow(
-        invoice_id=fac_live,
-        borrower=agent_signers["AGT-01"],
-        supplier=KNOWN_KYB_SUPPLIERS["MEGHNA-01"],
-        principal_bdt=45000.0,
-        gross_repayment_bdt=45462.33,
-        tenor_days=30,
-        guarantors=[agent_signers["AGT-04"], agent_signers["AGT-02"], agent_signers["AGT-03"]],
-        guarantor_stakes_bdt=[18184.93, 15911.82, 11365.58],
-    )
-    r_repay = relayer.execute_onchain_repayment_sweep(invoice_id=fac_live, amount_bdt=45462.33)
-    r_bailout = relayer.execute_onchain_monsoon_bailout(invoice_id=f"INV-MONSOON-LIVE-{int(time.time())}")
-    r_intercept = relayer.execute_onchain_adversarial_log(
-        invoice_id=f"INV-REDTEAM-LIVE-{int(time.time())}",
-        invalid_supplier="0xDead00000000000000000000000000000000Beef",
-        reason="X402_UNVERIFIED_SUPPLIER_ADDRESS",
-    )
-
-    summary = {
-        "contracts": env_updates,
-        "live_transactions": {
-            "escrow": r_escrow,
-            "repay": r_repay,
-            "bailout": r_bailout,
-            "intercept": r_intercept,
-        },
+    std_in = standard_input()
+    verification = {
+        "MockBDTc": verify_on_blockscout(bdtc.address, "src/MockBDTc.sol:MockBDTc", std_in),
+        "KendraEscrow": verify_on_blockscout(
+            escrow.address, "src/KendraEscrow.sol:KendraEscrow", std_in,
+            encode(["address", "address"], [bdtc.address, relayer_acct.address]).hex(),
+        ),
+        "AgentSessionAccount": verify_on_blockscout(
+            accounts["AGT-01"], "src/AgentSessionAccount.sol:AgentSessionAccount", std_in,
+            encode(["address", "address"], [relayer_acct.address, ENTRYPOINT_V07]).hex(),
+        ),
     }
-    out_summary = ROOT / "contracts" / "deployment_receipt.json"
-    out_summary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(json.dumps(summary, indent=2))
+    for name, result in verification.items():
+        print(f"  {name}: {result}")
+
+    # Deployment facts only. Protocol sections (origination, repayment, default, monsoon, replay) are
+    # appended from real worker results; until then verify_testnet_protocol.py fails, as it should.
+    receipt = {
+        "chain_id": 84532,
+        "contracts": {"escrow": escrow.address, "bdtc": bdtc.address, "entryPoint": ENTRYPOINT_V07},
+        "accounts": accounts,
+        "deployment_txs": deployment_txs,
+        "blockscout_verification": verification,
+    }
+    out = ROOT / "contracts" / "deployment_receipt.json"
+    out.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    print(f"\nWrote {out.relative_to(ROOT)}. Next: run the protocol through the AA worker (see docs/ONCHAIN_EXECUTION_EVIDENCE.md).")
 
 
 if __name__ == "__main__":

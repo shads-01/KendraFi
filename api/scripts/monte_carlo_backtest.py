@@ -1,26 +1,33 @@
 # -*- coding: utf-8 -*-
 """
-KendraFi Empirical Synthetic Karwan Bazar Monte Carlo Backtester
-===============================================================
+KendraFi Synthetic Mechanism Simulation (Karwan Bazar Monte Carlo)
+==================================================================
 Competition: International AI Builders Congress 2026 (CloudCamp Bangladesh)
 Co-Organizer: Daffodil International University · Congress Day: Dec 26, 2026, Dhaka
 Theme: FinSphere AI - SME Capital Engine (working-capital & lending intelligence for small businesses)
 Location: api/scripts/monte_carlo_backtest.py
 
-Requirements & Scientific Methodology:
---------------------------------------
-1. Simulates 1,000 synthetic 5-member Kendras (5,000 nano-merchants) with realistic latent default
-   drivers: cashflow volatility (CV), circular wash-trading propensity, assortative peer quality (Ghatak 1999),
-   and 10% covariant monsoon weather shocks.
-2. Fits and evaluates genuine LogisticRegression models on:
-   - Model A (Solo MFS Metadata Baseline): Raw consumer MFS mobile features only (cold-start app).
-   - Model B (KendraFi FATE Hetero-LR + Besley-Coate): WeBank FATE enterprise features (X_A, X_B),
-     Besley-Coate peer assortative stakes, and spatio-temporal wash entropy (H_st).
-3. Computes true empirical ROC-AUC, PR-AUC, Brier score, and NPL default rates using numpy & scikit-learn.
-4. Outputs benchmark results labeled:
-   "Empirical Synthetic Karwan Bazar Monte Carlo Backtest (1,000 Kendras / 5,000 Merchants) -
-    benchmarked against WeBank's published +12% FATE Hetero-LR AUC uplift."
-5. Exports structured JSON summary to docs/backtest_results.json and api/data/monte_carlo_results.json.
+Scope (honest):
+----------------
+This is a synthetic mechanism simulation, not field or causal evidence. It generates
+1,000 synthetic 5-member Kendras (5,000 nano-merchants) whose labels are produced by an
+explicitly *designed* mechanism: peer staking, entropy gating, and the monsoon buffer enter
+the default propensity directly, so part of the measured difference is structural and is
+disclosed via ``dataset_parameters.structural_circularity_disclosed``.
+
+What it does show: both models are fitted out-of-sample on the same synthetic world, so the
+comparison is a fair test of whether the extra KendraFi features carry information inside
+that world. GroupKFold (cluster-isolated) is model validation, not external validation.
+
+1. Parameterises latent default drivers: cashflow volatility (CV), circular wash propensity,
+   assortative peer quality (Ghatak 1999), and covariant monsoon shocks.
+2. Fits LogisticRegression models on:
+   - Model A (Solo MFS Baseline): raw consumer MFS features only (cold-start app).
+   - Model B (KendraFi FATE Hetero-LR + Besley-Coate): FATE enterprise features (X_A, X_B),
+     Besley-Coate peer stake share, and spatio-temporal wash entropy (H_st).
+3. Reports discrimination metrics plus BDT-denominated exposure, guarantee recovery,
+   exposure-weighted LGD, and reserve depletion for the canonical 45,000 BDT facility.
+4. Exports structured JSON to docs/backtest_results.json and api/data/monte_carlo_results.json.
 """
 
 from __future__ import annotations
@@ -48,6 +55,15 @@ from sklearn.preprocessing import StandardScaler
 # Set random seed for scientific reproducibility
 RANDOM_SEED = 20260422
 np.random.seed(RANDOM_SEED)
+
+# Canonical facility terms (CONTEXT.md §2, Rule 5) used to convert rates into BDT.
+CANONICAL_PRINCIPAL_BDT = 45000.00
+CANONICAL_GROSS_REPAYMENT_BDT = 45462.33
+CANONICAL_APR = 0.1250
+CANONICAL_TENOR_DAYS = 30
+
+# The reserve must absorb covariant-shock losses that peer stakes cannot cover.
+INSUFFICIENT_PEER_COVERAGE = 0.80
 
 
 def generate_synthetic_kendras(
@@ -208,7 +224,7 @@ def generate_synthetic_kendras(
     return X_solo, X_kendra, y_default, metadata
 
 
-def run_empirical_backtest(
+def run_mechanism_simulation(
     n_kendras: int = 1000,
     kendra_size: int = 5,
     test_split_ratio: float = 0.20,
@@ -216,9 +232,12 @@ def run_empirical_backtest(
     include_stress_sweep: bool = True,
 ) -> Dict[str, Any]:
     """
-    Fits and evaluates genuine out-of-sample LogisticRegression models comparing
+    Fits and evaluates out-of-sample LogisticRegression models comparing
     (a) Solo MFS Metadata features vs. (b) KendraFi FATE Hetero-LR + Besley-Coate features.
-    Includes cluster-preserving 5-Fold GroupKFold cross-validation and monsoon shock stress sweeps.
+
+    Both models live inside the same synthetic mechanism, so the difference is a
+    within-simulation signal, never field or causal evidence. GroupKFold keeps clusters
+    intact; losses are reported in BDT against the canonical 45,000 BDT facility.
     """
     seed = RANDOM_SEED if abs(monsoon_shock_prob - 0.10) < 1e-9 else RANDOM_SEED + int(round(monsoon_shock_prob * 1000))
     np.random.seed(seed)
@@ -276,6 +295,19 @@ def run_empirical_backtest(
     kendra_net_bank_loss_pct = float(np.mean(bank_loss_kendra)) * 100.0 if kendra_approved_count > 0 else 0.0
     npl_reduction_pct = float(((solo_npl_rate * 100.0 - kendra_net_bank_loss_pct) / (solo_npl_rate * 100.0)) * 100.0) if solo_npl_rate > 0 else 0.0
 
+    # BDT accounting for the canonical 45,000 BDT facility, on approved test loans only.
+    # Peer stakes are the first loss absorber; whatever they cannot cover is what the
+    # syndicate reserve must deplete when a covariant shock leaves coverage short.
+    approved_defaults = (y_test == 1) & approved_kendra_mask
+    approved_stakes = np.clip(peer_guarantee_coverage, 0.0, 1.0)[approved_defaults]
+    exposure_bdt = float(kendra_approved_count * CANONICAL_PRINCIPAL_BDT)
+    default_exposure_bdt = float(np.sum(approved_defaults) * CANONICAL_PRINCIPAL_BDT)
+    guarantee_recovery_bdt = float(np.sum(approved_stakes) * CANONICAL_PRINCIPAL_BDT)
+    exposure_weighted_lgd_bdt = float(np.sum(1.0 - approved_stakes) * CANONICAL_PRINCIPAL_BDT)
+    reserve_depletion_bdt = float(
+        np.sum((1.0 - approved_stakes)[approved_stakes < INSUFFICIENT_PEER_COVERAGE]) * CANONICAL_PRINCIPAL_BDT
+    )
+
     # 2. 5-Fold GroupKFold Cross-Validation across all 1,000 Kendras (zero cluster leakage)
     gkf = GroupKFold(n_splits=5)
     cv_solo_aucs, cv_kendra_aucs, cv_solo_praucs, cv_kendra_praucs = [], [], [], []
@@ -305,7 +337,7 @@ def run_empirical_backtest(
     stress_sweep: List[Dict[str, Any]] = []
     if include_stress_sweep:
         for shock_p in (0.05, 0.10, 0.20, 0.35):
-            sub = run_empirical_backtest(
+            sub = run_mechanism_simulation(
                 n_kendras=n_kendras,
                 kendra_size=kendra_size,
                 test_split_ratio=test_split_ratio,
@@ -324,9 +356,15 @@ def run_empirical_backtest(
             })
 
     benchmark_results = {
-        "benchmark_label": "Empirical Synthetic Karwan Bazar Monte Carlo Backtest (1,000 Kendras / 5,000 Merchants) - GroupKFold out-of-sample validated vs WeBank +12% FATE target.",
+        "benchmark_kind": "SYNTHETIC_MECHANISM_SIMULATION",
+        "benchmark_label": (
+            "Synthetic mechanism simulation (1,000 Kendras / 5,000 merchants): a designed peer-staking, "
+            "entropy-gating and monsoon-buffer mechanism parameterises default propensity, so the measured "
+            "difference is within-simulation signal, not field or causal evidence."
+        ),
+        "canonical_capital_stack_bdt": round(CANONICAL_PRINCIPAL_BDT + CANONICAL_GROSS_REPAYMENT_BDT, 2),
         "scientific_citations": [
-            "WeBank FATE (Federated AI Technology Enabler) IEEE P3652.1 Published Benchmark (+12% AUC Uplift in Micro-Enterprise Underwriting)",
+            "WeBank FATE (Federated AI Technology Enabler) IEEE P3652.1 published work on federated credit modelling (reference point, not a validated target here)",
             "Ghatak, M. (1999) 'Group Lending, Local Information and Peer Selection', Journal of Development Economics",
             "Besley, T. and Coate, S. (1995) 'Group Lending, Repayment Incentives and Social Collateral', Journal of Development Economics",
             "Stiglitz, J. E. (1990) 'Peer Monitoring and Credit Markets', World Bank Economic Review",
@@ -339,6 +377,17 @@ def run_empirical_backtest(
             "monsoon_shock_prob_pct": round(monsoon_shock_prob * 100.0, 1),
             "ground_truth_test_defaults": int(np.sum(y_test)),
             "test_default_rate_pct": round(float(np.mean(y_test)) * 100.0, 2),
+            "structural_circularity_disclosed": True,
+            "structural_circularity_note": (
+                "peer stake share, H_st gating and the monsoon buffer are terms in the generator's "
+                "default propensity, so the KendraFi advantage is partly built into the synthetic world"
+            ),
+            "canonical_facility": {
+                "principal_bdt": CANONICAL_PRINCIPAL_BDT,
+                "gross_repayment_bdt": CANONICAL_GROSS_REPAYMENT_BDT,
+                "apr": CANONICAL_APR,
+                "tenor_days": CANONICAL_TENOR_DAYS,
+            },
         },
         "solo_mfs_baseline": {
             "model_type": "Logistic Regression (Solo MFS Features X_A only)",
@@ -350,7 +399,7 @@ def run_empirical_backtest(
             "approval_rate_pct": round((solo_approved_count / len(y_test)) * 100.0, 2),
         },
         "kendrafi_fate_protocol": {
-            "model_type": "Logistic Regression (WeBank FATE X_A, X_B + Besley-Coate Peer Staking)",
+            "model_type": "Local logistic regression (synthetic features + peer staking; not a FATE federation)",
             "roc_auc": round(auc_kendra, 4),
             "pr_auc": round(prauc_kendra, 4),
             "brier_score": round(brier_kendra, 4),
@@ -358,14 +407,28 @@ def run_empirical_backtest(
             "net_bank_loss_pct": round(kendra_net_bank_loss_pct, 2),
             "peer_stake_absorption_rate_pct": round((1.0 - (kendra_net_bank_loss_pct / (kendra_npl_rate * 100.0))) * 100.0, 2) if kendra_npl_rate > 0 else 100.0,
             "approval_rate_pct": round((kendra_approved_count / len(y_test)) * 100.0, 2),
+            "approved_loans": int(kendra_approved_count),
+            "defaulted_approved_loans": int(np.sum(approved_defaults)),
+            "exposure_bdt": round(exposure_bdt, 2),
+            "default_exposure_bdt": round(default_exposure_bdt, 2),
+            "guarantee_recovery_bdt": round(guarantee_recovery_bdt, 2),
+            "exposure_weighted_lgd_bdt": round(exposure_weighted_lgd_bdt, 2),
+            "reserve_depletion_bdt": round(reserve_depletion_bdt, 2),
+            "bdt_accounting_note": (
+                "exposure = approved loans x 45,000 BDT; guarantee_recovery + exposure_weighted_lgd "
+                "= default_exposure; reserve_depletion is the LGD left by loans whose peer coverage "
+                "falls below 80% (covariant shock)"
+            ),
         },
         "empirical_uplifts": {
+            "uplift_interpretation": "within_simulation_difference_not_field_evidence",
             "absolute_auc_increase": round(auc_kendra - auc_solo, 4),
             "relative_auc_uplift_pct": round(auc_uplift_pct, 2),
-            "published_webank_target_pct": 12.00,
-            "meets_webank_target": bool(auc_uplift_pct >= 10.0),
+            "reference_model_target_pct": 12.00,
+            "meets_reference_target_in_simulation": bool(auc_uplift_pct >= 10.0),
             "net_bank_loss_reduction_pct": round(npl_reduction_pct, 2),
             "brier_error_reduction_pct": round(((brier_solo - brier_kendra) / brier_solo) * 100.0, 2),
+            "note": "uplifts are differences between two models inside one synthetic world; they are not observed SME outcomes",
         },
         "cross_validation_5fold": {
             "method": "5-Fold GroupKFold (Cluster-Isolated Kendras)",
@@ -384,15 +447,20 @@ def run_empirical_backtest(
     return benchmark_results
 
 
+# Deprecated alias: existing callers (MCP server, scripts) keep working.
+run_empirical_backtest = run_mechanism_simulation
+
+
 def export_and_print_results():
-    """Executes backtest, writes JSON output artifacts, and prints executive summary table."""
+    """Executes the simulation, writes JSON output artifacts, and prints an executive summary."""
     print("=" * 80)
-    print("KENDRAFI EMPIRICAL MONTE CARLO BACKTESTER (1,000 KENDRAS / 5,000 MERCHANTS)")
+    print("KENDRAFI SYNTHETIC MECHANISM SIMULATION (1,000 KENDRAS / 5,000 MERCHANTS)")
     print("Theme: International AI Builders Congress 2026 (CloudCamp Bangladesh)")
+    print("Scope: designed mechanism, not field evidence - see dataset_parameters disclosures")
     print("=" * 80)
     print("Generating 1,000 synthetic Kendras with Ghatak assortative clustering & 10% monsoon shocks...")
     
-    results = run_empirical_backtest()
+    results = run_mechanism_simulation()
     
     # Ensure export directories exist
     docs_dir = Path("docs")
@@ -417,22 +485,28 @@ def export_and_print_results():
     uplift = results["empirical_uplifts"]
     
     print("\n" + "=" * 80)
-    print("EMPIRICAL BACKTEST COMPARATIVE BENCHMARK")
+    print("SYNTHETIC MECHANISM SIMULATION - COMPARATIVE SUMMARY")
     print("=" * 80)
-    print(f"{'Performance Metric':<32} | {'Solo MFS Baseline':<18} | {'KendraFi (Ours)':<18} | {'Empirical Uplift'}")
+    print(f"{'Performance Metric':<32} | {'Solo MFS Baseline':<18} | {'KendraFi (Ours)':<18} | {'Within-Simulation Difference'}")
     print("-" * 80)
-    print(f"{'ROC-AUC Score':<32} | {solo['roc_auc']:<18.4f} | {kendra['roc_auc']:<18.4f} | +{uplift['relative_auc_uplift_pct']:.2f}% (WeBank Target: +12%)")
+    print(f"{'ROC-AUC Score':<32} | {solo['roc_auc']:<18.4f} | {kendra['roc_auc']:<18.4f} | +{uplift['relative_auc_uplift_pct']:.2f}% (reference target: +12%)")
     print(f"{'PR-AUC (Precision-Recall)':<32} | {solo['pr_auc']:<18.4f} | {kendra['pr_auc']:<18.4f} | +{(kendra['pr_auc'] - solo['pr_auc']):.4f}")
     print(f"{'Borrower Stress / Raw Default':<32} | {solo['portfolio_npl_default_rate_pct']:<17.2f}% | {kendra['raw_borrower_stress_rate_pct']:<17.2f}% | Stressed nodes detected")
     print(f"{'Net Bank Portfolio NPL Loss':<32} | {solo['net_bank_loss_pct']:<17.2f}% | {kendra['net_bank_loss_pct']:<17.2f}% | -{uplift['net_bank_loss_reduction_pct']:.2f}% (Peer Absorption: {kendra['peer_stake_absorption_rate_pct']}%)")
     print(f"{'Approved Borrower Share':<32} | {solo['approval_rate_pct']:<17.2f}% | {kendra['approval_rate_pct']:<17.2f}% | Quality Preserved")
+    print("-" * 80)
+    print(f"{'Canonical capital stack':<32} | {'':<18} | {results['canonical_capital_stack_bdt']:<18,.2f} | BDT (45,000 principal + 45,462.33 guarantee)")
+    print(f"{'Approved exposure':<32} | {'':<18} | {kendra['exposure_bdt']:<18,.2f} | BDT")
+    print(f"{'Guarantee recovery':<32} | {'':<18} | {kendra['guarantee_recovery_bdt']:<18,.2f} | BDT (peer stakes absorb first loss)")
+    print(f"{'Exposure-weighted LGD':<32} | {'':<18} | {kendra['exposure_weighted_lgd_bdt']:<18,.2f} | BDT")
+    print(f"{'Reserve depletion':<32} | {'':<18} | {kendra['reserve_depletion_bdt']:<18,.2f} | BDT (coverage < 80%)")
     print("=" * 80)
-    print(f"\nOfficial Benchmark Citation:\n\"{results['benchmark_label']}\"\n")
+    print(f"\nBenchmark label:\n\"{results['benchmark_label']}\"\n")
     print("Top Feature Weights:")
     for idx, feat in enumerate(results["feature_importance_ranking"][:5], 1):
         print(f"  {idx}. {feat['feature']:<35} weight = {feat['weight']:+.4f}")
     print("=" * 80)
-    print("[SUCCESS]: Empirical Karwan Bazar Backtest execution completed.")
+    print("[SUCCESS]: Synthetic mechanism simulation completed (not field evidence).")
 
 
 if __name__ == "__main__":

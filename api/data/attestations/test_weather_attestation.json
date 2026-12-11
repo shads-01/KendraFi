@@ -1,0 +1,10 @@
+{
+  "attestation_id": "ATT-WEATHER-TEST-1",
+  "subject_id": "FAC-1",
+  "kind": "TEST_WEATHER_ATTESTATION",
+  "payload_hash": "0x414902f9eb1e8ba71cca093439f9ebc9be32434b3ce4a3f4ce8bf5520d02898b",
+  "issuer": "TEST-WEATHER-ORACLE",
+  "issued_at": 1784073600,
+  "expires_at": 4102444800,
+  "signature": "19aa94c2659a091c8f1db2412bca132d713081a69e39a78fa85477d419154444"
+}

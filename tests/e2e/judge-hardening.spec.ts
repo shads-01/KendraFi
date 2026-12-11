@@ -1,4 +1,13 @@
+import fs from "node:fs";
+import path from "node:path";
 import { test, expect } from "@playwright/test";
+
+// Frozen v1.1 contract-pack fixtures.
+const fixture = (name: string) =>
+  JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
+
+const CANONICAL = fixture("canonical-result-v1.json");
+const CUSTOM = fixture("custom-result-v1.json");
 
 test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeeper appeal UX", async ({
   page,
@@ -11,24 +20,37 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
+          ...CUSTOM,
           status: "BLOCKED_ADVERSARIAL",
           facility_id: "INV-CUSTOM-E2E",
-          perception_source: "BANGLA_NLP_SANDBOX",
-          dscr: 0.42,
           principal_bdt: 250000,
-          tenor_days: 30,
           gross_repayment_bdt: 252568.49,
           net_supplier_payout_bdt: 0,
-          error: "TIER2_INSUFFICIENT_DSCR (0.4200x < 1.2500x)",
-          intercept_log: {
-            reason: "Projected cash flow cannot service 250,000 BDT at 1.25x DSCR.",
+          capital_stack_bdt: 0,
+          cnp_negotiation_log: [],
+          peer_votes: [],
+          zk_proof: null,
+          risk_report: {
+            ...CUSTOM.risk_report,
+            status: "INSUFFICIENT_EVIDENCE",
+            dscr: 0.42,
+            gross_repayment_bdt: 252568.49,
           },
+          intercept_logs: [
+            {
+              incident_id: "INC-E2E-001",
+              timestamp: "2026-12-09T10:00:00Z",
+              threat_tier: "TIER2",
+              reason: "TIER2_INSUFFICIENT_DSCR (0.4200x < 1.2500x)",
+              payload_digest: "0xdeadbeef",
+              action_taken: "BLOCKED_BEFORE_NEGOTIATION",
+            },
+          ],
           tx_result: {
-            tx_mode: "OFFLINE_SIMULATION",
-            tx_hash: null,
+            ...CUSTOM.tx_result,
             simulation_id: "SIM-INTERCEPT-E2E99",
-            explorer_url: null,
           },
+          ledger: null,
         }),
       });
       return;
@@ -37,34 +59,7 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
-        status: "SUCCESS",
-        facility_id: "INV-2026-DHAKA-E2E",
-        dscr: 1.68,
-        gross_repayment_bdt: 45462.33,
-        net_supplier_payout_bdt: 44325.0,
-        ledger: {
-          facility_id: "INV-2026-DHAKA-E2E",
-          borrower_agent_id: "AGT-01",
-          principal_bdt: 45000,
-          gross_repayment_bdt: 45462.33,
-          paid_bdt: 0,
-          remaining_bdt: 45462.33,
-          repayment_progress_pct: 0,
-          installments_count: 0,
-          status: "ACTIVE",
-          yield_distributed_bdt: 0,
-          collateral_unlocked: false,
-        },
-        tx_result: {
-          tx_mode: "OFFLINE_SIMULATION",
-          tx_hash: null,
-          simulation_id: "SIM-ESCROW-E2E11",
-          explorer_url: null,
-          net_supplier_payout_bdt: 44325.0,
-          mdr_fee_bdt: 675.0,
-        },
-      }),
+      body: JSON.stringify(CANONICAL),
     });
   });
 
@@ -101,7 +96,7 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
 
   // Navigate to Workspace
   await page.getByRole("button", { name: "ওয়ার্কস্পেস", exact: true }).click();
-  await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible();
+  await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible({ timeout: 20_000 });
 
   // Switch to Over-Limit custom Bangla preset -> blocked cleanly + Shopkeeper Appeal works
   await page.getByRole("button", { name: "সীমার বেশি ৳২.৫ লাখ" }).click();

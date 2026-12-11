@@ -1,0 +1,7 @@
+{
+  "evidence_mode": "FIXTURE_BACKED_UI_REVIEW",
+  "status": "EVIDENCE_PENDING",
+  "invented_metrics": false,
+  "note": "No sessions have been conducted yet. This file must hold exactly five real, consented, redacted session records per docs/USABILITY_PILOT_PROTOCOL.md before the F5 gate passes. Never populate it with invented data.",
+  "sessions": []
+}

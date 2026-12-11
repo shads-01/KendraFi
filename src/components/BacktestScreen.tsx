@@ -205,17 +205,19 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
   const visibleCohorts = filteredCohorts.slice((safePage - 1) * perPage, safePage * perPage);
 
   return (
-    <main className="kf-page" aria-label="Monte Carlo backtest analytics">
+    <main className="kf-page" aria-label="Synthetic mechanism simulation analytics">
       {/* Header */}
       <header className="kf-workspace-header">
         <div>
           <h1 className="kf-workspace-title">
-            {isBn ? "৫,০০০ দোকানের ঝুঁকি ও পরিশোধ সমীক্ষা" : "5,000-Shop Risk & Repayment Study"}
-          </h1>
-          <p className="kf-workspace-sub">
             {isBn
-              ? "৫-ফোল্ড GroupKFold আউট-অফ-স্যাম্পল যাচাই এবং বন্যাকালীন ধাক্কা (৫%–৩৫%) সহ ১,০০০ দলের তুলনামূলক বিশ্লেষণ।"
-              : "Out-of-sample validated via 5-fold GroupKFold across 1,000 five-shop groups in Dhaka with 5%–35% monsoon stress sweeps."}
+              ? "সিনথেটিক মেকানিজম সিমুলেশন — ৫,০০০ দোকানের মডেল সমীক্ষা"
+              : "Synthetic Mechanism Simulation — 5,000-Shop Model Study"}
+          </h1>
+          <p className="kf-workspace-sub" data-testid="simulation-scope-note">
+            {isBn
+              ? "সিনথেটিক মেকানিজম সিমুলেশন: ১,০০০ সিনথেটিক দলের মডেল চালানো (৫-ফোল্ড GroupKFold, ৫%–৩৫% বন্যা ধাক্কা)। এটি কোনো মাঠপর্যায়ের বাস্তব ব্যাকটেস্ট নয়; লোকাল লজিস্টিক মডেলটি FATE ফেডারেশন নয় এবং কোহোর্টগুলো সিনথেটিক।"
+              : "Synthetic mechanism simulation: a model run over 1,000 synthetic cohorts (5-fold GroupKFold, 5%–35% monsoon shock sweeps). This is not an empirical field backtest; the local logistic model is not a FATE federation and the cohorts are synthetic."}
           </p>
         </div>
         <button
@@ -640,8 +642,8 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                     ? "All"
                     : status === "SOLVENT"
                       ? "Repaid"
-                      : status === "FLASH_BAILOUT"
-                        ? "Relief"
+                      : status === "FLASH_BAILOUT" // legacy synthetic label, shown as the ADR-0006 grace extension
+                        ? isBn ? "বর্ষা গ্রেস" : "Monsoon grace"
                         : "Blocked"}
                 </button>
               ))}
@@ -681,7 +683,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
                         {row.status === "SOLVENT"
                           ? "Repaid"
                           : row.status === "FLASH_BAILOUT"
-                            ? "Flood relief"
+                            ? isBn ? "বর্ষা গ্রেস" : "Monsoon grace"
                             : "Blocked"}
                       </span>
                     </td>

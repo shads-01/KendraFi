@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
     // propagate upstream 4xx (validation 400, rate-limit 429); only unknown failures are 500
     const status = error instanceof PythonBackendError ? error.status : 500;
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to trigger monsoon bailout" },
+      { error: error instanceof Error ? error.message : "Failed to request the monsoon grace extension" },
       { status }
     );
   }

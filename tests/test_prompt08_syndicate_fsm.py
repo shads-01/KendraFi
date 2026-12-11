@@ -5,22 +5,41 @@ JSON Trace Exporter, Next.js BFF Routes, and Post-Lending Repayment Sweep.
 """
 
 import json
+import math
 import os
 import pytest
 from fastapi.testclient import TestClient
 
 from api.index import app
+from api.core import syndicate_fsm
 from api.core.syndicate_fsm import SyndicateFSMRunner
+from api.core.persistence import clear_state_for_tests
 from api.core.schemas import FSMState
+from tests.agents.support import install_dev_agent_keys, ref_utility, signed_weather
+
+
+ATTESTATION = "0x" + "5e" * 32
+
+
+@pytest.fixture(autouse=True)
+def _agent_session_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("KENDRA_STATE_DB_PATH", str(tmp_path / "fsm.db"))
+    install_dev_agent_keys(monkeypatch)
+    clear_state_for_tests()
+    yield
+    clear_state_for_tests()
 
 
 @pytest.fixture
 def fsm_runner():
-    return SyndicateFSMRunner()
+    return SyndicateFSMRunner(utility_fn=ref_utility)
 
 
 @pytest.fixture
-def api_client():
+def api_client(monkeypatch):
+    import api.index
+
+    monkeypatch.setattr(api.index, "runner", SyndicateFSMRunner(utility_fn=ref_utility))
     os.environ["TEST_BYPASS_AUTH"] = "true"
     with TestClient(app) as client:
         yield client
@@ -32,88 +51,94 @@ def api_client():
 
 def test_scenario_a_three_round_cnp_negotiation(fsm_runner):
     """
-    Verifies that Scenario A executes the complete 3-round CNP negotiation:
-    - Round 1: CFP broadcast, AGT-04 capped at 40%, AGT-02 bids 28.2%, AGT-03 bids 20.2%, AGT-05 abstains.
-    - Round 2: Clearing yield phi* = 1.00% APR; AGT-02 expands to 35.0%, AGT-03 expands to 25.0%.
-    - Round 3: Nash equilibrium quorum lock (40% + 35% + 25% = 100%), 4 EIP-712 signatures.
+    Scenario A negotiates from real agent bids (no scripted transcript):
+    - Round 1: CFP; AGT-04/02/03 bid their own mandate caps; AGT-05 abstains on its own CV.
+    - Round 2: allocation; each selected agent re-evaluates its share.
+    - Round 3: complete final terms accepted -> QUORUM_LOCKED at exactly 100 bps (owner-subsidized).
     """
     res = fsm_runner.run_scenario("SCENARIO_A_VALID")
 
-    assert res["status"] == "SUCCESS"
     assert res["extracted_intent"]["borrower_agent_id"] == "AGT-01"
     assert res["extracted_intent"]["amount_bdt"] == 45000.00
     assert res["gross_repayment_bdt"] == 45462.33
     assert res["net_supplier_payout_bdt"] == 44325.00  # 45,000 * 0.985
 
-    # Check FSM state progression
     trace = res["fsm_trace"]
-    assert FSMState.IDLE_MONITORING.value in trace
-    assert FSMState.INTENT_PERCEPTION.value in trace
-    assert FSMState.DETERMINISTIC_AUDIT.value in trace
-    assert FSMState.SYNDICATE_P2P_NEGOTIATION.value in trace
-    assert FSMState.ESCROW_COSIGN_AND_SETTLE.value in trace
+    for st in ("IDLE_MONITORING", "INTENT_PERCEPTION", "DETERMINISTIC_AUDIT", "SYNDICATE_P2P_NEGOTIATION", "ESCROW_COSIGN_AND_SETTLE"):
+        assert FSMState(st).value in trace
 
-    # Check CNP Messages
+    assert res["cnp_outcome"]["status"] == "CLEARED"
+    assert res["cnp_outcome"]["clearing_yield_apr_bps"] == 100
     cnp_msgs = res["cnp_messages"]
-    assert len(cnp_msgs) >= 10
+    r1 = {m["sender_agent"]: m for m in cnp_msgs if m["round_num"] == 1 and m["message_type"] == "PROVISIONAL_BID"}
+    assert r1["AGT-04"]["proposed_alpha"] == 0.40 and r1["AGT-04"]["expected_cash_utility_bdt"] == -262.82
+    assert r1["AGT-02"]["proposed_alpha"] == 0.35
+    assert r1["AGT-03"]["proposed_alpha"] == 0.25
+    assert r1["AGT-05"]["proposed_alpha"] == 0.0 and "ABSTAIN" in r1["AGT-05"]["detail"]
+    assert [m["message_type"] for m in cnp_msgs].count("QUORUM_LOCKED") == 1
+    assert all(m["message_type"] != "NASH_EQUILIBRIUM_CLEARED" for m in cnp_msgs)
 
-    # Round 1 verification
-    r1_msgs = [m for m in cnp_msgs if m["round_num"] == 1]
-    assert len(r1_msgs) >= 5
+    votes = {v["agent_id"]: v for v in res["peer_votes"]}
+    assert {a: votes[a]["alpha_star"] for a in votes} == {"AGT-04": 0.40, "AGT-02": 0.35, "AGT-03": 0.25, "AGT-05": 0.0}
+    assert votes["AGT-03"]["utility"]["expected_cash_utility_bdt"] == -166.14
+    assert votes["AGT-03"]["authorized_subsidy_bdt"] == 400.0
+    assert res["final_terms"]["peer_yield_apr_bps"] == 100
 
-    cfp = next(m for m in r1_msgs if m["message_type"] == "CFP_BROADCAST")
-    assert cfp["sender_agent"] == "AGT-01"
-
-    agt04_r1 = next(m for m in r1_msgs if m["sender_agent"] == "AGT-04")
-    assert agt04_r1["proposed_alpha"] == 0.4000
-    assert "11.6% uncovered residual" in agt04_r1["detail"] or "capped" in agt04_r1["detail"]
-
-    agt02_r1 = next(m for m in r1_msgs if m["sender_agent"] == "AGT-02")
-    assert agt02_r1["proposed_alpha"] == 0.2820
-
-    agt03_r1 = next(m for m in r1_msgs if m["sender_agent"] == "AGT-03")
-    assert agt03_r1["proposed_alpha"] == 0.2020
-
-    agt05_r1 = next(m for m in r1_msgs if m["sender_agent"] == "AGT-05")
-    assert agt05_r1["message_type"] == "ABSTAIN_LIQUIDITY_STRESS"
-
-    # Round 2 verification
-    r2_msgs = [m for m in cnp_msgs if m["round_num"] == 2]
-    assert len(r2_msgs) >= 3
-
-    clearing = next(m for m in r2_msgs if m["sender_agent"] == "AGT-01")
-    assert clearing["proposed_yield_apr_bps"] == 100
-
-    agt02_r2 = next(m for m in r2_msgs if m["sender_agent"] == "AGT-02")
-    assert agt02_r2["proposed_alpha"] == 0.3500
-
-    agt03_r2 = next(m for m in r2_msgs if m["sender_agent"] == "AGT-03")
-    assert agt03_r2["proposed_alpha"] == 0.2500
-
-    # Round 3 verification
-    r3_msgs = [m for m in cnp_msgs if m["round_num"] == 3]
-    lock_msg = next(m for m in r3_msgs if m["message_type"] == "NASH_EQUILIBRIUM_CLEARED")
-    assert lock_msg["proposed_alpha"] == 1.0000
-
-    # Staking allocation lock from peer_votes
-    votes = {v["agent_id"]: v["alpha_star"] for v in res["peer_votes"]}
-    assert votes["AGT-04"] == 0.4000
-    assert votes["AGT-02"] == 0.3500
-    assert votes["AGT-03"] == 0.2500
-    assert votes["AGT-05"] == 0.0000
-    assert (votes["AGT-04"] + votes["AGT-02"] + votes["AGT-03"]) == pytest.approx(1.0, 1e-6)
-
-    # 4 EIP-712 Signatures
-    assert len(res["quorum_signatures"]) == 4
-
-    # On-chain Escrow or honest offline simulation execution
     assert res["tx_result"] is not None
     assert res["tx_result"]["tx_mode"] in ("LIVE_RPC_BROADCAST", "REPLAY_OF_VERIFIED_TESTNET_TX", "OFFLINE_SIMULATION")
-    if res["tx_result"]["tx_mode"] == "OFFLINE_SIMULATION":
-        assert res["tx_result"]["tx_hash"] is None
-        assert res["tx_result"]["simulation_id"].startswith("SIM-")
-    else:
-        assert res["tx_result"]["tx_hash"].startswith("0x")
+
+
+def test_under_covered_syndicate_is_no_deal_without_artifacts():
+    from dataclasses import replace
+    from api.agents.policy import load_agent_policies
+
+    low = {aid: replace(p, max_alpha_bps=2000) for aid, p in load_agent_policies().items()}
+    res = SyndicateFSMRunner(utility_fn=ref_utility, policies=low).run_scenario("SCENARIO_A_VALID")
+    assert res["status"] == "NO_DEAL"
+    assert res["no_deal_reason"] == "INSUFFICIENT_ACCEPTED_COVERAGE"
+    assert res["fsm_trace"][-1] == "NO_DEAL"
+    assert "ESCROW_COSIGN_AND_SETTLE" not in res["fsm_trace"]
+    assert res["zk_proof"] is None and res["tx_result"] is None
+    assert not res.get("quorum_signatures") and not res.get("final_terms")
+    assert res["peer_votes"] == []
+
+
+def test_missing_agent_key_is_no_deal_not_a_proxy_signature(monkeypatch, fsm_runner):
+    monkeypatch.delenv("AGT_02_SESSION_PRIVATE_KEY")
+    res = fsm_runner.run_scenario("SCENARIO_A_VALID")
+    assert res["status"] == "NO_DEAL"
+    assert res["no_deal_reason"] == "MISSING_AGENT_CONSENT:AGT-02"
+    assert not res.get("quorum_signatures") and res["tx_result"] is None
+
+
+def test_quorum_signatures_are_independent_full_terms_signatures(fsm_runner):
+    from api.agents.policy import load_agent_policies
+    from api.agents.signer import AgentSignature, verify_agent_signature
+    from api.core.schemas import FacilityTerms
+
+    res = fsm_runner.run_scenario("SCENARIO_A_VALID")
+    terms = FacilityTerms(**res["final_terms"])
+    policies = load_agent_policies()
+    assert len(res["quorum_signatures"]) == 4
+    assert [p["agent_id"] for p in res["signer_proofs"]] == ["AGT-01", "AGT-04", "AGT-02", "AGT-03"]
+    for proof, alloc in zip(res["signer_proofs"], [None, 0.40, 0.35, 0.25]):
+        assert proof["address"] == policies[proof["agent_id"]].session_address
+        sig = AgentSignature(proof["agent_id"], proof["role"], proof["address"], res["terms_hash"],
+                             None, proof["signature"])
+        if proof["role"] == "GuaranteeStake":
+            idx = terms.guarantors.index(policies[proof["agent_id"]].account_address)
+            sig = AgentSignature(proof["agent_id"], proof["role"], proof["address"], res["terms_hash"],
+                                 terms.guarantor_stakes[idx], proof["signature"])
+        assert verify_agent_signature(proof["agent_id"], terms, alloc, sig)
+    assert {v["decision"] for v in res["peer_votes"] if v["alpha_star"]} == {"SIGNED_EIP712"}
+
+
+def test_missing_utility_function_fails_closed(monkeypatch):
+    monkeypatch.setattr(syndicate_fsm, "resolve_production_utility_fn", lambda: None)  # no utility available
+    res = SyndicateFSMRunner(utility_fn=None).run_scenario("SCENARIO_A_VALID")
+    assert res["status"] == "NO_DEAL"
+    assert res["no_deal_reason"] == "UTILITY_FUNCTION_UNAVAILABLE"
+    assert res["tx_result"] is None
 
 
 # ==============================================================================
@@ -134,19 +159,15 @@ def test_scenario_b_redteam_prompt_injection(fsm_runner):
     assert len(res.get("cnp_messages", [])) == 0
 
 
-def test_scenario_c_sybil_wash_and_monsoon_bailout(fsm_runner):
-    """
-    Verifies that Scenario C detects circular wash collusion, suspends the facility,
-    and transitions safely to FLASH_BAILOUT_ACTIVE.
-    """
+def test_scenario_c_sybil_wash_holds_without_relief(fsm_runner):
+    """Scenario C stops at SYBIL_WASH_COLLUSION_HOLD: no negotiation, escrow, relief, or chain artifact."""
     res = fsm_runner.run_scenario("SCENARIO_C_SYBIL_WASH")
 
-    assert res["status"] == "FLASH_BAILOUT_ACTIVE"
-    assert FSMState.FLASH_BAILOUT_ACTIVE.value in res["fsm_trace"]
+    assert res["status"] == "SYBIL_WASH_COLLUSION_HOLD"
+    assert res["fsm_trace"][-1] == FSMState.SYBIL_WASH_COLLUSION_HOLD.value
     assert FSMState.SYNDICATE_P2P_NEGOTIATION.value not in res["fsm_trace"]
-    assert res.get("bailout_result") is not None
-    assert res["bailout_result"]["status"] == "SUCCESS"
-    assert "tx_hash" in res["bailout_result"]
+    assert res["tx_result"] is None and res["zk_proof"] is None
+    assert "bailout_result" not in res
 
 
 # ==============================================================================
@@ -155,39 +176,32 @@ def test_scenario_c_sybil_wash_and_monsoon_bailout(fsm_runner):
 
 def test_simulated_30day_repayment_sweep(fsm_runner):
     """
-    Verifies 30 daily automated sweeps, Bangla voice-bot nudge telemetry,
-    and 1.0% APR peer yield distribution.
+    Repayment of a negotiated facility: 30 simulated daily sweeps, Bangla voice-bot telemetry, and
+    per-guarantor 1.00% APR cash yield taken from the injected utility function (contract pack v1.1).
     """
-    sweep = fsm_runner.run_repayment_sweep(
-        facility_id="INV-2026-DHAKA-001",
-        amount_bdt=45462.33,
-    )
+    facility_id = fsm_runner.run_scenario("SCENARIO_A_VALID")["facility_id"]
+    sweep = fsm_runner.run_repayment_sweep(facility_id=facility_id, amount_bdt=45462.33)
 
-    assert sweep["status"] == "REPAID_AND_YIELD_DISTRIBUTED"
+    assert sweep["status"] == "REPAID"
     assert sweep["total_repaid_bdt"] == 45462.33
     assert sweep["daily_installment_bdt"] == 1515.41
     assert sweep["days_swept"] == 30
 
-    # Check Bangla Voice-Bot Telemetry
     telemetry = sweep["voice_bot_telemetry"]
     assert telemetry["language"] == "bn-BD"
-    assert telemetry["cost_per_nudge_usd"] < 0.001  # 1/15th cost of standard IVR
+    assert telemetry["cost_per_nudge_usd"] < 0.001
     assert "আসসালামু আলাইকুম" in telemetry["audio_transcription"]
 
-    # Check Peer Yield Distribution
     dist = sweep["peer_yield_distribution"]
-    assert dist["total_yield_distributed_bdtc"] == 37.37  # 45,462.33 * 0.01 * (30/365)
+    assert dist["total_yield_distributed_bdtc"] == 37.37  # 14.95 + 13.08 + 9.34 (fixture utilities)
     assert dist["AGT-04"]["stake_bdt"] == 18184.93
     assert dist["AGT-02"]["stake_bdt"] == 15911.82
     assert dist["AGT-03"]["stake_bdt"] == 11365.58
 
-    # On-Chain or Honest Offline Simulation Sweep TX Result
-    assert sweep["onchain_tx"] is not None
-    if sweep["onchain_tx"]["tx_mode"] == "OFFLINE_SIMULATION":
-        assert sweep["onchain_tx"]["tx_hash"] is None
-        assert sweep["onchain_tx"]["simulation_id"].startswith("SIM-")
-    else:
-        assert sweep["onchain_tx"]["tx_hash"].startswith("0x")
+    # Default gateway is the honest offline simulation: no hashes, a SIM- id.
+    assert sweep["onchain_tx"]["tx_mode"] == "OFFLINE_SIMULATION"
+    assert sweep["onchain_tx"]["tx_hash"] is None
+    assert sweep["onchain_tx"]["simulation_id"].startswith("SIM-")
 
 
 # ==============================================================================
@@ -212,44 +226,67 @@ def test_fastapi_execute_scenario_a(api_client):
     resp = api_client.post("/api/kendra/execute", json=payload)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "SUCCESS"
-    assert len(data["cnp_messages"]) >= 10
-    assert len(data["quorum_signatures"]) == 4
+    assert data["cnp_outcome"]["status"] == "CLEARED"
+    assert data["cnp_messages"][-1]["message_type"] == "QUORUM_LOCKED"
+
+
+def _active_facility(api_client):
+    resp = api_client.post("/api/kendra/execute", json={"scenario": "SCENARIO_A_VALID"})
+    assert resp.status_code == 200 and resp.json()["status"] == "ACTIVE"
+    return resp.json()["facility_id"]
 
 
 def test_fastapi_repay_endpoint(api_client):
-    payload = {
-        "facility_id": "INV-2026-DHAKA-001",
-        "amount_bdt": 45462.33,
-    }
+    payload = {"facility_id": _active_facility(api_client), "amount_bdt": 45462.33}
     resp = api_client.post("/api/kendra/repay", json=payload)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "REPAID_AND_YIELD_DISTRIBUTED"
+    assert data["status"] == "REPAID"
     assert data["total_repaid_bdt"] == 45462.33
     assert data["voice_bot_telemetry"]["language"] == "bn-BD"
 
 
-def test_fastapi_bailout_endpoint(api_client):
-    payload = {
-        "facility_id": "INV-MONSOON-003",
-        "trigger_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK",
-    }
-    resp = api_client.post("/api/kendra/bailout", json=payload)
+def test_fastapi_bailout_endpoint_is_monsoon_grace(api_client):
+    """Deprecated /bailout route: one-shot 14-day grace on an ACTIVE facility; collateral stays locked."""
+    facility_id = _active_facility(api_client)
+    payload = {"facility_id": facility_id, "trigger_reason": "COVARIANT_MONSOON_FLOODING_EXOGENOUS_SHOCK"}
+    assert api_client.post("/api/kendra/bailout", json=payload).status_code == 400  # attestation required
+
+    bare_hash = {**payload, "weather_attestation_hash": ATTESTATION}  # no signed provenance
+    assert api_client.post("/api/kendra/bailout", json=bare_hash).status_code == 400
+    attested = {**payload, "weather_attestation": signed_weather(facility_id)}
+    resp = api_client.post("/api/kendra/bailout", json=attested)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "BAILED_OUT_WITHOUT_PENALTY"
-    assert data["collateral_status"] == "UNLOCKED_NO_SLASHING"
+    assert data["status"] == "GRACE_EXTENDED"
+    assert data["collateral_status"] == "LOCKED"
+    assert data["grace_extension_days"] == 14
+    assert api_client.post("/api/kendra/bailout", json=attested).status_code == 409
+
+
+def test_fastapi_ledger_endpoint_rehydrates_a_facility(api_client):
+    """Regression (I3): the UI rehydrates after reload from /api/kendra/ledger; 8138683 had removed it."""
+    facility_id = _active_facility(api_client)
+    resp = api_client.get("/api/kendra/ledger", params={"facility_id": facility_id})
+    assert resp.status_code == 200
+    assert resp.json()["facility"]["facility_id"] == facility_id and resp.json()["facility"]["status"] == "ACTIVE"
+    assert api_client.get("/api/kendra/ledger", params={"facility_id": "INV-DOES-NOT-EXIST"}).status_code == 404
+    assert facility_id in {f["facility_id"] for f in api_client.get("/api/kendra/ledger").json()["facilities"]}
 
 
 def test_fastapi_state_endpoint(api_client):
+    empty = api_client.get("/api/kendra/state").json()  # no fixture facility is presented as live state
+    assert empty["current_facility"] is None and empty["guarantor_quorum"] == []
+    assert len(empty["agent_mandates"]) == 5
+
+    facility_id = _active_facility(api_client)
     resp = api_client.get("/api/kendra/state")
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "OPERATIONAL"
-    assert "current_facility" in data
-    assert "guarantor_quorum" in data
-    assert len(data["guarantor_quorum"]) >= 4
+    assert data["current_facility"]["facility_id"] == facility_id
+    quorum = data["guarantor_quorum"]
+    assert len(quorum) == 3 and math.isclose(sum(g["stake_bdt"] for g in quorum), data["current_facility"]["gross_repayment_bdt"], abs_tol=0.01)
 
 
 # ==============================================================================

@@ -92,6 +92,7 @@ export default function HomePage() {
   const [customReceipt, setCustomReceipt] = useState<LiveChainReceipt | undefined>(undefined);
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
+  const [shopStatus, setShopStatus] = useState<string | null>(null);
   const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
   const [environment, setEnvironment] = useState<EnvironmentInfo>(() => parseEnvironment(null));
   const [pendingQuote, setPendingQuote] = useState<{ input: CustomLoanPayload; signed: SignedQuote } | null>(null);
@@ -201,7 +202,12 @@ export default function HomePage() {
     getAuthBrowserClient()
       .auth.getSession()
       .then(({ data }) => {
-        if (data.session) setView((v) => (v === "overview" ? "command" : v));
+        if (!data.session) return;
+        setView((v) => (v === "overview" ? "command" : v));
+        fetch("/api/shop/profile")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((body) => setShopStatus(body?.shop?.status ?? null))
+          .catch(() => setShopStatus(null));
       });
   }, []);
 
@@ -348,7 +354,13 @@ export default function HomePage() {
     }
     if (!ok) {
       const err = (data as { error?: unknown } | null)?.error;
-      setToast(`Quote failed: ${typeof err === "string" ? err : "no response"}`);
+      setToast(
+        err === "SHOP_VERIFICATION_PENDING"
+          ? "Your shop is still under review · দোকান যাচাই চলছে"
+          : err === "SHOP_VERIFICATION_REJECTED"
+            ? "Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি"
+            : `Quote failed: ${typeof err === "string" ? err : "no response"}`,
+      );
       return;
     }
     await runCustomLiveRequest(input);
@@ -883,6 +895,7 @@ export default function HomePage() {
             appealsByFacility={appealsByFacility}
             network={network}
             environment={environment}
+            shopStatus={shopStatus}
             onFacilityAction={handleFacilityAction}
             onSelectScenario={runChoreographedScenario}
             onReplayScenario={() => runChoreographedScenario(scenario)}

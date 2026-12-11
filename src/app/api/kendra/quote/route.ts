@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
+import { unverifiedShopResponse } from "@/lib/shop-gate";
 
 const AGENT_ID = /^AGT-\d{2}$/;
 
@@ -18,6 +19,8 @@ export async function POST(req: NextRequest) {
       typeof borrower !== "string" || !AGENT_ID.test(borrower)) {
     return NextResponse.json({ error: "invalid_parameters" }, { status: 400 });
   }
+  const blocked = await unverifiedShopResponse();
+  if (blocked) return blocked;
   try {
     const data = await callPythonBackend("/api/kendra/quote", { custom_text: text, borrower_agent_id: borrower });
     return NextResponse.json(data);

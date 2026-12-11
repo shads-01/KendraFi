@@ -1,0 +1,128 @@
+# Running KendraFi on your machine
+
+KendraFi has two parts that run side by side:
+
+| Part | What it is | Address |
+|---|---|---|
+| Backend | Python FastAPI risk engine and agents (`api/`) | http://127.0.0.1:8000 |
+| Frontend | Next.js website and BFF API routes (`src/`) | http://127.0.0.1:3000 |
+
+The browser only talks to the frontend. The frontend calls the backend over HMAC-signed requests, so **both
+must share the same `ZEROTRUST_INTERNAL_HMAC_SECRET`**.
+
+Locally, settlement runs in **offline simulation** and MFS payments go through the **MFS sandbox**. The page
+says so in its environment ribbon. Nothing here moves real money.
+
+## 1. Prerequisites
+
+- Node.js 20+ (tested on 24) and npm
+- Python 3.11+ (tested on 3.14)
+- Optional: Foundry (`forge`) for the contracts, Docker for `npm run test:auth`
+
+## 2. One-time setup
+
+```bash
+cd KendraFi
+npm install
+
+python3 -m venv .venv
+.venv/bin/python -m pip install -r api/requirements.txt
+```
+
+Copy the env template and fill in the values you have (Supabase URL and keys for sign-in, and so on):
+
+```bash
+cp .env.example .env.local
+```
+
+`.env.local` is git-ignored. Never commit it.
+
+### Local agent signing keys
+
+The five agents (AGT-01 … AGT-05) each need a signing key. For local work, use the public **test** keys from
+the test suite. They are valueless and must never be used on a real chain:
+
+```bash
+.venv/bin/python -c "from tests.agents.support import DEV_AGENT_KEYS as K; [print(f'export AGT_0{a[-1]}_SESSION_PRIVATE_KEY={k}') for a, k in K.items()]" > .dev-agent-keys.env
+```
+
+`.dev-agent-keys.env` matches the `*.env` rule in `.gitignore`, so it stays local.
+
+## 3. Start the backend (terminal 1)
+
+```bash
+. ./.dev-agent-keys.env
+export ZEROTRUST_INTERNAL_HMAC_SECRET=kendrafi-local-dev-hmac-secret
+export KENDRA_STATE_DB_PATH=$HOME/.kendrafi-local.db    # local SQLite ledger, kept outside the repo
+# optional: export GEMINI_API_KEY=...                    # better text/voice parsing; without it a local parser is used
+
+.venv/bin/python -m uvicorn api.index:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Check it: `curl http://127.0.0.1:8000/api/health/live` should return HTTP 200.
+
+## 4. Start the frontend (terminal 2)
+
+```bash
+export ZEROTRUST_INTERNAL_HMAC_SECRET=kendrafi-local-dev-hmac-secret   # same value as the backend
+export PYTHON_RISK_ENGINE_URL=http://127.0.0.1:8000
+
+npm run dev -- -H 127.0.0.1 -p 3000
+```
+
+Open http://127.0.0.1:3000.
+
+## 5. Using the site
+
+- **Overview** is the explainer. Its loan card is the contract pack's demo loan and is labelled "Example · demo data".
+- **Sign in** (top right) and you land in **Workspace**, the working flow:
+  1. Type or dictate a request, or pick one of the "Example inputs".
+  2. Read the server's quote: amount, tenor, gross repayment, DSCR.
+  3. Hold "Hold 1.2s to sign" to consent. Only then does the deal run.
+  4. Watch the peer-backing votes and the safety gates.
+  5. Settlement (offline simulation locally).
+  6. "Pay today's installment" uses the server schedule, confirmed with a sandbox PIN.
+  7. Check again, monsoon grace, maturity, default sweep, appeals.
+- Grace, default and appeal endorsement need sign-in. The guarantor inbox only shows shops your organization owns.
+
+### Shop sign-up and review
+
+New shop owners register at http://127.0.0.1:3000/signup with full name, date of birth, MFS number, NID number,
+shop name, community (Karwan Bazar for now), shop address/stall, trade licence number, the trade licence and
+both sides of the NID card. The shop stays **pending review** and cannot request a loan until an operator approves it:
+
+```bash
+node --env-file=.env.local scripts/review-shop.mjs list
+node --env-file=.env.local scripts/review-shop.mjs docs owner@example.com ~/kyb-review   # look at the 3 files
+node --env-file=.env.local scripts/review-shop.mjs approve owner@example.com
+node --env-file=.env.local scripts/review-shop.mjs reject owner@example.com "NID photo unreadable"
+```
+
+## 6. Checks before you call a change done
+
+```bash
+npm run lint
+npx tsc --noEmit
+.venv/bin/python -m pytest tests/ -q      # 5 evidence-gate tests stay red until real testnet/user evidence exists
+npm run test:ui                            # frontend unit tests
+npx vitest run --config tests/part4/vitest.unit.config.ts
+npm run test:aa
+npm run test:e2e                           # Playwright; starts its own servers, so stop yours first (ports 3000/8000)
+(cd contracts && forge test)
+```
+
+After a test run, restore the files it regenerates:
+
+```bash
+git checkout -- api/data/mfs_lifecycle_demo.db api/data/mfs_lifecycle_results.json next-env.d.ts contracts/foundry.lock
+```
+
+## 7. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Frontend shows 401/403 or "signature" errors on every request | The two terminals have different `ZEROTRUST_INTERNAL_HMAC_SECRET` values |
+| "Invalid API key" lines in the backend log | The Supabase service key in `.env.local` is wrong or missing. Local flows still work; only the event log can't be saved |
+| Requests fail with missing agent key / signature errors | You didn't source `.dev-agent-keys.env` in the backend terminal |
+| `EADDRINUSE` on 3000 or 8000 | Another server is already running. Stop it (Ctrl-C in its terminal) |
+| `npm run test:e2e` hangs or fails at start | Your dev servers are holding ports 3000/8000. Stop them first |

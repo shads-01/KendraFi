@@ -45,6 +45,8 @@ interface CommandCenterScreenProps {
     network?: NetworkState;
     /** Deployment modes (GET /api/kendra/environment) shown as a ribbon. */
     environment?: EnvironmentInfo;
+    /** Signed-in owner's shop verification (GET /api/shop/profile); null when signed out or no shop profile. */
+    shopStatus?: string | null;
     onFacilityAction?: (action: "reconcile" | "grace" | "default") => void;
     /** A signed quote awaiting the owner's hold-to-sign consent. */
     pendingQuote?: SignedQuote | null;
@@ -92,6 +94,7 @@ export function CommandCenterScreen({
     appealsByFacility = {},
     network,
     environment,
+    shopStatus,
     onFacilityAction,
     pendingQuote = null,
     onConsentQuote,
@@ -427,6 +430,17 @@ export function CommandCenterScreen({
         <main className="kf-page" aria-label="Live protocol command center">
             {/* Top Scenario & Reconciled Deal Command Deck */}
             <section className="kf-command-deck">
+                {shopStatus && shopStatus !== "APPROVED" && (
+                    <p className="kf-custom-note" role="status" data-testid="shop-verification">
+                        {shopStatus === "REJECTED"
+                            ? isBn
+                                ? "আপনার দোকানের ডকুমেন্ট গ্রহণ করা হয়নি। ঋণের অনুরোধ বন্ধ আছে।"
+                                : "Your shop documents were not accepted. Loan requests are closed."
+                            : isBn
+                              ? "যাচাই চলছে: আপনার দোকানের ডকুমেন্ট অনুমোদনের পর ঋণের অনুরোধ করা যাবে।"
+                              : "Verification pending: you can request a loan once your shop documents are approved."}
+                    </p>
+                )}
                 {environment?.chainMode && (
                     <p className="kf-custom-note" data-testid="environment-ribbon" aria-label="Deployment modes">
                         {isBn ? "পরিবেশ" : "Environment"}: {environment.production ? "PRODUCTION" : "SANDBOX"} · {isBn ? "চেইন" : "chain"}{" "}

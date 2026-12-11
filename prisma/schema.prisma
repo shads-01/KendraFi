@@ -36,6 +36,7 @@ model Organization {
   fsmEvents   KendraFsmEvent[]
   intercepts  ZeroTrustSecurityIntercept[]
   invites     Invite[]
+  shopProfile ShopProfile?
 
   @@map("organizations")
 }
@@ -57,6 +58,7 @@ model User {
 
   organization Organization @relation(fields: [organizationId], references: [id])
   invitesSent  Invite[]     @relation("InviteInviter")
+  shopProfile  ShopProfile?
 
   @@index([organizationId, deletedAt], map: "users_organization_id_deleted_at_idx")
   @@map("users")
@@ -303,4 +305,49 @@ model ApiRateLimitBucket {
   requestCount Int    @default(0) @map("request_count")
 
   @@map("api_rate_limits")
+}
+
+// Shop-owner onboarding (KYB) captured at sign-up. A shop may not borrow until an
+// operator moves status PENDING_REVIEW -> APPROVED. Private: service-side only (RLS, no policies).
+model ShopProfile {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId     String    @unique @map("organization_id") @db.Uuid
+  userId             String    @unique @map("user_id") @db.Uuid
+  fullName           String    @map("full_name")
+  dateOfBirth        DateTime  @map("date_of_birth") @db.Date
+  shopName           String    @map("shop_name")
+  community          String
+  shopAddress        String    @map("shop_address")
+  mfsNumber          String    @map("mfs_number")
+  nidNumber          String    @unique @map("nid_number")
+  tradeLicenceNumber String    @map("trade_licence_number")
+  status             String    @default("PENDING_REVIEW")
+  reviewNote         String?   @map("review_note")
+  reviewedAt         DateTime? @map("reviewed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  user         User          @relation(fields: [userId], references: [id])
+  documents    KybDocument[]
+
+  @@map("shop_profiles")
+}
+
+// shortcut: file bytes live in Postgres because the Supabase service key is not valid yet;
+// move to a private Storage bucket (keep sha256 + mime here) once it is.
+model KybDocument {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId String   @map("profile_id") @db.Uuid
+  kind      String
+  mimeType  String   @map("mime_type")
+  sizeBytes Int      @map("size_bytes")
+  sha256    String
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, kind])
+  @@map("kyb_documents")
 }

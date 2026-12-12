@@ -13,6 +13,7 @@ import {
     type WorkspacePage,
 } from "../data/kendraData";
 import { Icon } from "./Icons";
+import { ShopLoanRequest } from "./ShopLoanRequest";
 import { SigningMark } from "./SigningMark";
 import { NOT_PRODUCED } from "../lib/execution-result";
 import { buildMandateViewModel } from "../lib/mandate-view";
@@ -48,6 +49,8 @@ interface CommandCenterScreenProps {
     environment?: EnvironmentInfo;
     /** Signed-in owner's shop verification (GET /api/shop/profile); null when signed out or no shop profile. */
     shopStatus?: string | null;
+    /** The signed-in owner's own shop; null for the public demo (sandbox personas and guided scenarios). */
+    ownShop?: { shopName: string; community: string } | null;
     /** Which part of the loan journey this page shows; "workspace" is the signed-out 3-column view of all of it. */
     page: WorkspacePage | "workspace";
     onNavigatePage?: (page: WorkspacePage) => void;
@@ -99,6 +102,7 @@ export function CommandCenterScreen({
     network,
     environment,
     shopStatus,
+    ownShop = null,
     page,
     onNavigatePage,
     onFacilityAction,
@@ -395,7 +399,7 @@ export function CommandCenterScreen({
             index: 1 as const,
             num: "01",
             title: "Loan request",
-            sub: "Voice note & supplier invoice",
+            sub: ownShop ? "Sales history & supplier invoice" : "Voice note & supplier invoice",
         },
         {
             index: 2 as const,
@@ -456,6 +460,7 @@ export function CommandCenterScreen({
                     </p>
                 )}
                 <div className="kf-deck-top">
+                    {!ownShop && (
                     <div className="kf-scenario-tabs" role="group" aria-label="Select protocol scenario">
                         {(["valid", "blocked", "wash"] as ScenarioId[]).map((id) => {
                             const item = SCENARIOS[id];
@@ -476,6 +481,7 @@ export function CommandCenterScreen({
                             );
                         })}
                     </div>
+                    )}
 
                     <div className="kf-deck-controls">
                         {activeFacilityId && (
@@ -492,6 +498,7 @@ export function CommandCenterScreen({
                                     ? chainModeLabel(txMode)
                                     : notRun}
                         </span>
+                        {!ownShop && (
                         <button
                             type="button"
                             className="kf-btn kf-btn--secondary kf-btn--sm"
@@ -501,6 +508,7 @@ export function CommandCenterScreen({
                             <Icon name="refresh" size={15} />
                             <span>Run check again</span>
                         </button>
+                        )}
                     </div>
                 </div>
 
@@ -550,17 +558,44 @@ export function CommandCenterScreen({
                 <article className="kf-stage-card">
                     <header className="kf-stage-head">
                         <div className="kf-stage-title-wrap">
-                            <span className="kf-stage-num kf-tabular">Step 1 · Borrower Request</span>
+                            <span className="kf-stage-num kf-tabular">
+                                {ownShop ? (isBn ? "ধাপ ১ · টাকার অনুরোধ" : "Step 1 · Request money") : "Step 1 · Borrower Request"}
+                            </span>
                             <h2 className="kf-stage-title">
-                                {borrower?.name ?? borrowerId}{" "}
-                                {borrower && <span className="kf-bn">· {borrower.nameBn}</span>}
+                                {ownShop ? ownShop.shopName : borrower?.name ?? borrowerId}{" "}
+                                {!ownShop && borrower && <span className="kf-bn">· {borrower.nameBn}</span>}
                             </h2>
                         </div>
-                        <span className="kf-badge kf-badge--neutral" title={isBn ? "স্যান্ডবক্স পরিচয়" : "Sandbox persona"}>
-                            {isBn ? "স্যান্ডবক্স দোকান" : "Sandbox shop"}
-                        </span>
+                        {ownShop ? (
+                            <span className="kf-badge kf-badge--valid">{isBn ? "আপনার দোকান" : "Your shop"}</span>
+                        ) : (
+                            <span className="kf-badge kf-badge--neutral" title={isBn ? "স্যান্ডবক্স পরিচয়" : "Sandbox persona"}>
+                                {isBn ? "স্যান্ডবক্স দোকান" : "Sandbox shop"}
+                            </span>
+                        )}
                     </header>
 
+                    {ownShop && (
+                        <div className="kf-merchant-meta">
+                            <div className="kf-avatar kf-avatar--borrower">
+                                {ownShop.shopName.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
+                            </div>
+                            <div>
+                                <strong>{ownShop.shopName}</strong>
+                                <span>
+                                    {ownShop.community === "KARWAN_BAZAR" ? (isBn ? "কারওয়ান বাজার" : "Karwan Bazar") : ownShop.community}
+                                    {" · "}
+                                    {isBn ? "আপনার AI এজেন্ট আসন AGT-01" : "your AI agent seat AGT-01"}
+                                </span>
+                            </div>
+                        </div>
+                    )}
+
+                    {ownShop && onRunCustomRequest && (
+                        <ShopLoanRequest lang={lang} disabled={isExecuting || !!pendingQuote} onRequestQuote={onRunCustomRequest} />
+                    )}
+
+                    {!ownShop && (
                     <div className="kf-merchant-meta">
                         <div className={`kf-avatar kf-avatar--${isLiveBlocked ? "abstained" : "borrower"}`}>
                             {borrower?.initials ?? "—"}
@@ -572,9 +607,10 @@ export function CommandCenterScreen({
                             </span>
                         </div>
                     </div>
+                    )}
 
                     {/* Guided-scenario sample voice note (a recording, not this request's input) */}
-                    {!isCustomActive && (
+                    {!ownShop && !isCustomActive && (
                     <div className="kf-voice-card">
                         <div className="kf-voice-toolbar">
                             <span className="kf-meta-label">
@@ -665,8 +701,8 @@ export function CommandCenterScreen({
                     </div>
                     )}
 
-                    {/* Interactive Live Bangla / Custom Loan Simulator */}
-                    {onRunCustomRequest && (
+                    {/* Interactive Live Bangla / Custom Loan Simulator (public demo only) */}
+                    {!ownShop && onRunCustomRequest && (
                         <div className="kf-custom-composer" aria-label="Live custom Bangla invoice simulator">
                             <div className="kf-custom-top">
                                 <span className="kf-meta-label">
@@ -905,6 +941,7 @@ export function CommandCenterScreen({
                     )}
 
                     {/* Extracted Wholesale Invoice Summary */}
+                    {(!ownShop || currentReceipt) && (<>
                     <dl className="kf-kv-list">
                         <div>
                             <dt>{isBn ? "প্রার্থিত ঋণ" : "Requested amount"}</dt>
@@ -972,6 +1009,7 @@ export function CommandCenterScreen({
                             </>
                         )}
                     </div>
+                    </>)}
                 </article>
                 )}
 

@@ -47,7 +47,12 @@ from api.agents.policy import DEFAULT_SANDBOX_PATH, AgentPolicy, UtilityFn, load
 from api.agents.signature_adapter import MissingAgentSignatures, collect_quorum_signatures
 from api.core.cnp_negotiation import GuaranteeRequest, run_cnp
 from api.core.attestations import SignedDataAttestation, verify_monsoon_attestation
-from api.core.risk_engine import RECONCILED_BENCHMARK_CONSTANTS, build_risk_report, compute_utility_breakdown
+from api.core.risk_engine import (
+    RECONCILED_BENCHMARK_CONSTANTS,
+    build_risk_report,
+    compute_utility_breakdown,
+    evidence_from_statement,
+)
 from api.core.risk_integration import blocked_result, risk_report_hash
 from api.core.schemas import (
     EscrowExecutionResult,
@@ -278,7 +283,10 @@ def node_deterministic_audit(state: SyndicateFSMGraphState) -> SyndicateFSMGraph
         facility_id=facility_id,
     )
 
-    evidence = load_borrower_evidence(borrower_id)
+    payload = state.get("invoice_payload") or {}
+    statement = payload.get("borrower_statement") if isinstance(payload, dict) else None
+    # A signed-in shop's own uploaded statement; the sandbox agents keep their calibrated 90-day data.
+    evidence = evidence_from_statement(statement) if statement else load_borrower_evidence(borrower_id)
     report = build_risk_report(
         evidence["cashflows"],
         evidence["mfs_graph"],
@@ -778,7 +786,10 @@ class SyndicateFSMRunner:
             "fsm_trace": [FSMState.IDLE_MONITORING.value],
         }
         final_state = dict(self.app.invoke(initial_state))
-        return {**final_state, **build_execution_envelope(final_state).model_dump(mode="json")}
+        envelope = build_execution_envelope(final_state).model_dump(mode="json")
+        # The owner's private statement is evidence for this run only: it never leaves in the response.
+        final_state["invoice_payload"] = {k: v for k, v in payload.items() if k != "borrower_statement"}
+        return {**final_state, **envelope}
 
     def reconcile_pending(self, facility_id: str) -> Dict[str, Any]:
         """Re-checks a pending submission by its stored hash, or an unanswered one by its idempotency key; never resubmits."""

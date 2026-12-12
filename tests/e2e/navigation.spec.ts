@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
 import { fakeSignIn, showPage } from "./nav";
+import { mockShopApis, saveSalesHistory, uploadInvoice } from "./shop";
+import { holdToSign } from "./consent";
 
 const CANONICAL = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts/canonical-result-v1.json"), "utf8"),
@@ -10,6 +12,17 @@ const CANONICAL = JSON.parse(
 
 test("signed in: each journey step is its own page; history and notifications record the run", async ({ page, baseURL }) => {
   await fakeSignIn(page, baseURL!);
+  await mockShopApis(page);
+  const terms = {
+    borrower_agent_id: "AGT-01", supplier_id: "MEGHNA-01", supplier_wallet: "0x71C0000000000000000000000000000000000a91",
+    principal_bdt: 30000, tenor_days: 30, gross_repayment_bdt: 30308.22, net_supplier_payout_bdt: 29550, dscr: 2.1,
+  };
+  await page.route("**/api/kendra/quote", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      status: "QUOTED", quote_hash: "0x" + "ab".repeat(32),
+      quote: { inputs: {}, terms, issued_at: 1, expires_at: 4102444800 },
+    }) }),
+  );
   await page.route("**/api/kendra/execute", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(CANONICAL) }),
   );
@@ -26,8 +39,12 @@ test("signed in: each journey step is its own page; history and notifications re
   await showPage(page, "History");
   await expect(page.getByTestId("history-empty")).toBeVisible();
 
+  // The shop's own request: sales history, invoice, quote, hold to sign.
   await showPage(page, "Request money");
-  await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();
+  await saveSalesHistory(page);
+  await uploadInvoice(page);
+  await page.getByRole("button", { name: "Get my quote" }).click();
+  await holdToSign(page);
   await expect(page.getByTestId("active-facility")).toHaveText(CANONICAL.facility_id);
   // The request page holds only the request; the receipt lives on Safety & payment.
   await expect(page.getByRole("tab", { name: /Bidding log/i })).toHaveCount(0);

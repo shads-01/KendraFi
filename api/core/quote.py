@@ -55,11 +55,11 @@ def facility_id_for(quote_hash: str) -> str:
     return "INV-Q-" + quote_hash.removeprefix("0x")[:16].upper()
 
 
-def _dry_run(inputs: Dict[str, Any]) -> Dict[str, Any]:
+def _dry_run(inputs: Dict[str, Any], statement: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     state: Dict[str, Any] = {
         "scenario": "CUSTOM_LIVE",
         "facility_id": "QUOTE-DRY-RUN",
-        "invoice_payload": {"is_custom_live": True, **inputs},
+        "invoice_payload": {"is_custom_live": True, **inputs, "borrower_statement": statement},
         "fsm_trace": [FSMState.IDLE_MONITORING.value],
     }
     state = dict(node_intent_perception(state))  # type: ignore[arg-type]
@@ -84,11 +84,14 @@ def _terms(state: Dict[str, Any]) -> Dict[str, Any]:
 
 def build_quote(raw_text: str, borrower_agent_id: str, supplier_id: Optional[str] = None,
                 amount_bdt: Optional[float] = None, tenor_days: Optional[int] = None,
-                now: Optional[int] = None) -> Dict[str, Any]:
-    """Quote a request. A held or blocked request returns its reason and no quote_hash."""
+                now: Optional[int] = None, statement: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Quote a request. A held or blocked request returns its reason and no quote_hash.
+
+    ``statement`` is a signed-in shop's own MFS statement (from the BFF, never the browser). Only its evidence
+    root is pinned in the quote, so the private cash flows never travel to the browser and back."""
     inputs = {"raw_text": raw_text, "borrower_agent_id": borrower_agent_id, "supplier_id": supplier_id,
               "amount_bdt": amount_bdt, "tenor_days": tenor_days}
-    state = _dry_run(inputs)
+    state = _dry_run(inputs, statement)
     report = state.get("risk_report")
     log = state.get("intercept_log")
     common = {
@@ -103,13 +106,15 @@ def build_quote(raw_text: str, borrower_agent_id: str, supplier_id: Optional[str
     terms = _terms(state)
     # Pin what perception extracted, so executing the quote cannot re-read the text differently.
     pinned = {**inputs, "supplier_id": terms["supplier_id"], "amount_bdt": terms["principal_bdt"],
-              "tenor_days": terms["tenor_days"]}
+              "tenor_days": terms["tenor_days"],
+              "evidence_root": (report or {}).get("data_root_hex") if statement is not None else None}
     issued = int(time.time() if now is None else now)
     quote = {"inputs": pinned, "terms": terms, "issued_at": issued, "expires_at": issued + QUOTE_TTL_SEC}
     return {"status": "QUOTED", "quote": quote, "quote_hash": sign_quote(quote), **common}
 
 
-def verify_quote(quote: Dict[str, Any], quote_hash: str, now: Optional[int] = None) -> Dict[str, Any]:
+def verify_quote(quote: Dict[str, Any], quote_hash: str, now: Optional[int] = None,
+                 statement: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Return the pinned inputs of an authentic, unexpired quote whose terms still re-derive exactly."""
     if not isinstance(quote, dict) or not isinstance(quote_hash, str):
         raise QuoteError("QUOTE_INVALID", "quote and quote_hash are required", 400)
@@ -118,7 +123,12 @@ def verify_quote(quote: Dict[str, Any], quote_hash: str, now: Optional[int] = No
     if int(time.time() if now is None else now) >= int(quote.get("expires_at", 0)):
         raise QuoteError("QUOTE_EXPIRED", "ask for a new quote", 409)
     inputs = dict(quote["inputs"])
-    state = _dry_run(inputs)
-    if state.get("status") != "AUDIT_AND_ZK_VERIFIED" or _terms(state) != quote["terms"]:
+    expected_root = inputs.get("evidence_root")
+    if (statement is None) != (expected_root is None):
+        raise QuoteError("QUOTE_TERMS_CHANGED", "this quote was issued for a different borrower's evidence", 409)
+    state = _dry_run(inputs, statement)
+    root = (state.get("risk_report") or {}).get("data_root_hex")
+    if (state.get("status") != "AUDIT_AND_ZK_VERIFIED" or _terms(state) != quote["terms"]
+            or (expected_root is not None and root != expected_root)):
         raise QuoteError("QUOTE_TERMS_CHANGED", "the terms no longer match what you agreed to", 409)
     return inputs

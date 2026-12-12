@@ -74,15 +74,19 @@ Open http://127.0.0.1:3000.
 
 ## 5. Using the site
 
-- **Overview** is the explainer. Its loan card is the contract pack's demo loan and is labelled "Example · demo data".
-- **Sign in** (top right) and you land in **Workspace**, the working flow:
-  1. Type or dictate a request, or pick one of the "Example inputs".
-  2. Read the server's quote: amount, tenor, gross repayment, DSCR.
-  3. Hold "Hold 1.2s to sign" to consent. Only then does the deal run.
-  4. Watch the peer-backing votes and the safety gates.
-  5. Settlement (offline simulation locally).
-  6. "Pay today's installment" uses the server schedule, confirmed with a sandbox PIN.
-  7. Check again, monsoon grace, maturity, default sweep, appeals.
+- **Signed out** you get the public demo: **Overview**, **Workspace** (every step on one page, sandbox shops,
+  guided scenarios and example inputs) and **Risk Study**.
+- **Signed in** you land on the **Dashboard**; the header then has one page per loan step plus **History**.
+  **Request money** is your shop's real request, with no sample data:
+  1. **Sales history**: upload 30–180 days of your bKash / Nagad statement as CSV with the header
+     `date,direction,amount,counterparty` (direction `IN`/`OUT`, or credit/debit; dates `YYYY-MM-DD` or
+     `DD/MM/YYYY`), plus your daily household cost in taka. Counterparties are hashed before they are stored.
+     The risk engine reads this statement, not sandbox data.
+  2. **Supplier invoice**: upload a photo or PDF (≤ 4 MB). With `GEMINI_API_KEY` set in `.env.local`, Gemini 2.5
+     Flash reads the seller, invoice number, date, lines and printed total; without it you type them. You choose
+     the KYB-registered supplier to pay; loans pay registered suppliers only.
+  3. **Loan terms**: amount (≤ the printed total), 7–90 days, an optional note. "Get my quote", then hold to sign.
+  Your shop's AI agent takes borrower seat AGT-01; the other four seats are the sandbox peers that back the loan.
 - Grace, default and appeal endorsement need sign-in. The guarantor inbox only shows shops your organization owns.
 
 ### Shop sign-up and review

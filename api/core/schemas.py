@@ -269,6 +269,21 @@ class EscrowExecutionResult(BaseModel):
     intercept_logs: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class StatementTransfer(BaseModel):
+    """One row of a shop owner's MFS statement (bKash/Nagad export), already validated by the BFF."""
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    direction: Literal["IN", "OUT"]
+    amount_bdt: float = Field(..., gt=0.0, le=10_000_000.0)
+    counterparty_ref: str = Field(..., min_length=4, max_length=80)
+
+
+class BorrowerStatement(BaseModel):
+    """A signed-in shop's own cash-flow evidence. Only the HMAC-authenticated BFF attaches it, from the database."""
+    shop_ref: str = Field(..., min_length=8, max_length=80)
+    c_sub_bdt: float = Field(..., ge=0.0, le=1_000_000.0, description="Owner's daily household cost (BDT/day)")
+    transfers: List[StatementTransfer] = Field(..., min_length=1, max_length=20000)
+
+
 class ExecuteScenarioRequest(BaseModel):
     """
     API payload for executing a multi-agent scenario or custom live Bangla/English restock request.
@@ -313,6 +328,7 @@ class ExecuteScenarioRequest(BaseModel):
         default=None, description="A quote from /api/kendra/quote that the owner consented to (hold-to-sign)")
     quote_hash: Optional[str] = Field(
         default=None, pattern=r"^0x[0-9a-f]{64}$", description="The server signature returned with that quote")
+    borrower_statement: Optional[BorrowerStatement] = None
 
 
 class QuoteRequest(BaseModel):
@@ -322,6 +338,7 @@ class QuoteRequest(BaseModel):
     supplier_id: Optional[str] = Field(default=None, max_length=64)
     amount_bdt: Optional[float] = Field(default=None, gt=0.0, le=500000.0)
     tenor_days: Optional[int] = Field(default=None, ge=1, le=180)
+    borrower_statement: Optional[BorrowerStatement] = None
 
 
 class FlashBailoutRequest(BaseModel):

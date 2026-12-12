@@ -330,6 +330,8 @@ model ShopProfile {
   organization Organization  @relation(fields: [organizationId], references: [id])
   user         User          @relation(fields: [userId], references: [id])
   documents    KybDocument[]
+  salesHistory ShopSalesHistory[]
+  invoices     InvoiceDocument[]
 
   @@map("shop_profiles")
 }
@@ -350,4 +352,43 @@ model KybDocument {
 
   @@unique([profileId, kind])
   @@map("kyb_documents")
+}
+
+// A shop owner's own MFS statement (bKash/Nagad export), the cash-flow evidence for their loan checks.
+// Private: service role only. The latest upload is the one the risk engine reads.
+model ShopSalesHistory {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId  String   @map("profile_id") @db.Uuid
+  fileName   String   @map("file_name")
+  sha256     String
+  cSubBdt    Decimal  @map("c_sub_bdt") @db.Decimal(12, 2)
+  transfers  Json
+  rowCount   Int      @map("row_count")
+  firstDate  DateTime @map("first_date") @db.Date
+  lastDate   DateTime @map("last_date") @db.Date
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@map("shop_sales_histories")
+}
+
+// shortcut: invoice bytes live in Postgres like kyb_documents; move to private Storage once the service key works.
+model InvoiceDocument {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId  String   @map("profile_id") @db.Uuid
+  fileName   String   @map("file_name")
+  mimeType   String   @map("mime_type")
+  sizeBytes  Int      @map("size_bytes")
+  sha256     String
+  data       Bytes
+  reader     String
+  extraction Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@map("invoice_documents")
 }

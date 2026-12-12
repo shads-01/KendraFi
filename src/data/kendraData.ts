@@ -13,6 +13,9 @@ export interface CustomLoanPayload {
   supplierId?: string;
   amountBdt?: number;
   tenorDays?: number;
+  /** Signed-in shop: the uploaded invoice this request is for, and an optional note for the backers. */
+  invoiceId?: string;
+  note?: string;
 }
 
 // The execution receipt is defined next to the v1.1 parser so the UI cannot

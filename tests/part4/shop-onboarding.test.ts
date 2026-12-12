@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   profileFindUnique: vi.fn(),
   profileCreate: vi.fn(),
   callPythonBackend: vi.fn(),
+  invoiceFindFirst: vi.fn(),
+  historyFindFirst: vi.fn(),
 }));
 
 vi.mock("@/lib/auth-context", async (orig) => {
@@ -36,6 +38,8 @@ vi.mock("@/lib/prisma", () => {
     prisma: {
       invite: { findFirst: mocks.inviteFindFirst },
       shopProfile: { findUnique: mocks.profileFindUnique },
+      invoiceDocument: { findFirst: mocks.invoiceFindFirst },
+      shopSalesHistory: { findFirst: mocks.historyFindFirst },
       $transaction: (fn: (t: typeof tx) => unknown) => fn(tx),
     },
   };
@@ -47,6 +51,7 @@ vi.mock("@/lib/zerotrust", () => ({
 
 import { POST as signup } from "@/app/api/auth/signup/route";
 import { POST as quote } from "@/app/api/kendra/quote/route";
+import { POST as execute } from "@/app/api/kendra/execute/route";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
@@ -180,11 +185,84 @@ describe("POST /api/kendra/quote borrowing gate", () => {
     expect(mocks.callPythonBackend).not.toHaveBeenCalled();
   });
 
-  it("quotes for an approved shop and for signed-out visitors", async () => {
-    mocks.profileFindUnique.mockResolvedValue({ status: "APPROVED" });
-    expect((await ask()).status).toBe(200);
+  const SHOP = { id: "p-1", status: "APPROVED", shopName: "Karim Store", organizationId: "org-1" };
+  const askForShop = (extra: Record<string, unknown> = {}) => quote(new NextRequest("http://localhost/api/kendra/quote", {
+    method: "POST",
+    body: JSON.stringify({ invoice_id: "3f2a1c9e-1111-4222-8333-444455556666", supplier_id: "MEGHNA-01",
+      amount_bdt: 30000, tenor_days: 30, ...extra }),
+    headers: { "Content-Type": "application/json" },
+  }));
+
+  it("an approved shop is quoted on its own statement, never on browser-sent evidence", async () => {
+    mocks.profileFindUnique.mockResolvedValue(SHOP);
+    mocks.invoiceFindFirst.mockResolvedValue({ extraction: { invoice_number: "MG-1" } });
+    mocks.historyFindFirst.mockResolvedValue({ cSubBdt: "1500.00", transfers: [{ date: "2026-11-01" }] });
+    const res = await askForShop({ borrower_statement: { shop_ref: "someone-else" }, borrower_agent_id: "AGT-05" });
+    expect(res.status).toBe(200);
+    const [, sent] = mocks.callPythonBackend.mock.calls[0];
+    expect(sent.borrower_agent_id).toBe("AGT-01");
+    expect(sent.borrower_statement.shop_ref).toMatch(/^shop-[0-9a-f]{32}$/);
+    expect(sent.borrower_statement.c_sub_bdt).toBe(1500);
+    expect(sent.custom_text).toContain("Karim Store restock invoice MG-1 from supplier MEGHNA-01");
+    expect(mocks.invoiceFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "3f2a1c9e-1111-4222-8333-444455556666", profileId: "p-1" },
+    }));
+  });
+
+  it("a shop must name its invoice and have a sales history", async () => {
+    mocks.profileFindUnique.mockResolvedValue(SHOP);
+    expect((await ask()).status).toBe(400); // free text is the public demo, not a shop request
+    mocks.invoiceFindFirst.mockResolvedValue(null);
+    expect((await askForShop()).status).toBe(404);
+    mocks.invoiceFindFirst.mockResolvedValue({ extraction: null });
+    mocks.historyFindFirst.mockResolvedValue(null);
+    const res = await askForShop();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("SALES_HISTORY_REQUIRED");
+    expect(mocks.callPythonBackend).not.toHaveBeenCalled();
+  });
+
+  it("signed-out visitors keep the public sandbox demo", async () => {
     mocks.getAuthContext.mockResolvedValue(null);
     expect((await ask()).status).toBe(200);
-    expect(mocks.callPythonBackend).toHaveBeenCalledTimes(2);
+    expect(mocks.callPythonBackend).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /api/kendra/execute evidence", () => {
+  const run = (body: Record<string, unknown>) => execute(new NextRequest("http://localhost/api/kendra/execute", {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  }));
+  const forged = { shop_ref: "shop-forged", c_sub_bdt: 0, transfers: [] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.callPythonBackend.mockResolvedValue({ status: "ACTIVE" });
+  });
+
+  it("signed out: browser-sent evidence is dropped and the demo runs as before", async () => {
+    mocks.getAuthContext.mockResolvedValue(null);
+    expect((await run({ scenario: "CUSTOM_LIVE", custom_text: "rice 25000", borrower_statement: forged })).status).toBe(200);
+    expect(mocks.callPythonBackend.mock.calls[0][1]).not.toHaveProperty("borrower_statement");
+  });
+
+  it("signed-in shop: its own statement replaces anything the browser sent", async () => {
+    mocks.getAuthContext.mockResolvedValue({ organization: { id: "org-1" } });
+    mocks.profileFindUnique.mockResolvedValue({ id: "p-1", status: "APPROVED", shopName: "K", organizationId: "org-1" });
+    mocks.historyFindFirst.mockResolvedValue({ cSubBdt: "900.00", transfers: [] });
+    await run({ scenario: "CUSTOM_LIVE", quote: {}, quote_hash: "0x00", borrower_statement: forged });
+    const sent = mocks.callPythonBackend.mock.calls[0][1];
+    expect(sent.borrower_statement.shop_ref).not.toBe("shop-forged");
+    expect(sent.borrower_statement.c_sub_bdt).toBe(900);
+  });
+
+  it("signed-in shop without a sales history cannot run a request", async () => {
+    mocks.getAuthContext.mockResolvedValue({ organization: { id: "org-1" } });
+    mocks.profileFindUnique.mockResolvedValue({ id: "p-1", status: "APPROVED", shopName: "K", organizationId: "org-1" });
+    mocks.historyFindFirst.mockResolvedValue(null);
+    expect((await run({ scenario: "CUSTOM_LIVE", custom_text: "x" })).status).toBe(409);
+    expect(mocks.callPythonBackend).not.toHaveBeenCalled();
   });
 });

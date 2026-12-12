@@ -953,3 +953,73 @@ def build_risk_report(
         model_version=RISK_MODEL_VERSION,
         evidence_timestamp=evidence_ts,
     )
+
+
+# ---------------------------------------------------------------------------
+# Owner-uploaded MFS statement -> risk evidence (signed-in shops; the sandbox agents use dhaka_kendra_90d.json)
+# ---------------------------------------------------------------------------
+
+STATEMENT_MIN_DAYS = 30
+STATEMENT_MAX_DAYS = 180
+
+
+def evidence_from_statement(statement: Dict[str, Any]) -> Dict[str, Any]:
+    """Turn a shop's own MFS statement into the evidence build_risk_report reads.
+
+    ``statement`` = {shop_ref, c_sub_bdt, transfers: [{date: "YYYY-MM-DD", direction: "IN"|"OUT",
+    amount_bdt, counterparty_ref}]}. Every calendar day from the first to the last transfer becomes one
+    cash-flow row (a day with no transfers is a real zero, not a gap), and every transfer becomes an edge
+    of the borrower's transfer graph so wash attribution runs on the owner's real counterparties.
+    A statement shorter than STATEMENT_MIN_DAYS yields no evidence: build_risk_report then fails closed.
+    """
+    from datetime import date as _date
+
+    shop_ref = str(statement["shop_ref"])
+    rows = []
+    for i, t in enumerate(statement.get("transfers") or []):
+        day = _date.fromisoformat(str(t["date"]))
+        ts = int(datetime_utc_midnight(day)) + i  # keep each transfer's own order within its day
+        rows.append((day, str(t["direction"]), float(t["amount_bdt"]), str(t["counterparty_ref"]), ts))
+    if not rows:
+        return {"cashflows": [], "mfs_graph": [], "borrower_wallet": shop_ref, "c_sub": float(statement["c_sub_bdt"])}
+
+    first = min(r[0] for r in rows)
+    last = max(r[0] for r in rows)
+    span = (last - first).days + 1
+    if span < STATEMENT_MIN_DAYS or span > STATEMENT_MAX_DAYS:
+        return {"cashflows": [], "mfs_graph": [], "borrower_wallet": shop_ref, "c_sub": float(statement["c_sub_bdt"])}
+
+    inflow = np.zeros(span, dtype=np.float64)
+    outflow = np.zeros(span, dtype=np.float64)
+    graph: List[Dict[str, Any]] = []
+    for n, (day, direction, amount, counterparty, ts) in enumerate(rows):
+        idx = (day - first).days
+        incoming = direction == "IN"
+        (inflow if incoming else outflow)[idx] += amount
+        graph.append({
+            "tx_id": f"STMT-{n + 1:05d}",
+            "sender_hash": counterparty if incoming else shop_ref,
+            "receiver_hash": shop_ref if incoming else counterparty,
+            "amount_bdt": amount,
+            "timestamp_sec": ts,
+            "category": "MFS_STATEMENT",
+        })
+
+    start = int(datetime_utc_midnight(first))
+    cashflows = [
+        {
+            "day_index": d + 1,
+            "timestamp_sec": start + d * _SECONDS_PER_DAY,
+            "inflow_bdt": float(round(inflow[d], 2)),
+            "outflow_bdt": float(round(outflow[d], 2)),
+            "net_flow_bdt": float(round(inflow[d] - outflow[d], 2)),
+        }
+        for d in range(span)
+    ]
+    return {"cashflows": cashflows, "mfs_graph": graph, "borrower_wallet": shop_ref, "c_sub": float(statement["c_sub_bdt"])}
+
+
+def datetime_utc_midnight(day: Any) -> float:
+    from datetime import datetime, timezone
+
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()

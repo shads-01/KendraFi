@@ -126,6 +126,7 @@ export default function HomePage() {
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
   const [shopStatus, setShopStatus] = useState<string | null>(null);
+  const [ownShop, setOwnShop] = useState<{ shopName: string; community: string } | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
   const [environment, setEnvironment] = useState<EnvironmentInfo>(() => parseEnvironment(null));
@@ -276,6 +277,7 @@ export default function HomePage() {
           .then((body) => {
             const status = body?.shop?.status ?? null;
             setShopStatus(status);
+            if (body?.shop?.shopName) setOwnShop({ shopName: body.shop.shopName, community: body.shop.community });
             if (status === "PENDING_REVIEW") pushNotification("Your shop documents are under review · দোকান যাচাই চলছে");
             if (status === "REJECTED") pushNotification("Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি");
           })
@@ -411,10 +413,18 @@ export default function HomePage() {
       const res = await fetch("/api/kendra/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ custom_text: input.customText, borrower_agent_id: input.borrowerAgentId }),
+        body: JSON.stringify(
+          input.invoiceId
+            ? { invoice_id: input.invoiceId, supplier_id: input.supplierId, amount_bdt: input.amountBdt,
+                tenor_days: input.tenorDays, ...(input.note ? { note: input.note } : {}) }
+            : { custom_text: input.customText, borrower_agent_id: input.borrowerAgentId },
+        ),
       });
       ok = res.ok;
       data = await res.json().catch(() => null);
+      // A shop's request text is composed on the server from its invoice; a held request is recorded with it.
+      const composed = (data as { request_text?: unknown } | null)?.request_text;
+      if (typeof composed === "string") input = { ...input, customText: composed };
     } catch {
       ok = false;
     }
@@ -432,7 +442,11 @@ export default function HomePage() {
           ? "Your shop is still under review · দোকান যাচাই চলছে"
           : err === "SHOP_VERIFICATION_REJECTED"
             ? "Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি"
-            : `Quote failed: ${typeof err === "string" ? err : "no response"}`,
+            : err === "SALES_HISTORY_REQUIRED"
+              ? "Add your sales history first · আগে বিক্রির হিসাব দিন"
+              : err === "INVOICE_NOT_FOUND"
+                ? "Upload the invoice again · রসিদ আবার দিন"
+                : `Quote failed: ${typeof err === "string" ? err : "no response"}`,
       );
       return;
     }
@@ -915,9 +929,11 @@ export default function HomePage() {
             executionStep={executionStep}
             repaidSweep={repaidSweep}
             isSweeping={isSweeping}
-            liveReceipt={liveReceipts[scenario]}
+            // A signed-in shop sees only its own requests, never the guided demo scenarios.
+            liveReceipt={ownShop ? undefined : liveReceipts[scenario]}
             customReceipt={customReceipt}
-            isCustomActive={isCustomActive}
+            isCustomActive={ownShop ? true : isCustomActive}
+            ownShop={ownShop}
             appealsByFacility={appealsByFacility}
             network={network}
             environment={environment}

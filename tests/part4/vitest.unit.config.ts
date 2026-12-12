@@ -23,6 +23,7 @@ export default defineConfig({
       "tests/part4/facility-actions.test.ts",
       "tests/part4/shop-onboarding.test.ts",
       "tests/part4/auth-relink.test.ts",
+      "tests/part4/shop-loan.test.ts",
     ],
     env: {
       NEXT_PUBLIC_SUPABASE_URL: "",

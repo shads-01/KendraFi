@@ -14,6 +14,9 @@ Exposes zero-trust authenticated REST endpoints for the KendraFi cooperative syn
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import os
 import time
 import uuid
@@ -66,6 +69,7 @@ from api.core.zerotrust_guard import (
 from api.agents.chain_gateway import OfflineSimulationGateway, select_chain_gateway
 from api.core.attestations import issue_sandbox_weather_attestation
 from api.core.quote import QuoteError, build_quote, facility_id_for, verify_quote
+from api.core.perception_sandbox import InvoiceReaderError, _gemini_key, known_suppliers, read_invoice_document
 from api.core.syndicate_fsm import SyndicateFSMRunner, facility_matures_at
 from api.core.rate_limit import rate_limit
 from api.core.logging_mw import StructuredLoggingMiddleware
@@ -329,8 +333,46 @@ async def quote_request(
 ):
     """Terms the owner sees before consenting (useImplement.md §5.3.3). Nothing is created or signed."""
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    statement = payload.borrower_statement.model_dump() if payload.borrower_statement else None
     return build_quote(payload.custom_text, payload.borrower_agent_id, payload.supplier_id,
-                       payload.amount_bdt, payload.tenor_days)
+                       payload.amount_bdt, payload.tenor_days, statement=statement)
+
+
+class InvoiceReadRequest(BaseModel):
+    mime_type: str = Field(..., max_length=40)
+    data_base64: str = Field(..., min_length=8, max_length=5_600_000)
+
+
+@app.post("/api/kendra/invoice/read", dependencies=[Depends(rate_limit("invoice_read", limit=12, per_seconds=60))])
+async def read_invoice(
+    payload: InvoiceReadRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Tier-0 invoice reading (Gemini vision): untrusted fields for the owner to confirm. Nothing is stored here."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        data = base64.b64decode(payload.data_base64, validate=True)
+    except (binascii.Error, ValueError):
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "INVOICE_DATA_INVALID"}})
+    try:
+        fields = await asyncio.to_thread(read_invoice_document, payload.mime_type, data)
+    except InvoiceReaderError as exc:
+        return JSONResponse(status_code=exc.status_code,
+                            content={"error": {"code": exc.status_code, "reason": exc.code, "message": str(exc)}})
+    return {**fields, "known_suppliers": known_suppliers()}
+
+
+@app.get("/api/kendra/suppliers", dependencies=[Depends(rate_limit("state", limit=60, per_seconds=60))])
+async def list_suppliers(
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """KYB-whitelisted suppliers a loan can pay, and whether the AI invoice reader is configured."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return {"suppliers": known_suppliers(), "invoice_reader": "GEMINI_2_5_FLASH" if _gemini_key() else "UNAVAILABLE"}
 
 
 @app.post("/api/kendra/execute", dependencies=[Depends(rate_limit("execute", limit=10, per_seconds=60))])
@@ -347,12 +389,14 @@ async def execute_scenario(
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
     if payload.quote is not None or payload.quote_hash is not None:
         # Owner consent: execute exactly the quoted terms, once.
-        inputs = verify_quote(payload.quote or {}, payload.quote_hash or "")
+        statement = payload.borrower_statement.model_dump() if payload.borrower_statement else None
+        inputs = verify_quote(payload.quote or {}, payload.quote_hash or "", statement=statement)
         facility_id = facility_id_for(payload.quote_hash or "")
         # shortcut: check-then-run can race for one quote_hash; add a unique insert when quotes go multi-instance.
         if get_facility_ledger(facility_id) is not None:
             raise QuoteError("QUOTE_ALREADY_USED", f"facility {facility_id} already exists for this quote")
-        result = runner.run_scenario("CUSTOM_LIVE", custom_payload={"is_custom_live": True, **inputs},
+        result = runner.run_scenario("CUSTOM_LIVE",
+                                     custom_payload={"is_custom_live": True, **inputs, "borrower_statement": statement},
                                      facility_id=facility_id)
         return {**result, "consent": {"quote_hash": payload.quote_hash, "consented_at": int(time.time())}}
     custom_payload = None
@@ -365,6 +409,7 @@ async def execute_scenario(
             "supplier_id": payload.supplier_id,
             "amount_bdt": payload.amount_bdt,
             "tenor_days": payload.tenor_days,
+            "borrower_statement": payload.borrower_statement.model_dump() if payload.borrower_statement else None,
         }
     result = runner.run_scenario(payload.scenario, custom_payload=custom_payload)
     return result

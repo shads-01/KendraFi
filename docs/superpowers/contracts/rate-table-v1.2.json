@@ -74,6 +74,11 @@
     "payout_mode": "SANDBOX_LEDGER",
     "payout_meaning": "ADR-0008 Option A: the supplier payout and every repayment are rows in KendraFi's own test ledger. No real money moves and nothing is sent on-chain."
   },
+  "default": {
+    "fine_bps": 200,
+    "fine_base": "outstanding_bdt",
+    "meaning": "When a loan defaults (unpaid after the due date + grace), each accepted guarantor's guarantee is called for their share of the unpaid principal (at_risk_bdt), debited from their KendraFi wallet up to its balance. The borrower is fined fine_bps of everything still owed, debited up to their balance; the fine collected goes to the guarantors in proportion to what they were called for. Anything a wallet cannot cover is recorded as a shortfall. Test ledger only (ADR-0008 Option A)."
+  },
   "worked_example": {
     "amount_bdt": 10000,
     "tenor_days": 30,

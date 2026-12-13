@@ -55,4 +55,32 @@ stateDiagram-v2
 | After instalment 1: outstanding | ৳10,130.67 |
 | At-risk after instalment 1 (X / Y / Z) | ৳5,800.00 / ৳2,416.67 / ৳1,450.00 |
 
-Default does **not** yet debit backer wallets (ADR-0008 wallet amendment). The at-risk figures are a preview only.
+## Default: guarantee call and fine
+
+Runs once, inside one transaction, when the engine says DEFAULT (cron, any read, or the demo button). Rules are in
+`rate-table-v1.2.json → default`. Every figure comes from `risk_engine.peer_default_settlement` (`POST /api/kendra/peer-default`).
+
+- **Guarantee call:** each guarantor owes their `at_risk_bdt` (unpaid principal × accepted share). It is debited from
+  their wallet (`GUARANTEE_CALL`) up to the balance; any remainder is recorded as `shortfall_bdt`.
+- **Fine:** the borrower is fined `fine_bps` (200 = 2%) of everything still owed. It is debited (`FINE_OUT`) up to the
+  balance, and what is collected goes to the guarantors (`FINE_IN`) by what they were called for.
+- **Record:** the engine's decision is stored in the `DEFAULTED` bid event (`payload.settlement`).
+- **Notifications:** every party gets a bilingual row in `notifications`, shown in the header bell.
+- **Defaults page:** the new nav page, `GET /api/loan-requests/defaults`, shows each default with every guarantor's part.
+
+```mermaid
+sequenceDiagram
+    participant T as settleIfDue / demo button
+    participant DB as Postgres
+    participant PY as /api/kendra/peer-default
+    T->>PY: plan at asOf → standing DEFAULT?
+    T->>DB: tx: lock loan, DISBURSED → DEFAULTED, lock wallets (id order)
+    T->>PY: accepted, paid, wallet balances
+    PY-->>T: called / collected / shortfall per guarantor, fine split
+    T->>DB: GUARANTEE_CALL, FINE_OUT, FINE_IN wallet rows
+    T->>DB: bid_events DEFAULTED {settlement}, notifications × parties
+```
+
+**Demo (only with `DEMO_AUTOPILOT=true`):** on Repayment, the borrower can *Auto-pay every instalment* (a real
+repayment for each instalment) or *Miss payments → default*, which runs the real default and asks the engine about
+the moment after grace ends. That event is marked `demo: true` with `evaluated_as_of`, and the UI labels it as a demo.

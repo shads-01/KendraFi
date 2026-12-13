@@ -89,3 +89,32 @@ wallet (`REPAY_OUT`, refused when short); each backer's fee is credited on REPAI
 Rocket and Upay top-ups/cash-outs and shop-to-shop transfers are simulated (`SBX-` references): no payment-service
 API is called and no real money moves. Limits live in `rate-table-v1.2.json` `wallet`. Debits are conditional
 UPDATEs plus a `balance_bdt >= 0` CHECK; every move carries an idempotency key. Defaults do not yet debit backers.
+
+## Amendment 2026-12-13: demo autopilot
+
+Approved by the user for the judges' demo. On Peer backing the borrower's **Auto-run to agreement** button walks a
+request to AGREED one step per call (`{action: "autopilot"}` on `POST /api/loan-requests/:id`,
+`src/lib/loan-autopilot.ts`): asks again on NO_DEAL / EXPIRED, accepts each pending invite, bids for each member,
+signs for each party. It stops at AGREED; payout and repayment stay manual.
+
+- **Off unless `DEMO_AUTOPILOT="true"`** (local and the judges' host only); otherwise the action is unknown (400).
+- **Never passes as a shop's choice:** bids are `source = AUTO`, events are `actor_kind = SYSTEM` with
+  `payload.autopilot = true`, and the log prefixes them "Autopilot:".
+- **Bids use pack limits only:** equal shares; round 1 rates spread between the engine's total rate and
+  `max_bid_rate_bps` (engine answers OVER_RATE and publishes the ceiling); round 2 bids the ceiling, which locks.
+  Checked against `risk_engine.clear_bids` for 2–4 members and every rate-table total. Bids still pass `parseBid`.
+
+## Amendment 2026-12-13: default settles against the guarantees
+
+**Decision.** When a neighbour loan defaults, each accepted guarantor's guarantee is called for their share of the
+unpaid principal, debited from their test-ledger wallet up to its balance. The borrower is fined `default.fine_bps`
+(200 bps) of everything still owed, debited up to its balance and paid on to the guarantors. Wallet shortfalls are
+recorded, not forced. All amounts come from `risk_engine.peer_default_settlement`. Every party is notified through a
+new server-side inbox (`notifications` table, migration `20261213300000_notifications`), and a Defaults page lists the
+results. This replaces the earlier "default does not debit wallets" note.
+
+**Demo.** With `DEMO_AUTOPILOT=true`, the Repayment page can auto-pay every instalment, or skip payments and run the
+real default at the end of grace. That default is logged as `demo: true` with the date the engine was asked about.
+
+**Open.** The fine rate (2%) is a new constant in rate table v1.2 and needs the integration coordinator's sign-off.
+The borrower's remaining debt to the guarantors after a call (recourse) is not tracked yet.

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { latestStatement, type LoanFields } from "@/lib/shop-loan";
+import { ensureWallet, post as walletPost } from "@/lib/wallet";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import RATE_TABLE from "../../docs/superpowers/contracts/rate-table-v1.2.json";
 
@@ -14,6 +15,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 
 export const OPEN_STATUSES = ["INVITING", "BIDDING", "LOCKED"] as const;
+/** Demo-only autopilot switch (src/lib/loan-autopilot.ts); never on for a public host. */
+export const autopilotEnabled = () => process.env.DEMO_AUTOPILOT === "true";
 /** Paid out to the supplier (ADR-0008 Option A: test ledger only) and after. */
 export const SETTLED_STATUSES = ["DISBURSED", "REPAID", "DEFAULTED"] as const;
 export const SETTLEMENT = RATE_TABLE.settlement;
@@ -402,6 +405,72 @@ export async function applyAutoBids(id: string): Promise<number> {
   return placed;
 }
 
+/**
+ * Stores a member's bid for the current round, replacing its own earlier bids, and logs it. Shared by the bid form
+ * and the demo autopilot (`autopilot: true` marks a bid the member did not type). Returns whether it replaced one.
+ */
+export async function saveBid(
+  id: string,
+  round: number,
+  shopId: string,
+  bid: { shareBps: number; rateBps: number },
+  opts: { autopilot?: boolean } = {},
+) {
+  return prisma.$transaction(async (tx) => {
+    const replaced = await tx.guaranteeBid.updateMany({
+      where: { loanRequestId: id, guarantorProfileId: shopId, round, status: "ACTIVE" },
+      data: { status: "SUPERSEDED" },
+    });
+    // Carry-forward bids from earlier rounds are replaced by this one.
+    await tx.guaranteeBid.updateMany({
+      where: { loanRequestId: id, guarantorProfileId: shopId, round: { lt: round }, status: "ACTIVE" },
+      data: { status: "SUPERSEDED" },
+    });
+    await tx.guaranteeBid.create({
+      data: { loanRequestId: id, guarantorProfileId: shopId, round, shareBps: bid.shareBps, rateBps: bid.rateBps, ...(opts.autopilot ? { source: "AUTO" } : {}) },
+    });
+    const payload = { share_bps: bid.shareBps, rate_bps: bid.rateBps, ...(opts.autopilot ? { autopilot: true } : {}) };
+    await event(tx, id, round, opts.autopilot ? "SYSTEM" : "SHOP", replaced.count ? "BID_EDITED" : "BID_PLACED", payload, shopId);
+    return replaced.count > 0;
+  });
+}
+
+/** The shops that must sign locked terms: the borrower and every accepted guarantor. */
+export function partiesOf(row: Pick<LoanRequestRow, "borrowerProfileId" | "clearing">) {
+  const clearing = row.clearing as unknown as Clearing | null;
+  return [row.borrowerProfileId, ...(clearing?.bids ?? []).filter((b) => b.accepted).map((b) => b.guarantor_id)];
+}
+
+/**
+ * One party signs the locked terms; the last signature makes the request AGREED. Throws P2002 if already signed.
+ * Shared by the Sign button and the demo autopilot (`autopilot: true` marks a signature the shop did not give).
+ */
+export async function signTerms(
+  row: Pick<LoanRequestRow, "id" | "round" | "termsHash" | "borrowerProfileId" | "clearing">,
+  shopId: string,
+  opts: { autopilot?: boolean } = {},
+) {
+  const parties = new Set(partiesOf(row));
+  await prisma.$transaction(async (tx) => {
+    await tx.loanConsent.create({
+      data: { loanRequestId: row.id, profileId: shopId, role: shopId === row.borrowerProfileId ? "BORROWER" : "GUARANTOR", termsHash: row.termsHash! },
+    });
+    const payload = { terms_hash: row.termsHash, ...(opts.autopilot ? { autopilot: true } : {}) };
+    await event(tx, row.id, row.round, opts.autopilot ? "SYSTEM" : "SHOP", "SIGNED", payload, shopId);
+    const signed = await tx.loanConsent.count({ where: { loanRequestId: row.id } });
+    if (signed >= parties.size) {
+      const moved = await tx.loanRequest.updateMany({ where: { id: row.id, status: "LOCKED" }, data: { status: "AGREED" } });
+      if (moved.count) await event(tx, row.id, row.round, "SYSTEM", "AGREED", { terms_hash: row.termsHash, settlement: "NOT_PRODUCED" });
+    }
+  });
+}
+
+/** Default group for asking again: whoever accepted last time, else everyone who was invited. */
+export function previousGroup(row: Pick<LoanRequestRow, "guarantees">) {
+  const accepted = members(row);
+  return accepted.length >= BIDDING.min_guarantors ? accepted : row.guarantees.map((g) => g.guarantorProfileId).slice(0, BIDDING.max_guarantors);
+}
+
 /** After an invite is answered: open bidding by itself once nobody is left to answer and enough shops accepted. */
 export async function afterInviteAnswered(loanRequestId: string) {
   const [pending, accepted] = await Promise.all([
@@ -442,18 +511,7 @@ export async function settleIfDue(id: string, now = new Date()) {
   }
   if (row.status === "DISBURSED") {
     if (!row.graceEndsAt || row.graceEndsAt > now) return;
-    const plan = await planFor(row, await paidOf(id), now);
-    if (plan.standing !== "DEFAULT") return;
-    await prisma.$transaction(async (tx) => {
-      const moved = await tx.loanRequest.updateMany({ where: { id, status: "DISBURSED" }, data: { status: "DEFAULTED", closedAt: now } });
-      if (moved.count === 0) return;
-      await event(tx, id, row.round, "SYSTEM", "DEFAULTED", {
-        outstanding_bdt: plan.outstanding_bdt,
-        principal_outstanding_bdt: plan.principal_outstanding_bdt,
-        at_risk: plan.guarantors.map((g) => ({ guarantor_id: g.guarantor_id, at_risk_bdt: g.at_risk_bdt })),
-        grace_days: plan.grace_days,
-      });
-    });
+    await defaultLoan(row, now, now);
     return;
   }
   if (row.status !== "BIDDING") return;
@@ -509,6 +567,117 @@ export async function settleIfDue(id: string, now = new Date()) {
     }
   });
   if (advanced) await applyAutoBids(id).catch((e) => console.error("auto-bid failed", id, e));
+}
+
+// ---------------------------------------------------------------- default (rate table "default", engine: peer_default_settlement)
+
+export const DEFAULT_RULES = RATE_TABLE.default;
+
+/** What the engine decides for a defaulted loan. Stored in the DEFAULTED event as returned. */
+export interface DefaultSettlement {
+  version: string;
+  fine_bps: number;
+  outstanding_bdt: number;
+  principal_outstanding_bdt: number;
+  called_bdt: number;
+  collected_bdt: number;
+  shortfall_bdt: number;
+  fine: { fine_bdt: number; collected_bdt: number; unpaid_bdt: number };
+  guarantors: { guarantor_id: string; accepted_share_bps: number; called_bdt: number; collected_bdt: number; shortfall_bdt: number; fee_lost_bdt: number; fine_share_bdt: number }[];
+}
+
+const tk = (n: number) => `৳${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/**
+ * DISBURSED → DEFAULTED when the engine, asked at `asOf`, says the loan is in default. In one transaction: each
+ * backer's guarantee is called (wallet debit up to its balance), the borrower is fined (debit up to its balance, paid
+ * on to the backers), the engine's decision is logged, and every party gets an inbox notification. `asOf` is `now`
+ * except for the demo button, which asks the engine about the day after grace ends (and says so in the log).
+ */
+export async function defaultLoan(row: LoanRequestRow, now: Date, asOf: Date, opts: { demo?: boolean } = {}) {
+  const id = row.id;
+  const paid = await paidOf(id);
+  const plan = await planFor(row, paid, asOf);
+  if (plan.standing !== "DEFAULT") return false;
+  const accepted = acceptedOf(row.clearing as Clearing | null);
+  const parties = [row.borrowerProfileId, ...accepted.map((a) => a.guarantor_id)];
+  const names = new Map<string, string>([[row.borrower.id, row.borrower.shopName]]);
+  for (const g of row.guarantees) names.set(g.guarantor.id, g.guarantor.shopName);
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM loan_requests WHERE id = ${id}::uuid FOR UPDATE`;
+    const moved = await tx.loanRequest.updateMany({ where: { id, status: "DISBURSED" }, data: { status: "DEFAULTED", closedAt: now } });
+    if (moved.count === 0) return false;
+    for (const p of parties) await ensureWallet(p, tx);
+    // Wallets locked in id order, so the balances the engine sees are the ones debited.
+    const wallets = await tx.$queryRaw<{ profile_id: string; balance_bdt: Prisma.Decimal }[]>`
+      SELECT profile_id::text, balance_bdt FROM wallets WHERE profile_id = ANY(${parties}::uuid[]) ORDER BY profile_id FOR UPDATE`;
+    const balance = new Map(wallets.map((w) => [w.profile_id, Number(w.balance_bdt)]));
+    const d = await callPythonBackend<DefaultSettlement>("/api/kendra/peer-default", {
+      amount_bdt: Number(row.amountBdt),
+      tenor_days: row.tenorDays,
+      accepted,
+      paid_bdt: paid,
+      guarantor_balances_bdt: Object.fromEntries(accepted.map((a) => [a.guarantor_id, balance.get(a.guarantor_id) ?? 0])),
+      borrower_balance_bdt: balance.get(row.borrowerProfileId) ?? 0,
+    });
+    const ref = `DEFAULT-${id.slice(0, 8).toUpperCase()}`;
+    for (const g of d.guarantors) {
+      if (g.collected_bdt > 0) {
+        await walletPost(tx, { profileId: g.guarantor_id, kind: "GUARANTEE_CALL", amountBdt: g.collected_bdt, reference: ref, loanRequestId: id, counterpartyProfileId: row.borrowerProfileId, note: "Guarantee called: loan defaulted" });
+      }
+    }
+    if (d.fine.collected_bdt > 0) {
+      await walletPost(tx, { profileId: row.borrowerProfileId, kind: "FINE_OUT", amountBdt: d.fine.collected_bdt, reference: ref, loanRequestId: id, note: "Default fine" });
+      for (const g of d.guarantors) {
+        if (g.fine_share_bdt > 0) {
+          await walletPost(tx, { profileId: g.guarantor_id, kind: "FINE_IN", amountBdt: g.fine_share_bdt, reference: ref, loanRequestId: id, counterpartyProfileId: row.borrowerProfileId, note: "Share of the borrower's default fine" });
+        }
+      }
+    }
+    await event(tx, id, row.round, "SYSTEM", "DEFAULTED", {
+      outstanding_bdt: plan.outstanding_bdt,
+      principal_outstanding_bdt: plan.principal_outstanding_bdt,
+      at_risk: plan.guarantors.map((g) => ({ guarantor_id: g.guarantor_id, at_risk_bdt: g.at_risk_bdt })),
+      grace_days: plan.grace_days,
+      settlement: d,
+      ...(opts.demo ? { demo: true, autopilot: true, evaluated_as_of: asOf.toISOString() } : {}),
+    });
+
+    const borrowerName = names.get(row.borrowerProfileId) ?? "";
+    const demoEn = opts.demo ? " (demo: missed payments simulated)" : "";
+    const demoBn = opts.demo ? " (ডেমো: কিস্তি না দেওয়া অনুকরণ)" : "";
+    await tx.notification.createMany({
+      data: [
+        {
+          profileId: row.borrowerProfileId, kind: "LOAN_DEFAULTED", loanRequestId: id,
+          titleEn: `Your loan defaulted${demoEn}`, titleBn: `আপনার ঋণ খেলাপি হয়েছে${demoBn}`,
+          bodyEn: `${tk(d.outstanding_bdt)} was unpaid. Your backers paid ${tk(d.collected_bdt)}. Fine ${tk(d.fine.fine_bdt)}: ${tk(d.fine.collected_bdt)} taken from your wallet, ${tk(d.fine.unpaid_bdt)} still owed.`,
+          bodyBn: `${tk(d.outstanding_bdt)} বাকি ছিল। জামিনদাররা ${tk(d.collected_bdt)} দিয়েছেন। জরিমানা ${tk(d.fine.fine_bdt)}: ওয়ালেট থেকে ${tk(d.fine.collected_bdt)} কাটা হয়েছে, ${tk(d.fine.unpaid_bdt)} এখনো বাকি।`,
+        },
+        ...d.guarantors.map((g) => ({
+          profileId: g.guarantor_id, kind: "GUARANTEE_CALLED", loanRequestId: id,
+          titleEn: `Your guarantee for ${borrowerName} was called${demoEn}`,
+          titleBn: `${borrowerName}-এর জামিন বাবদ টাকা কাটা হয়েছে${demoBn}`,
+          bodyEn: `${borrowerName} did not repay. ${tk(g.collected_bdt)} of your ${tk(g.called_bdt)} share was taken from your wallet${g.shortfall_bdt > 0 ? ` (${tk(g.shortfall_bdt)} short)` : ""}. You receive ${tk(g.fine_share_bdt)} of the borrower's fine.`,
+          bodyBn: `${borrowerName} ঋণ শোধ করেননি। আপনার ${tk(g.called_bdt)} অংশের মধ্যে ${tk(g.collected_bdt)} ওয়ালেট থেকে কাটা হয়েছে${g.shortfall_bdt > 0 ? ` (${tk(g.shortfall_bdt)} কম)` : ""}। ঋণগ্রহীতার জরিমানা থেকে আপনি পাবেন ${tk(g.fine_share_bdt)}।`,
+        })),
+      ],
+    });
+    return true;
+  }, { timeout: 20_000 });
+}
+
+/** Demo button: treats the loan as if no more payments came and grace has ended, then runs the real default. */
+export async function simulateDefault(id: string, shopId: string) {
+  const row = await loadRequest(id);
+  if (!row) return { error: "not_found", status: 404 } as const;
+  if (row.borrowerProfileId !== shopId) return { error: "borrower_only", status: 403 } as const;
+  if (row.status !== "DISBURSED" || !row.graceEndsAt) return { error: "not_repayable", status: 409 } as const;
+  const now = new Date();
+  const asOf = new Date(Math.max(now.getTime(), row.graceEndsAt.getTime() + 1000));
+  const done = await defaultLoan(row, now, asOf, { demo: true });
+  return done ? ({ ok: true } as const) : ({ error: "not_in_default", status: 409 } as const);
 }
 
 /** Requests whose clock has run out (for the cron and for list reads). */
@@ -660,6 +829,7 @@ export function toDetailView(row: LoanRequestRow, viewerShopId: string, reputati
       !row.bids.some((b) => b.guarantorProfileId === viewerShopId && b.round === row.round && b.status === "ACTIVE"),
     needsMyConsent: row.status === "LOCKED" && parties.includes(viewerShopId) && !consented.has(viewerShopId),
     waitingConsents: parties.filter((p) => !consented.has(p)).map((p) => names.get(p) ?? p),
+    autopilot: autopilotEnabled() && role === "BORROWER",
   };
 }
 

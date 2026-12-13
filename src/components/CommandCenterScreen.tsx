@@ -52,7 +52,7 @@ interface CommandCenterScreenProps {
     signedIn?: boolean;
     /** Which part of the loan journey this page shows; "workspace" is the signed-out 3-column view of all of it. */
     page: WorkspacePage | "workspace";
-    onNavigatePage?: (page: WorkspacePage) => void;
+    onNavigatePage?: (page: WorkspacePage | "defaults") => void;
     /** ADR-0008: the neighbour-bid request shown on Peer backing, and how to switch or start one. */
     activeLoanRequestId?: string | null;
     onSelectLoanRequest?: (id: string) => void;

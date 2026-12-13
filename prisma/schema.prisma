@@ -346,6 +346,7 @@ model ShopProfile {
   wallet             Wallet?
   walletEntries      WalletEntry[]      @relation("WalletEntryOwner")
   walletCounterparty WalletEntry[]      @relation("WalletEntryCounterparty")
+  notifications      Notification[]
 
   @@map("shop_profiles")
 }
@@ -692,4 +693,24 @@ model WalletEntry {
   @@unique([profileId, idempotencyKey])
   @@index([profileId, createdAt])
   @@map("wallet_entries")
+}
+
+// A shop's inbox (server-side, so a guarantor sees it on any device). Written by the system, e.g. when a loan they
+// back defaults and their guarantee is called. Bilingual text is stored as sent.
+model Notification {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId     String    @map("profile_id") @db.Uuid
+  kind          String
+  titleEn       String    @map("title_en")
+  titleBn       String    @map("title_bn")
+  bodyEn        String    @map("body_en")
+  bodyBn        String    @map("body_bn")
+  loanRequestId String?   @map("loan_request_id") @db.Uuid
+  readAt        DateTime? @map("read_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@map("notifications")
 }

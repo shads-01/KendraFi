@@ -15,7 +15,7 @@ type Channel = "BKASH" | "NAGAD" | "ROCKET" | "UPAY";
 
 type Entry = {
   id: string;
-  kind: "TOPUP" | "CASHOUT" | "TRANSFER_IN" | "TRANSFER_OUT" | "LOAN_IN" | "SUPPLIER_OUT" | "REPAY_OUT" | "FEE_IN";
+  kind: "TOPUP" | "CASHOUT" | "TRANSFER_IN" | "TRANSFER_OUT" | "LOAN_IN" | "SUPPLIER_OUT" | "REPAY_OUT" | "FEE_IN" | "GUARANTEE_CALL" | "FINE_OUT" | "FINE_IN";
   direction: "IN" | "OUT";
   amountBdt: number;
   balanceAfterBdt: number;
@@ -366,10 +366,13 @@ function entryText(e: Entry, bn: boolean) {
     case "SUPPLIER_OUT": return t(`Loan paid on to supplier ${e.note ?? ""}`, `ঋণের টাকা পাইকার ${e.note ?? ""}-কে`);
     case "REPAY_OUT": return t("Loan repayment", "ঋণের কিস্তি");
     case "FEE_IN": return t(`Backing fee from ${e.counterparty ?? "a loan"}`, `${e.counterparty ?? "একটি ঋণ"} থেকে জামিনের আয়`);
+    case "GUARANTEE_CALL": return t(`Guarantee called: ${e.counterparty ?? "a loan"} defaulted`, `জামিন কর্তন: ${e.counterparty ?? "একটি ঋণ"} খেলাপি`);
+    case "FINE_OUT": return t("Default fine", "খেলাপি জরিমানা");
+    case "FINE_IN": return t(`Share of ${e.counterparty ?? "the borrower"}'s default fine`, `${e.counterparty ?? "ঋণগ্রহীতা"}-এর জরিমানার অংশ`);
   }
 }
 const KIND_ICON: Record<Entry["kind"], string> = {
-  TOPUP: "↓", CASHOUT: "↑", TRANSFER_IN: "⇣", TRANSFER_OUT: "⇡", LOAN_IN: "৳", SUPPLIER_OUT: "→", REPAY_OUT: "↺", FEE_IN: "★",
+  TOPUP: "↓", CASHOUT: "↑", TRANSFER_IN: "⇣", TRANSFER_OUT: "⇡", LOAN_IN: "৳", SUPPLIER_OUT: "→", REPAY_OUT: "↺", FEE_IN: "★", GUARANTEE_CALL: "!", FINE_OUT: "!", FINE_IN: "+",
 };
 
 function History({ entries, bn, more, onMore, loadingMore }: { entries: Entry[]; bn: boolean; more: boolean; onMore: () => void; loadingMore: boolean }) {

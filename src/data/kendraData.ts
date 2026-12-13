@@ -1,7 +1,7 @@
 /** One page per step of the loan journey, plus the facility history. */
 export type WorkspacePage = "request" | "backing" | "safety" | "repayment";
 /** "dashboard" is the overview; signed-out visitors get "workspace" (every step on one page) instead of the step pages. */
-export type ViewId = "dashboard" | "workspace" | WorkspacePage | "guarantees" | "bids" | "history" | "risk";
+export type ViewId = "dashboard" | "workspace" | WorkspacePage | "guarantees" | "defaults" | "bids" | "history" | "risk";
 export const WORKSPACE_PAGES: readonly WorkspacePage[] = ["request", "backing", "safety", "repayment"];
 export type ScenarioId = "valid" | "blocked" | "wash";
 export type UiLang = "en" | "bn";

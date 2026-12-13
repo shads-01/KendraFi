@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.core.rate_limit import clear_rate_limits
-from api.core.risk_engine import load_rate_table, peer_exposure, peer_repayment_plan
+from api.core.risk_engine import load_rate_table, peer_default_settlement, peer_exposure, peer_repayment_plan
 from api.index import app
 from tests.test_peer_bidding_engine import _statement
 
@@ -96,3 +96,34 @@ def test_exposure_endpoint(client):
         {"loan_request_id": "a", "stage": "AGREED", "stake_bdt": 6000, "at_risk_bdt": 6000, "fee_bdt": 210}]})
     assert res.status_code == 200 and res.json()["totals"]["at_risk_bdt"] == 6000.0
     assert client.post("/api/kendra/peer-exposure", json={"items": [{"loan_request_id": "a", "stage": "x y"}]}).status_code == 400
+
+
+def test_default_calls_each_guarantee_and_fines_the_borrower():
+    d = peer_default_settlement(10000, ACCEPTED, 30, 0, {"X": 6000, "Y": 1000, "Z": 5000}, 100)
+    assert d["fine_bps"] == load_rate_table()["default"]["fine_bps"]
+    assert d["outstanding_bdt"] == 10480.0 and d["called_bdt"] == 10000.0
+    g = {x["guarantor_id"]: x for x in d["guarantors"]}
+    assert [g[k]["called_bdt"] for k in "XYZ"] == [6000.0, 2500.0, 1500.0]
+    assert [g[k]["collected_bdt"] for k in "XYZ"] == [6000.0, 1000.0, 1500.0]
+    assert g["Y"]["shortfall_bdt"] == 1500.0 and d["shortfall_bdt"] == 1500.0
+    assert d["fine"] == {"fine_bdt": 209.6, "collected_bdt": 100.0, "unpaid_bdt": 109.6}
+    assert [g[k]["fine_share_bdt"] for k in "XYZ"] == [60.0, 25.0, 15.0]
+    assert [g[k]["fee_lost_bdt"] for k in "XYZ"] == [210.0, 150.0, 120.0]
+
+
+def test_default_after_part_payment_and_parts_sum():
+    d = peer_default_settlement(10000, ACCEPTED, 30, 5240, {"X": 1e6, "Y": 1e6, "Z": 1e6}, 1e6)
+    assert d["outstanding_bdt"] == 5240.0 and d["called_bdt"] == 5000.0 and d["shortfall_bdt"] == 0.0
+    assert d["fine"]["unpaid_bdt"] == 0.0
+    assert round(sum(x["fine_share_bdt"] for x in d["guarantors"]), 2) == d["fine"]["collected_bdt"]
+    with pytest.raises(ValueError):
+        peer_default_settlement(10000, ACCEPTED, 30, 10480, {}, 0)
+
+
+def test_default_endpoint(client):
+    body = {"amount_bdt": 10000, "tenor_days": 30, "accepted": ACCEPTED, "paid_bdt": 0,
+            "guarantor_balances_bdt": {"X": 6000}, "borrower_balance_bdt": 0}
+    res = client.post("/api/kendra/peer-default", json=body)
+    assert res.status_code == 200 and res.json()["shortfall_bdt"] == 4000.0
+    assert client.post("/api/kendra/peer-default", json={**body, "paid_bdt": 10480}).status_code == 400
+    assert client.post("/api/kendra/peer-default", json={**body, "guarantor_balances_bdt": {"X": -1}}).status_code == 400

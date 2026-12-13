@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/Icons";
 import { loadErrorText, useLoanRequests } from "@/components/PeerBiddingRoom";
 import type { UiLang } from "@/data/kendraData";
@@ -51,6 +51,26 @@ type Settlement = {
   guarantorNames: Record<string, string>;
   plan: Plan | null;
   planError: string | null;
+  demo: boolean;
+  defaultRules: { fineBps: number; meaning: string };
+  default: DefaultInfo | null;
+};
+/** A DEFAULTED event as the server shows it: the engine's guarantee call and fine (src/lib/loan-settlement.ts). */
+export type DefaultInfo = {
+  at: string;
+  demo: boolean;
+  evaluatedAsOf: string | null;
+  outstandingBdt: number;
+  settlement: {
+    fine_bps: number;
+    outstanding_bdt: number;
+    principal_outstanding_bdt: number;
+    called_bdt: number;
+    collected_bdt: number;
+    shortfall_bdt: number;
+    fine: { fine_bdt: number; collected_bdt: number; unpaid_bdt: number };
+    guarantors: { guarantor_id: string; name: string; accepted_share_bps: number; called_bdt: number; collected_bdt: number; shortfall_bdt: number; fee_lost_bdt: number; fine_share_bdt: number }[];
+  } | null;
 };
 
 // ---------------------------------------------------------------- formatting only (every figure is the engine's)
@@ -154,6 +174,8 @@ const ERRORS: Record<string, { en: string; bn: string }> = {
   invalid_amount: { en: "Enter an amount in taka (up to 2 decimals).", bn: "টাকার পরিমাণ লিখুন (২ দশমিক পর্যন্ত)।" },
   not_repayable: { en: "This loan is not open for repayment.", bn: "এই ঋণে এখন পরিশোধ নেওয়া যাবে না।" },
   rate_engine_unavailable: { en: "The rate engine is unreachable. Try again.", bn: "রেট ইঞ্জিনে পৌঁছানো যাচ্ছে না। আবার চেষ্টা করুন।" },
+  not_in_default: { en: "The engine does not see this loan in default.", bn: "ইঞ্জিন এই ঋণকে খেলাপি দেখছে না।" },
+  demo_disabled: { en: "Demo buttons are switched off on this server.", bn: "এই সার্ভারে ডেমো বোতাম বন্ধ।" },
 };
 
 export function PeerSettlement({
@@ -167,7 +189,7 @@ export function PeerSettlement({
   page: "safety" | "repayment";
   selectedId: string | null;
   onSelect: (id: string) => void;
-  onNavigatePage: (page: "backing" | "safety" | "repayment" | "request") => void;
+  onNavigatePage: (page: "backing" | "safety" | "repayment" | "request" | "defaults") => void;
 }) {
   const bn = lang === "bn";
   const t = (en: string, bnText: string) => (bn ? bnText : en);
@@ -289,7 +311,7 @@ export function PeerSettlement({
       {shown && current && current.status !== "LOCKED" && (page === "safety"
         ? <SafetyAndPayout s={shown} bn={bn} borrowerName={current.borrower.shopName} isBorrower={current.role === "BORROWER"} myId={myId} nameOf={nameOf}
             onChanged={setS} onRecheck={() => load(current.id)} onNext={() => onNavigatePage("repayment")} />
-        : <Repayment s={shown} bn={bn} myId={myId} nameOf={nameOf} onChanged={setS} onBack={() => onNavigatePage("safety")} />)}
+        : <Repayment s={shown} bn={bn} myId={myId} nameOf={nameOf} onChanged={setS} onBack={() => onNavigatePage("safety")} onOpenDefaults={() => onNavigatePage("defaults")} />)}
     </article>
   );
 }
@@ -470,7 +492,7 @@ function SafetyAndPayout({ s, bn, borrowerName, isBorrower, myId, nameOf, onChan
 }
 
 /** The end of a loan: repaid in full, or defaulted after the grace days, with a statement to keep. */
-function Closed({ s, plan, bn, nameOf }: { s: Settlement; plan: Plan; bn: boolean; nameOf: (id: string) => string }) {
+function Closed({ s, plan, bn, nameOf, onOpenDefaults }: { s: Settlement; plan: Plan; bn: boolean; nameOf: (id: string) => string; onOpenDefaults?: () => void }) {
   const t = (en: string, bnText: string) => (bn ? bnText : en);
   const repaid = s.status === "REPAID";
   const statement = () => download(`kendrafi-loan-${repaid ? "closed" : "default"}-${s.loanRequestId.slice(0, 8)}.json`, JSON.stringify({
@@ -479,7 +501,9 @@ function Closed({ s, plan, bn, nameOf }: { s: Settlement; plan: Plan; bn: boolea
     principal_bdt: plan.principal_bdt, gross_bdt: plan.gross_bdt, paid_bdt: plan.paid_bdt, outstanding_bdt: plan.outstanding_bdt,
     guarantors: plan.guarantors.map((g) => ({ ...g, name: nameOf(g.guarantor_id) })),
     repayments: s.repayments.map((p) => ({ amount_bdt: p.amountBdt, at: p.createdAt, receipt_hash: p.receiptHash })),
+    default: s.default,
   }, null, 2), "application/json");
+  const d = s.default?.settlement ?? null;
   return (
     <div className={`kf-sweep-receipt ${repaid ? "" : "is-danger"}`} role="status" data-testid={repaid ? "loan-closed" : "loan-defaulted"}>
       <div className="kf-sweep-head">
@@ -490,15 +514,25 @@ function Closed({ s, plan, bn, nameOf }: { s: Settlement; plan: Plan; bn: boolea
             : t(`Defaulted with ${taka(plan.outstanding_bdt)} unpaid after the ${plan.grace_days}-day grace`, `${plan.grace_days} দিনের গ্রেসের পর ${taka(plan.outstanding_bdt)} অপরিশোধিত — খেলাপি`)}
         </strong>
       </div>
-      <ul className="kf-split-list">
-        {plan.guarantors.map((g) => (
-          <li key={g.guarantor_id}>
-            <span>{nameOf(g.guarantor_id)} · {repaid ? t("fee earned", "আয় পেয়েছেন") : t("carries", "বহন করবেন")}</span>
-            <strong className={`kf-tabular ${repaid ? "kf-text-valid" : "kf-text-danger"}`}>{taka(repaid ? g.fee_earned_bdt : g.at_risk_bdt)}</strong>
-          </li>
-        ))}
-      </ul>
+      {!repaid && d ? (
+        <DefaultBreakdown info={s.default!} bn={bn} nameOf={nameOf} />
+      ) : (
+        <ul className="kf-split-list">
+          {plan.guarantors.map((g) => (
+            <li key={g.guarantor_id}>
+              <span>{nameOf(g.guarantor_id)} · {repaid ? t("fee earned", "আয় পেয়েছেন") : t("carries", "বহন করবেন")}</span>
+              <strong className={`kf-tabular ${repaid ? "kf-text-valid" : "kf-text-danger"}`}>{taka(repaid ? g.fee_earned_bdt : g.at_risk_bdt)}</strong>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="kf-shoploan-actions">
+        {!repaid && onOpenDefaults && (
+          <button type="button" className="kf-btn kf-btn--primary kf-btn--sm" onClick={onOpenDefaults} data-testid="open-defaults">
+            <Icon name="arrowRight" size={15} />
+            <span>{t("Open the Defaults page", "খেলাপি পাতায় যান")}</span>
+          </button>
+        )}
         <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" onClick={statement}>
           <Icon name="fileText" size={15} />
           <span>{t("Download statement (.json)", "বিবরণী ডাউনলোড (.json)")}</span>
@@ -508,10 +542,138 @@ function Closed({ s, plan, bn, nameOf }: { s: Settlement; plan: Plan; bn: boolea
   );
 }
 
+/** What a default did: each guarantee called (taken / short), the borrower's fine and who received it. Engine values. */
+export function DefaultBreakdown({ info, bn, nameOf }: { info: DefaultInfo; bn: boolean; nameOf?: (id: string) => string }) {
+  const t = (en: string, bnText: string) => (bn ? bnText : en);
+  const d = info.settlement;
+  if (!d) return <p className="kf-shoploan-muted">{t(`${taka(info.outstandingBdt)} was unpaid. This default was recorded before guarantees were called automatically.`, `${taka(info.outstandingBdt)} বাকি ছিল। এই খেলাপি স্বয়ংক্রিয় জামিন-কর্তনের আগে রেকর্ড হয়েছে।`)}</p>;
+  return (
+    <div data-testid="default-breakdown">
+      {info.demo && (
+        <p className="kf-shoploan-muted" data-testid="default-demo-note">
+          {t(`Demo: missed payments were simulated (engine asked about ${new Date(info.evaluatedAsOf ?? info.at).toLocaleDateString("en-GB")}). The wallet moves below are real test-ledger rows.`,
+            `ডেমো: কিস্তি না দেওয়া অনুকরণ করা হয়েছে (ইঞ্জিনকে ${new Date(info.evaluatedAsOf ?? info.at).toLocaleDateString("bn-BD")} তারিখ ধরে জিজ্ঞেস করা হয়েছে)। নিচের ওয়ালেট লেনদেনগুলো টেস্ট লেজারের আসল রেকর্ড।`)}
+        </p>
+      )}
+      <dl className="kf-bidlog-stats" role="list">
+        <div role="listitem"><span>{t("Unpaid", "অপরিশোধিত")}</span><strong className="kf-tabular kf-text-danger">{taka(d.outstanding_bdt)}</strong></div>
+        <div role="listitem"><span>{t("Taken from guarantees", "জামিন থেকে কাটা")}</span><strong className="kf-tabular">{taka(d.collected_bdt)}</strong></div>
+        <div role="listitem"><span>{t(`Fine (${(d.fine_bps / 100).toFixed(2)}%)`, `জরিমানা (${(d.fine_bps / 100).toFixed(2)}%)`)}</span><strong className="kf-tabular kf-text-danger">{taka(d.fine.fine_bdt)}</strong></div>
+        <div role="listitem"><span>{t("Fine still owed", "জরিমানা বাকি")}</span><strong className="kf-tabular">{taka(d.fine.unpaid_bdt)}</strong></div>
+      </dl>
+      <table className="kf-table" data-testid="default-guarantors">
+        <thead>
+          <tr>
+            <th scope="col">{t("Guarantor", "জামিনদার")}</th>
+            <th scope="col">{t("Called", "দাবি")}</th>
+            <th scope="col">{t("Taken from wallet", "ওয়ালেট থেকে কাটা")}</th>
+            <th scope="col">{t("Short", "ঘাটতি")}</th>
+            <th scope="col">{t("Fee lost", "হারানো আয়")}</th>
+            <th scope="col">{t("Fine received", "জরিমানা থেকে পেলেন")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.guarantors.map((g) => (
+            <tr key={g.guarantor_id}>
+              <td className="kf-ellipsis">{nameOf ? nameOf(g.guarantor_id) : g.name}</td>
+              <td className="kf-tabular">{taka(g.called_bdt)}</td>
+              <td className="kf-tabular kf-text-danger">{taka(g.collected_bdt)}</td>
+              <td className="kf-tabular">{taka(g.shortfall_bdt)}</td>
+              <td className="kf-tabular">{taka(g.fee_lost_bdt)}</td>
+              <td className="kf-tabular kf-text-valid">{taka(g.fine_share_bdt)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="kf-shoploan-muted">{t("Every guarantor was notified.", "প্রত্যেক জামিনদারকে জানানো হয়েছে।")}</p>
+    </div>
+  );
+}
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
+/** Demo-only (DEMO_AUTOPILOT): pay every instalment one by one, or stop paying and let the real default run. */
+function DemoRepayBar({ s, bn, onChanged, onDone }: { s: Settlement; bn: boolean; onChanged: (s: Settlement) => void; onDone: () => void }) {
+  const t = (en: string, bnText: string) => (bn ? bnText : en);
+  const [running, setRunning] = useState(false);
+  const [confirmDefault, setConfirmDefault] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const stop = useRef(false);
+  useEffect(() => () => { stop.current = true; }, []);
+
+  const autopay = async () => {
+    setRunning(true);
+    setErr(null);
+    stop.current = false;
+    let cur = s;
+    for (let i = 0; i < 400 && !stop.current; i++) {
+      const due = cur.plan?.schedule.next_due_bdt ?? 0;
+      if (cur.status !== "DISBURSED" || !due) break;
+      const { ok, json } = await send(`/api/loan-requests/${cur.loanRequestId}/repayments`, { amount_bdt: due });
+      if (!ok) { setErr(String(json?.error ?? "error")); break; }
+      cur = json.settlement as Settlement;
+      onChanged(cur);
+      const paidRows = cur.plan?.schedule.rows.filter((r) => r.status === "PAID").length ?? 0;
+      setNote(t(`Paid instalment ${paidRows} of ${cur.plan?.installment_count ?? "?"} (${taka(due)})`, `${cur.plan?.installment_count ?? "?"}টির মধ্যে ${paidRows}টি কিস্তি দেওয়া হয়েছে (${taka(due)})`));
+      await sleep(350);
+    }
+    setRunning(false);
+    onDone();
+  };
+
+  const missPayments = async () => {
+    setRunning(true);
+    setErr(null);
+    const { ok, json } = await send(`/api/loan-requests/${s.loanRequestId}/default`, {});
+    if (ok) onChanged(json.settlement);
+    else setErr(String(json?.error ?? "error"));
+    setConfirmDefault(false);
+    setRunning(false);
+    onDone();
+  };
+
+  return (
+    <section className="kf-room-consent" data-testid="demo-repay">
+      <strong>{t("Demo controls", "ডেমো নিয়ন্ত্রণ")}</strong>
+      <p className="kf-shoploan-muted">{t(
+        "For the demo only. Auto-pay records every remaining instalment from your wallet. Missing payments runs the real default as if the grace period had ended: guarantees are called, you are fined and every guarantor is notified. Both are logged as demo actions.",
+        "শুধু ডেমোর জন্য। স্বয়ংক্রিয় পরিশোধ ওয়ালেট থেকে বাকি সব কিস্তি জমা দেয়। কিস্তি না দিলে গ্রেস শেষ ধরে আসল খেলাপি প্রক্রিয়া চলে: জামিন থেকে টাকা কাটা হয়, আপনাকে জরিমানা করা হয় এবং প্রত্যেক জামিনদারকে জানানো হয়। দুটোই ডেমো হিসেবে লগ হয়।",
+      )}</p>
+      {confirmDefault ? (
+        <div className="kf-confirm-pay" role="group" data-testid="confirm-default">
+          <p>{t("Stop paying and default this loan now? Guarantees will be called and a fine charged. This cannot be undone.", "এখনই কিস্তি বন্ধ করে ঋণ খেলাপি করবেন? জামিন থেকে টাকা কাটা হবে ও জরিমানা হবে। এটি ফেরানো যাবে না।")}</p>
+          <div className="kf-shoploan-actions">
+            <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={running} onClick={() => setConfirmDefault(false)}>{t("Cancel", "বাতিল")}</button>
+            <button type="button" className="kf-btn kf-btn--primary kf-btn--sm" disabled={running} onClick={() => void missPayments()} data-testid="confirm-default-yes">
+              <Icon name="alert" size={15} /><span>{running ? t("Defaulting…", "খেলাপি হচ্ছে…") : t("Yes, default it", "হ্যাঁ, খেলাপি করুন")}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="kf-shoploan-actions">
+          {running ? (
+            <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" onClick={() => { stop.current = true; }} data-testid="autopay-stop">{t("Stop", "থামান")}</button>
+          ) : (
+            <button type="button" className="kf-btn kf-btn--primary kf-btn--sm" onClick={() => void autopay()} data-testid="autopay-run">
+              <Icon name="bolt" size={15} /><span>{t("Auto-pay every instalment", "সব কিস্তি স্বয়ংক্রিয়ভাবে দিন")}</span>
+            </button>
+          )}
+          <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={running} onClick={() => setConfirmDefault(true)} data-testid="simulate-default">
+            <Icon name="alert" size={15} /><span>{t("Miss payments → default", "কিস্তি না দিয়ে → খেলাপি")}</span>
+          </button>
+        </div>
+      )}
+      {note && <p className="kf-text-valid" role="status" aria-live="polite">{note}</p>}
+      {err && <p className="kf-shoploan-error" role="alert">{bn ? ERRORS[err]?.bn ?? err : ERRORS[err]?.en ?? err}</p>}
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- Step 4
 
-function Repayment({ s, bn, myId, nameOf, onChanged, onBack }: {
-  s: Settlement; bn: boolean; myId: string | null; nameOf: (id: string) => string; onChanged: (s: Settlement) => void; onBack: () => void;
+function Repayment({ s, bn, myId, nameOf, onChanged, onBack, onOpenDefaults }: {
+  s: Settlement; bn: boolean; myId: string | null; nameOf: (id: string) => string; onChanged: (s: Settlement) => void; onBack: () => void; onOpenDefaults: () => void;
 }) {
   const t = (en: string, bnText: string) => (bn ? bnText : en);
   const plan = s.plan;
@@ -598,8 +760,9 @@ function Repayment({ s, bn, myId, nameOf, onChanged, onBack }: {
         <small className="kf-tabular">{t(`${paidRows} of ${plan.installment_count} instalments paid`, `${plan.installment_count}টির মধ্যে ${paidRows}টি কিস্তি পরিশোধিত`)}</small>
       </div>
 
-      {(s.status === "REPAID" || s.status === "DEFAULTED") && <Closed s={s} plan={plan} bn={bn} nameOf={nameOf} />}
+      {(s.status === "REPAID" || s.status === "DEFAULTED") && <Closed s={s} plan={plan} bn={bn} nameOf={nameOf} onOpenDefaults={onOpenDefaults} />}
       {myId && s.status === "DISBURSED" && <MyStake plan={plan} myId={myId} bn={bn} />}
+      {s.demo && <DemoRepayBar s={s} bn={bn} onChanged={onChanged} onDone={() => void loadBalance()} />}
 
       {plan.arrears_bdt > 0 && plan.standing !== "REPAID" && (
         <p className="kf-shoploan-error" role="alert">{t(`Behind schedule by ${taka(plan.arrears_bdt)}.`, `${taka(plan.arrears_bdt)} পিছিয়ে আছে।`)}</p>

@@ -18,6 +18,10 @@ export const DIRECTION = {
   SUPPLIER_OUT: "OUT",
   REPAY_OUT: "OUT",
   FEE_IN: "IN",
+  // Loan default (rate table "default"): a backer's guarantee is called; the borrower's fine goes to the backers.
+  GUARANTEE_CALL: "OUT",
+  FINE_OUT: "OUT",
+  FINE_IN: "IN",
 } as const;
 export type EntryKind = keyof typeof DIRECTION;
 

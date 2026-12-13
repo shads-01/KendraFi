@@ -30,7 +30,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
-from api.core.risk_engine import clear_bids, compute_request_rate, peer_exposure, peer_repayment_plan
+from api.core.risk_engine import (clear_bids, compute_request_rate, peer_default_settlement, peer_exposure,
+                                  peer_repayment_plan)
 from api.core.schemas import (
     BorrowerStatement,
     minor_to_bdt,
@@ -437,6 +438,33 @@ async def peer_repayment_plan_endpoint(
                                    payment_bdt=payload.payment_bdt)
     except ValueError as exc:
         return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "PLAN_INVALID", "message": str(exc)}})
+
+
+class PeerDefaultRequest(BaseModel):
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    tenor_days: int = Field(..., ge=7, le=90)
+    accepted: List[AcceptedShare] = Field(..., min_length=1, max_length=8)
+    paid_bdt: float = Field(0.0, ge=0, le=1_000_000.0)
+    guarantor_balances_bdt: Dict[str, float] = Field(default_factory=dict, max_length=8)
+    borrower_balance_bdt: float = Field(0.0, ge=0, le=100_000_000.0)
+
+
+@app.post("/api/kendra/peer-default", dependencies=[Depends(rate_limit("peer_default", limit=60, per_seconds=60))])
+async def peer_default_endpoint(
+    payload: PeerDefaultRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Guarantee call and borrower fine for a defaulted neighbour loan (rate table ``default``, ADR-0008)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if any(v < 0 for v in payload.guarantor_balances_bdt.values()):
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "DEFAULT_INVALID", "message": "balances must not be negative"}})
+    try:
+        return peer_default_settlement(payload.amount_bdt, [a.model_dump() for a in payload.accepted], payload.tenor_days,
+                                       payload.paid_bdt, payload.guarantor_balances_bdt, payload.borrower_balance_bdt)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "DEFAULT_INVALID", "message": str(exc)}})
 
 
 @app.post("/api/kendra/peer-exposure", dependencies=[Depends(rate_limit("peer_exposure", limit=60, per_seconds=60))])

@@ -32,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   executeRaw: vi.fn(),
   walletUpdate: vi.fn(),
   walletEntryCreate: vi.fn(),
+  noteCreateMany: vi.fn(),
+  noteFindMany: vi.fn(),
+  noteUpdateMany: vi.fn(),
 }));
 
 vi.mock("@/lib/auth-context", async (orig) => {
@@ -76,6 +79,7 @@ vi.mock("@/lib/prisma", () => {
     loanAutoBid: { upsert: mocks.autoUpsert, updateMany: mocks.autoUpdateMany },
     wallet: { update: mocks.walletUpdate },
     walletEntry: { create: mocks.walletEntryCreate },
+    notification: { createMany: mocks.noteCreateMany, findMany: mocks.noteFindMany, updateMany: mocks.noteUpdateMany },
     $queryRaw: mocks.queryRaw,
     $executeRaw: mocks.executeRaw,
     $transaction: (arg: unknown): unknown =>
@@ -91,6 +95,9 @@ import { POST as ACT } from "@/app/api/loan-requests/[id]/route";
 import { GET as SETTLEMENT } from "@/app/api/loan-requests/[id]/settlement/route";
 import { GET as EXPOSURE } from "@/app/api/guarantees/exposure/route";
 import { GET as LEDGER } from "@/app/api/loan-requests/ledger/route";
+import { POST as SIM_DEFAULT } from "@/app/api/loan-requests/[id]/default/route";
+import { GET as DEFAULTS } from "@/app/api/loan-requests/defaults/route";
+import { GET as NOTES, POST as NOTES_READ } from "@/app/api/notifications/route";
 import { PythonBackendError } from "@/lib/zerotrust";
 import { Prisma } from "@prisma/client";
 import { termsHashOf, type Clearing } from "@/lib/loan-requests";
@@ -453,5 +460,113 @@ describe("GET /api/loan-requests/ledger (History)", () => {
     expect(byKind.REPAYMENT.myPartBdt).toBe(7.16);
     expect(byKind.DEFAULT).toMatchObject({ myPartBdt: 3466.67, amountBdt: 9000 });
     expect(body.totals.backed).toBe(1);
+  });
+});
+
+describe("loan default: guarantee call, fine, notifications", () => {
+  const GRACE_END = new Date(Date.now() - 1000);
+  const paidOut = (over: Record<string, unknown> = {}) => row({ status: "DISBURSED", disbursedAt: new Date(Date.now() - 40 * 86_400_000), graceEndsAt: GRACE_END, ...over });
+  const SETTLED = {
+    version: "rate-table/1.2", fine_bps: 200, outstanding_bdt: 10077.31, principal_outstanding_bdt: 9666.67,
+    called_bdt: 9666.67, collected_bdt: 7800, shortfall_bdt: 1866.67,
+    fine: { fine_bdt: 201.55, collected_bdt: 100, unpaid_bdt: 101.55 },
+    guarantors: [
+      { guarantor_id: X, accepted_share_bps: 6000, called_bdt: 5800, collected_bdt: 5800, shortfall_bdt: 0, fee_lost_bdt: 203, fine_share_bdt: 60 },
+      { guarantor_id: Y, accepted_share_bps: 4000, called_bdt: 3866.67, collected_bdt: 2000, shortfall_bdt: 1866.67, fee_lost_bdt: 207.64, fine_share_bdt: 40 },
+    ],
+  };
+  const inDefault = () => engine({
+    "/api/kendra/peer-repayment-plan": plan({ standing: "DEFAULT", guarantors: [
+      { guarantor_id: X, accepted_share_bps: 6000, fee_bdt: 210, fee_earned_bdt: 7, fee_pending_bdt: 203, at_risk_bdt: 5800 },
+      { guarantor_id: Y, accepted_share_bps: 4000, fee_bdt: 214.8, fee_earned_bdt: 7.16, fee_pending_bdt: 207.64, at_risk_bdt: 3866.67 },
+    ] }),
+    "/api/kendra/peer-default": SETTLED,
+  });
+  const balances = () => mocks.queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+    strings.join("").includes("FROM wallets")
+      ? [{ profile_id: ME, balance_bdt: 100 }, { profile_id: X, balance_bdt: 9000 }, { profile_id: Y, balance_bdt: 2000 }]
+      : []);
+  const simulate = () => SIM_DEFAULT(json("/default", "POST", {}), params);
+
+  it("the demo button is off unless DEMO_AUTOPILOT, and only the borrower may use it", async () => {
+    vi.stubEnv("DEMO_AUTOPILOT", "false");
+    expect((await simulate()).status).toBe(400);
+    vi.stubEnv("DEMO_AUTOPILOT", "true");
+    mocks.lrFindUnique.mockResolvedValue(paidOut());
+    mocks.getAuthContext.mockResolvedValue(null);
+    expect((await simulate()).status).toBe(401);
+    mocks.getAuthContext.mockResolvedValue(owner());
+    mocks.shopFindUnique.mockResolvedValue(shop(OUT));
+    expect((await simulate()).status).toBe(404);
+    mocks.shopFindUnique.mockResolvedValue(shop(X));
+    expect((await simulate()).status).toBe(403);
+    mocks.shopFindUnique.mockResolvedValue(shop(ME));
+    mocks.lrFindUnique.mockResolvedValue(row());
+    expect((await simulate()).status).toBe(409);
+    expect(mocks.walletEntryCreate).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it("calls each guarantee up to the wallet balance, fines the borrower, pays the fine on, notifies everyone", async () => {
+    vi.stubEnv("DEMO_AUTOPILOT", "true");
+    mocks.lrFindUnique.mockResolvedValue(paidOut());
+    inDefault();
+    balances();
+    const res = await simulate();
+    expect(res.status).toBe(201);
+    expect(mocks.lrUpdateMany.mock.calls[0][0]).toMatchObject({ where: { status: "DISBURSED" }, data: { status: "DEFAULTED" } });
+    const sent = mocks.python.mock.calls.find((c) => c[0] === "/api/kendra/peer-default")![1];
+    expect(sent).toMatchObject({ guarantor_balances_bdt: { [X]: 9000, [Y]: 2000 }, borrower_balance_bdt: 100 });
+    expect(walletPosts()).toEqual([[X, "GUARANTEE_CALL", 5800], [Y, "GUARANTEE_CALL", 2000], [ME, "FINE_OUT", 100], [X, "FINE_IN", 60], [Y, "FINE_IN", 40]]);
+    const ev = mocks.eventCreate.mock.calls.find((c) => c[0].data.type === "DEFAULTED")![0].data;
+    expect(ev.payload).toMatchObject({ settlement: SETTLED, demo: true, autopilot: true });
+    const notes = mocks.noteCreateMany.mock.calls[0][0].data;
+    expect(notes.map((n: { profileId: string; kind: string }) => [n.profileId, n.kind])).toEqual([[ME, "LOAN_DEFAULTED"], [X, "GUARANTEE_CALLED"], [Y, "GUARANTEE_CALLED"]]);
+    expect(notes[2].bodyEn).toContain("৳1,866.67 short");
+    vi.unstubAllEnvs();
+  });
+
+  it("past grace, any read runs the same default (not marked demo)", async () => {
+    mocks.lrFindUnique.mockResolvedValue(paidOut());
+    inDefault();
+    balances();
+    expect((await SETTLEMENT(json("/settlement", "GET"), params)).status).toBe(200);
+    const ev = mocks.eventCreate.mock.calls.find((c) => c[0].data.type === "DEFAULTED")![0].data;
+    expect(ev.payload.demo).toBeUndefined();
+    expect(mocks.noteCreateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing while the engine says the loan is not in default", async () => {
+    vi.stubEnv("DEMO_AUTOPILOT", "true");
+    mocks.lrFindUnique.mockResolvedValue(paidOut());
+    expect((await simulate()).status).toBe(409);
+    expect(mocks.lrUpdateMany).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it("the Defaults page lists the caller's defaulted loans with its own part", async () => {
+    mocks.shopFindUnique.mockResolvedValue(shop(Y));
+    const defaulted = paidOut({ status: "DEFAULTED", disbursement: { supplierName: "Meghna Wholesale" },
+      events: [{ id: "e1", createdAt: new Date(), payload: { settlement: SETTLED } }] });
+    mocks.lrFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([defaulted]);
+    const body = await (await DEFAULTS()).json();
+    expect(body).toMatchObject({ fineBps: 200, hasShop: true });
+    expect(body.items[0]).toMatchObject({ role: "GUARANTOR", borrowerName: "Ma er Doya", mine: { collected_bdt: 2000, shortfall_bdt: 1866.67, name: "Y Store" } });
+    mocks.getAuthContext.mockResolvedValue(null);
+    expect((await DEFAULTS()).status).toBe(401);
+  });
+
+  it("notifications are the caller's own; read_all is the only action", async () => {
+    mocks.noteFindMany.mockResolvedValue([{ id: "n1", kind: "GUARANTEE_CALLED", titleEn: "t", titleBn: "ত", bodyEn: "b", bodyBn: "ব", loanRequestId: REQ, readAt: null, createdAt: new Date() }]);
+    const body = await (await NOTES()).json();
+    expect(body.items[0]).toMatchObject({ id: "n1", read: false });
+    expect(mocks.noteFindMany.mock.calls[0][0].where).toEqual({ profileId: ME });
+    const post = (b: unknown) => NOTES_READ(new Request("http://localhost/api/notifications", { method: "POST", body: JSON.stringify(b) }));
+    expect((await post({ action: "delete" })).status).toBe(400);
+    mocks.noteUpdateMany.mockResolvedValue({ count: 1 });
+    expect(await (await post({ action: "read_all" })).json()).toEqual({ updated: 1 });
+    expect(mocks.noteUpdateMany.mock.calls[0][0].where).toMatchObject({ profileId: ME, readAt: null });
+    mocks.getAuthContext.mockResolvedValue(null);
+    expect((await NOTES()).status).toBe(401);
   });
 });

@@ -6,7 +6,9 @@ import { post as walletPost, WalletError } from "@/lib/wallet";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import {
   acceptedOf,
+  autopilotEnabled,
   BIDDING,
+  DEFAULT_RULES,
   canonicalHash,
   event,
   latestBids,
@@ -18,6 +20,7 @@ import {
   SETTLEMENT,
   termsHashOf,
   type Clearing,
+  type DefaultSettlement,
   type LoanRequestRow,
   type RepaymentPlan,
 } from "@/lib/loan-requests";
@@ -289,6 +292,7 @@ export async function settlementView(row: LoanRequestRow, viewerShopId: string) 
   const names = new Map<string, string>([[row.borrower.id, row.borrower.shopName]]);
   for (const g of row.guarantees) names.set(g.guarantor.id, g.guarantor.shopName);
   const isBorrower = row.borrowerProfileId === viewerShopId;
+  const defaulted = row.events.find((e) => e.type === "DEFAULTED");
 
   return {
     loanRequestId: row.id,
@@ -305,6 +309,10 @@ export async function settlementView(row: LoanRequestRow, viewerShopId: string) 
     supplier: live?.supplier ?? (disbursement ? { supplier_id: disbursement.supplierId, name: disbursement.supplierName, wallet: disbursement.payeeWallet } : null),
     canRelease: isBorrower && row.status === "AGREED" && !!live && live.gates.every((g) => g.ok),
     canRepay: isBorrower && row.status === "DISBURSED",
+    /** Demo-only (DEMO_AUTOPILOT): auto-pay every instalment, or skip them and run the real default. */
+    demo: autopilotEnabled() && isBorrower && row.status === "DISBURSED",
+    defaultRules: { fineBps: DEFAULT_RULES.fine_bps, meaning: DEFAULT_RULES.meaning },
+    default: defaulted ? defaultView(defaulted, names) : null,
     disbursement: disbursement && {
       amountBdt: Number(disbursement.amountBdt),
       supplierName: disbursement.supplierName,
@@ -329,6 +337,60 @@ export async function settlementView(row: LoanRequestRow, viewerShopId: string) 
 }
 
 export type SettlementView = Awaited<ReturnType<typeof settlementView>>;
+
+type DefaultPayload = { settlement?: DefaultSettlement; outstanding_bdt?: number; demo?: boolean; evaluated_as_of?: string };
+
+/** A DEFAULTED event as shown: the engine's decision, with shop names. Older events (before the guarantee call
+ * existed) carry no settlement and show only what was owed. */
+function defaultView(e: { id: string; createdAt: Date; payload: unknown }, names: Map<string, string>) {
+  const p = e.payload as DefaultPayload;
+  return {
+    at: e.createdAt.toISOString(),
+    demo: !!p.demo,
+    evaluatedAsOf: p.evaluated_as_of ?? null,
+    outstandingBdt: p.settlement?.outstanding_bdt ?? p.outstanding_bdt ?? 0,
+    settlement: p.settlement
+      ? { ...p.settlement, guarantors: p.settlement.guarantors.map((g) => ({ ...g, name: names.get(g.guarantor_id) ?? g.guarantor_id })) }
+      : null,
+  };
+}
+
+/** Every defaulted neighbour loan the shop borrowed or backed (accepted by the clearing), newest first. */
+export async function defaultsFor(shopId: string) {
+  const rows = await prisma.loanRequest.findMany({
+    where: {
+      status: "DEFAULTED",
+      OR: [{ borrowerProfileId: shopId }, { guarantees: { some: { guarantorProfileId: shopId, status: "ACCEPTED" } } }],
+    },
+    include: {
+      borrower: { select: { id: true, shopName: true } },
+      guarantees: { select: { guarantor: { select: { id: true, shopName: true } } } },
+      disbursement: { select: { supplierName: true } },
+      events: { where: { type: "DEFAULTED" }, take: 1 },
+    },
+    orderBy: { closedAt: "desc" },
+    take: 100,
+  });
+  const items = [];
+  for (const r of rows) {
+    const role = r.borrowerProfileId === shopId ? "BORROWER" : "GUARANTOR";
+    if (role === "GUARANTOR" && !acceptedOf(r.clearing as Clearing | null).some((a) => a.guarantor_id === shopId)) continue;
+    const ev = r.events[0];
+    if (!ev) continue;
+    const names = new Map<string, string>([[r.borrower.id, r.borrower.shopName]]);
+    for (const g of r.guarantees) names.set(g.guarantor.id, g.guarantor.shopName);
+    const view = defaultView(ev, names);
+    items.push({
+      loanRequestId: r.id, role, borrowerName: r.borrower.shopName, supplierName: r.disbursement?.supplierName ?? null,
+      amountBdt: Number(r.amountBdt), tenorDays: r.tenorDays, disbursedAt: r.disbursedAt?.toISOString() ?? null,
+      ...view,
+      mine: view.settlement?.guarantors.find((g) => g.guarantor_id === shopId) ?? null,
+    });
+  }
+  return { mode: PAYOUT_MODE, fineBps: DEFAULT_RULES.fine_bps, meaning: DEFAULT_RULES.meaning, items };
+}
+
+export type DefaultsView = Awaited<ReturnType<typeof defaultsFor>>;
 
 // ---------------------------------------------------------------- History: the shop's own test-ledger movements
 

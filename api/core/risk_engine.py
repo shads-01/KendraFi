@@ -1338,6 +1338,54 @@ def peer_repayment_plan(amount_bdt: float, accepted: List[Dict[str, Any]], tenor
     }
 
 
+def peer_default_settlement(amount_bdt: float, accepted: List[Dict[str, Any]], tenor_days: int, paid_bdt: float,
+                            guarantor_balances_bdt: Dict[str, float], borrower_balance_bdt: float,
+                            table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """What happens to a defaulted neighbour loan (rate table ``default``).
+
+    Each guarantor's guarantee is called for their share of the unpaid principal (the plan's at_risk_bdt) and
+    collected from their wallet up to its balance. The borrower is fined ``fine_bps`` of everything still owed,
+    collected up to their balance; the collected fine goes to the guarantors by what they were called for (by
+    accepted share when nothing was called). Whatever a wallet cannot cover is a shortfall."""
+    table = table or load_rate_table()
+    fine_bps = int(table["default"]["fine_bps"])
+    plan = peer_repayment_plan(amount_bdt, accepted, tenor_days, paid_bdt, table=table)
+    outstanding = money(plan["outstanding_bdt"])
+    if outstanding <= 0:
+        raise ValueError("nothing is owed")
+    calls = []
+    for g in plan["guarantors"]:
+        called = money(g["at_risk_bdt"])
+        balance = money(guarantor_balances_bdt.get(g["guarantor_id"], 0))
+        collected = max(Decimal("0.00"), min(called, balance))
+        calls.append({"guarantor_id": g["guarantor_id"], "accepted_share_bps": g["accepted_share_bps"],
+                      "called_bdt": called, "collected_bdt": collected, "shortfall_bdt": called - collected,
+                      "fee_lost_bdt": money(g["fee_pending_bdt"])})
+    fine = money(outstanding * fine_bps / Decimal(FULL_COVER_BPS))
+    fine_collected = max(Decimal("0.00"), min(fine, money(borrower_balance_bdt)))
+    weights = [int(c["called_bdt"] * 100) for c in calls]
+    if sum(weights) == 0:
+        weights = [c["accepted_share_bps"] for c in calls]
+    fine_parts = _split_by_weights(fine_collected, weights)
+    return {
+        "version": table["version"],
+        "fine_bps": fine_bps,
+        "outstanding_bdt": float(outstanding),
+        "principal_outstanding_bdt": plan["principal_outstanding_bdt"],
+        "called_bdt": float(sum((c["called_bdt"] for c in calls), Decimal("0.00"))),
+        "collected_bdt": float(sum((c["collected_bdt"] for c in calls), Decimal("0.00"))),
+        "shortfall_bdt": float(sum((c["shortfall_bdt"] for c in calls), Decimal("0.00"))),
+        "fine": {"fine_bdt": float(fine), "collected_bdt": float(fine_collected), "unpaid_bdt": float(fine - fine_collected)},
+        "guarantors": [
+            {"guarantor_id": c["guarantor_id"], "accepted_share_bps": c["accepted_share_bps"],
+             "called_bdt": float(c["called_bdt"]), "collected_bdt": float(c["collected_bdt"]),
+             "shortfall_bdt": float(c["shortfall_bdt"]), "fee_lost_bdt": float(c["fee_lost_bdt"]),
+             "fine_share_bdt": float(fine_parts[i])}
+            for i, c in enumerate(calls)
+        ],
+    }
+
+
 def peer_exposure(items: List[Dict[str, Any]], statement: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """One shop's guarantee exposure: stakes, money at risk and fees across its neighbour loans.
 

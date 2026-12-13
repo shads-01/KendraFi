@@ -5,6 +5,7 @@ import { CommandCenterScreen } from "@/components/CommandCenterScreen";
 import { Icon, type IconName } from "@/components/Icons";
 import { HistoryScreen } from "@/components/HistoryScreen";
 import { GuaranteesScreen } from "@/components/GuaranteesScreen";
+import { DefaultsScreen } from "@/components/DefaultsScreen";
 import { BiddingHistoryScreen } from "@/components/BiddingHistoryScreen";
 import { OverviewScreen } from "@/components/OverviewScreen";
 import { BacktestScreen } from "@/components/BacktestScreen";
@@ -47,9 +48,10 @@ const VIEW_INDEX: Record<ViewId, number> = {
   safety: 3,
   repayment: 4,
   guarantees: 5,
-  bids: 6,
-  history: 7,
-  risk: 8,
+  defaults: 6,
+  bids: 7,
+  history: 8,
+  risk: 9,
 };
 
 type NavPage = { id: ViewId; icon: IconName; en: string; bn: string };
@@ -69,6 +71,7 @@ const PAGES: NavPage[] = [
   { id: "safety", icon: "shield", en: "Safety & payment", bn: "নিরাপত্তা ও পেমেন্ট" },
   { id: "repayment", icon: "calendar", en: "Repayment", bn: "কিস্তি" },
   { id: "guarantees", icon: "rings", en: "Guarantees", bn: "জামিনের অনুরোধ" },
+  { id: "defaults", icon: "alert", en: "Defaults", bn: "খেলাপি" },
   { id: "bids", icon: "receipt", en: "Bidding history", bn: "দর কষাকষি" },
   { id: "history", icon: "ledger", en: "History", bn: "ইতিহাস" },
 ];
@@ -252,7 +255,31 @@ export default function HomePage() {
       }
       return next;
     });
-  const markNotificationsRead = () =>
+  // Server inbox (e.g. "your guarantee was called"): read for a signed-in shop, polled, merged with the local toasts.
+  const [serverNotes, setServerNotes] = useState<{ id: string; titleEn: string; titleBn: string; bodyEn: string; bodyBn: string; read: boolean; at: string }[]>([]);
+  useEffect(() => {
+    if (!ownShop) return setServerNotes([]);
+    const pull = () =>
+      fetch("/api/notifications", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (j?.items) setServerNotes(j.items); }).catch(() => undefined);
+    void pull();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void pull(); }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [ownShop]);
+  const inbox: AppNotification[] = [
+    ...serverNotes.map((n) => ({
+      id: `srv-${n.id}`,
+      text: lang === "bn" ? `${n.titleBn} — ${n.bodyBn}` : `${n.titleEn} — ${n.bodyEn}`,
+      at: Date.parse(n.at),
+      read: n.read,
+    })),
+    ...notifications,
+  ].sort((a, b) => b.at - a.at);
+  const markNotificationsRead = () => {
+    if (serverNotes.some((n) => !n.read)) {
+      setServerNotes((prev) => prev.map((n) => ({ ...n, read: true })));
+      void fetch("/api/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "read_all" }) }).catch(() => undefined);
+    }
     setNotifications((prev) => {
       const next = prev.map((n) => ({ ...n, read: true }));
       try {
@@ -262,6 +289,7 @@ export default function HomePage() {
       }
       return next;
     });
+  };
   useEffect(() => {
     if (toast) pushNotification(toast);
   }, [toast]);
@@ -935,7 +963,7 @@ export default function HomePage() {
             </button>
 
             {/* Subtle, aligned account status */}
-            <NotificationBell items={notifications} lang={lang} onOpen={markNotificationsRead} />
+            <NotificationBell items={inbox} lang={lang} onOpen={markNotificationsRead} />
             <AccountMenu lang={lang} />
           </div>
         </div>
@@ -983,6 +1011,15 @@ export default function HomePage() {
             onOpenBidding={(id) => {
               setActiveLoanRequestId(id);
               handleNavigate("backing");
+            }}
+          />
+        )}
+        {view === "defaults" && (
+          <DefaultsScreen
+            lang={lang}
+            onOpenLoan={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("repayment");
             }}
           />
         )}

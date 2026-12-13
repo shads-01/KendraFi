@@ -74,4 +74,4 @@ erDiagram
 | `20261212300000_negotiation_logs` | `negotiation_logs` |
 | `20261212400000_peer_bidding` | `loan_requests`, `guarantee_bids`, `bid_events`, `loan_consents`, `loan_request_views` |
 | `20261213100000_peer_settlement` | `loan_disbursements`, `loan_repayments`, `loan_auto_bids`, financed-once index |
-| `20261213200000_wallets` | `wallets`, `wallet_entries`, KYB document status (Prisma migration) |
+| `20261213200000_wallets` | `wallets`, `wallet_entries`, KYB document status |

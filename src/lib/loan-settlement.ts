@@ -2,6 +2,8 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { latestStatement } from "@/lib/shop-loan";
+import { fundPays } from "@/lib/kendra-groups";
+import { rescheduleView } from "@/lib/loan-reschedule";
 import { post as walletPost, WalletError } from "@/lib/wallet";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import {
@@ -218,7 +220,13 @@ export function parseAmount(v: unknown): number | null {
  * The row is locked so two payments cannot overshoot the loan. On the last payment each backer's fee goes to
  * their wallet.
  */
-export async function repay(id: string, shopId: string, amountBdt: number): Promise<{ ok: true; plan: RepaymentPlan } | Fail> {
+export async function repay(
+  id: string,
+  shopId: string,
+  amountBdt: number,
+  /** ADR-0009: the group fund pays (the chair acts), instead of the borrower's wallet. */
+  fromFund?: { groupId: string; chairId: string },
+): Promise<{ ok: true; plan: RepaymentPlan } | Fail> {
   const row = await loadRequest(id);
   if (!row) return { error: "not_found", status: 404 };
   if (row.borrowerProfileId !== shopId) return { error: "borrower_only", status: 403 };
@@ -237,17 +245,23 @@ export async function repay(id: string, shopId: string, amountBdt: number): Prom
         split: after.payment, at: now.toISOString(), mode: PAYOUT_MODE,
       });
       const ref = `REPAY-${receiptHash.slice(2, 12).toUpperCase()}`;
-      await walletPost(tx, { profileId: shopId, kind: "REPAY_OUT", amountBdt, reference: ref, loanRequestId: id, note: "Loan repayment" });
+      if (fromFund) {
+        await fundPays(tx, { groupId: fromFund.groupId, chairId: fromFund.chairId, borrowerId: shopId, loanRequestId: id, amountBdt, reference: ref });
+      } else {
+        await walletPost(tx, { profileId: shopId, kind: "REPAY_OUT", amountBdt, reference: ref, loanRequestId: id, note: "Loan repayment" });
+      }
+      const payer = fromFund?.chairId ?? shopId;
       await tx.loanRepayment.create({
         data: {
-          loanRequestId: id, amountBdt: new Prisma.Decimal(amountBdt.toFixed(2)), mode: PAYOUT_MODE, paidByProfileId: shopId,
-          plan: { payment: after.payment, paid_bdt: after.paid_bdt, outstanding_bdt: after.outstanding_bdt, standing: after.standing } as Prisma.InputJsonValue,
+          loanRequestId: id, amountBdt: new Prisma.Decimal(amountBdt.toFixed(2)), mode: PAYOUT_MODE, paidByProfileId: payer,
+          plan: { payment: after.payment, paid_bdt: after.paid_bdt, outstanding_bdt: after.outstanding_bdt, standing: after.standing, source: fromFund ? "GROUP_FUND" : "WALLET" } as Prisma.InputJsonValue,
           receiptHash,
         },
       });
       await event(tx, id, row.round, "SHOP", "REPAYMENT", {
         amount_bdt: amountBdt, split: after.payment, paid_bdt: after.paid_bdt, outstanding_bdt: after.outstanding_bdt, receipt_hash: receiptHash,
-      }, shopId);
+        ...(fromFund ? { source: "GROUP_FUND", group_id: fromFund.groupId } : {}),
+      }, payer);
       if (after.standing === "REPAID") {
         await tx.loanRequest.updateMany({ where: { id, status: "DISBURSED" }, data: { status: "REPAID", closedAt: now } });
         await event(tx, id, row.round, "SYSTEM", "REPAID", { gross_bdt: after.gross_bdt, fees_bdt: after.guarantors.map((g) => g.fee_earned_bdt) });
@@ -270,6 +284,29 @@ export async function repay(id: string, shopId: string, amountBdt: number): Prom
     if (e instanceof PythonBackendError && e.status === 400) return { error: "over_outstanding", status: 400 };
     throw e;
   }
+}
+
+/**
+ * ADR-0009: the chair of an ACTIVE group pays a member's arrears from the group fund (as much as the fund holds,
+ * per the engine). Recorded as a normal repayment paid by the fund; the member owes the fund an advance.
+ */
+export async function coverArrears(groupId: string, chairId: string, loanRequestId: string): Promise<{ ok: true; coverBdt: number; plan: RepaymentPlan } | Fail> {
+  const group = await prisma.kendraGroup.findUnique({ where: { id: groupId }, include: { members: { where: { status: "ACTIVE" } }, fund: true } });
+  if (!group) return { error: "not_found", status: 404 };
+  if (group.chairProfileId !== chairId) return { error: "chair_only", status: 403 };
+  if (group.status !== "ACTIVE") return { error: "group_not_active", status: 409 };
+  const row = await loadRequest(loanRequestId);
+  if (!row || !group.members.some((m) => m.profileId === row.borrowerProfileId)) return { error: "not_found", status: 404 };
+  if (row.status !== "DISBURSED") return { error: "not_repayable", status: 409 };
+  const plan = await planFor(row, await paidOf(row.id));
+  if (plan.arrears_bdt <= 0) return { error: "no_arrears", status: 409 };
+  const cover = await callPythonBackend<{ cover_bdt: number; uncovered_bdt: number }>("/api/kendra/group-fund-cover", {
+    arrears_bdt: plan.arrears_bdt, fund_balance_bdt: Number(group.fund?.balanceBdt ?? 0),
+  });
+  if (cover.cover_bdt <= 0) return { error: "fund_insufficient", status: 409 };
+  const paid = await repay(row.id, row.borrowerProfileId, cover.cover_bdt, { groupId, chairId });
+  if ("error" in paid) return paid;
+  return { ok: true, coverBdt: cover.cover_bdt, plan: paid.plan };
 }
 
 /** Everything Step 3 (safety & payout) and Step 4 (repayment) show for one request. */
@@ -313,6 +350,7 @@ export async function settlementView(row: LoanRequestRow, viewerShopId: string) 
     demo: autopilotEnabled() && isBorrower && row.status === "DISBURSED",
     defaultRules: { fineBps: DEFAULT_RULES.fine_bps, meaning: DEFAULT_RULES.meaning },
     default: defaulted ? defaultView(defaulted, names) : null,
+    reschedule: settled ? await rescheduleView(row, viewerShopId) : null,
     disbursement: disbursement && {
       amountBdt: Number(disbursement.amountBdt),
       supplierName: disbursement.supplierName,
@@ -500,7 +538,7 @@ export async function ledgerFor(shopId: string) {
 
   const [borrowed, repaid] = await Promise.all([
     prisma.loanDisbursement.aggregate({ where: { loanRequest: { borrowerProfileId: shopId } }, _sum: { amountBdt: true }, _count: { _all: true } }),
-    prisma.loanRepayment.aggregate({ where: { paidByProfileId: shopId }, _sum: { amountBdt: true }, _count: { _all: true } }),
+    prisma.loanRepayment.aggregate({ where: { loanRequest: { borrowerProfileId: shopId } }, _sum: { amountBdt: true }, _count: { _all: true } }),
   ]);
   return {
     mode: PAYOUT_MODE,

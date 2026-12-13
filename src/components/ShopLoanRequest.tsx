@@ -89,6 +89,9 @@ const ERRORS: Record<string, [string, string]> = {
   too_many_pending: ["At most 4 open guarantee requests.", "একসাথে সর্বোচ্চ ৪টি খোলা অনুরোধ।"],
   invalid_message: ["Say what the money is for first.", "আগে লিখুন টাকা কী কাজে লাগবে।"],
   SHOP_VERIFICATION_PENDING: ["Your shop is still under review.", "আপনার দোকান যাচাই চলছে।"],
+  ABOVE_LOAN_CEILING: ["This is above your loan ceiling for this cycle. Repay on time to raise it.", "এই চক্রে আপনার ঋণসীমার চেয়ে বেশি। সময়মতো শোধ করলে সীমা বাড়বে।"],
+  LOAN_BLOCKED_AFTER_DEFAULT: ["New loans are blocked after a default.", "খেলাপি হওয়ার পর নতুন ঋণ বন্ধ।"],
+  guarantor_not_in_group: ["You are in a group: pick guarantors from your group.", "আপনি একটি দলে আছেন: দলের সদস্যদের মধ্য থেকে জামিনদার বেছে নিন।"],
 };
 
 const say = (code: string, bn: boolean) => (ERRORS[code] ? ERRORS[code][bn ? 1 : 0] : code);
@@ -137,6 +140,8 @@ export function ShopLoanRequest({
 
   // 4 · guarantors: neighbour shops of the same community, asked through /api/guarantees
   const [neighbours, setNeighbours] = useState<CommunityShop[] | null>(null);
+  const [groupName, setGroupName] = useState<string | null>(null);
+  const [ceiling, setCeiling] = useState<{ bdt: number; cycle: number; next: number } | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [askBusy, setAskBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
@@ -155,10 +160,17 @@ export function ShopLoanRequest({
         setReaderOn(b ? b.invoice_reader === "GEMINI_2_5_FLASH" : null);
       })
       .catch(() => setSuppliers([]));
-    fetch("/api/team/community", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b) => setNeighbours(Array.isArray(b?.shops) ? (b.shops as CommunityShop[]).filter((x) => !x.isYou) : []))
-      .catch(() => setNeighbours([]));
+    // ADR-0009: a shop in an ACTIVE group borrows with its group; the engine's loan ceiling is shown by the amount.
+    Promise.all([
+      fetch("/api/team/community", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/groups", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([b, g]) => {
+      const shops = Array.isArray(b?.shops) ? (b.shops as CommunityShop[]).filter((x) => !x.isYou) : [];
+      const group = g?.group?.status === "ACTIVE" ? (g.group as { name: string; members: { id: string; status: string }[] }) : null;
+      setGroupName(group?.name ?? null);
+      setCeiling(typeof g?.ceiling?.ceiling_bdt === "number" ? { bdt: g.ceiling.ceiling_bdt, cycle: g.ceiling.cycle, next: g.ceiling.next_if_on_time_bdt } : null);
+      setNeighbours(group ? shops.filter((x) => group.members.some((m) => m.id === x.id && m.status === "ACTIVE")) : shops);
+    });
   }, []);
 
   const uploadHistory = async () => {
@@ -388,6 +400,12 @@ export function ShopLoanRequest({
             <input type="number" min={1000} max={500000} inputMode="decimal" className="kf-custom-input kf-tabular"
               aria-label="Loan amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
             {amountError && <small className="kf-shoploan-error">{amountError}</small>}
+            {ceiling && (
+              <small className={Number(amount) > ceiling.bdt ? "kf-shoploan-error" : "kf-shoploan-muted"} data-testid="loan-ceiling">
+                {t(`Loan cycle ${ceiling.cycle}: up to ${taka(ceiling.bdt)}. Repay on time and the next ceiling is ${taka(ceiling.next)}.`,
+                  `ঋণ চক্র ${ceiling.cycle}: সর্বোচ্চ ${taka(ceiling.bdt)}। সময়মতো শোধ করলে পরের সীমা ${taka(ceiling.next)}।`)}
+              </small>
+            )}
           </label>
           <label className="kf-shoploan-field">
             <span>{t("Repay in", "শোধের সময়")} <strong className="kf-tabular">{tenor} {t("days", "দিন")}</strong></span>
@@ -527,6 +545,11 @@ export function ShopLoanRequest({
           </div>
         </div>
 
+        {groupName && (
+          <p className="kf-shoploan-muted" data-testid="group-guarantors-note">
+            {t(`You are in the group "${groupName}": your guarantors come from your group.`, `আপনি "${groupName}" দলে আছেন: জামিনদার হবেন দলের সদস্যরা।`)}
+          </p>
+        )}
         {neighbours === null ? (
           <p className="kf-shoploan-muted">{t("Loading shops…", "দোকান লোড হচ্ছে…")}</p>
         ) : neighbours.length === 0 ? (

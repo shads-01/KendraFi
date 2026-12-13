@@ -17,6 +17,8 @@ through a whole neighbour loan, open [simulation.html](simulation.html) in a bro
 | Safety & payment | Safety & payment / নিরাপত্তা ও পেমেন্ট | [04-safety-and-payment](04-safety-and-payment.md) | `PeerSettlement.tsx`, `src/lib/loan-settlement.ts` |
 | Repayment | Repayment / কিস্তি | [05-repayment](05-repayment.md) | `PeerSettlement.tsx`, `risk_engine.peer_repayment_plan` |
 | Guarantees | Guarantees / জামিনের অনুরোধ | [06-guarantees](06-guarantees.md) | `GuaranteesScreen.tsx`, `src/lib/guarantees.ts` |
+| Kendra | Kendra / কেন্দ্র | [12-grameen](12-grameen.md) | `KendraScreen.tsx`, `src/lib/kendra-groups.ts`, `src/lib/loan-reschedule.ts` |
+| Defaults | Defaults / খেলাপি | [05-repayment](05-repayment.md) | `DefaultsScreen.tsx`, `loan-settlement.defaultsFor` |
 | Bidding history | Bidding history / দর কষাকষি | [07-history](07-history.md) | `BiddingHistoryScreen.tsx`, `BiddingLog.tsx` |
 | History | History / ইতিহাস | [07-history](07-history.md) | `HistoryScreen.tsx` |
 | Wallet (account menu) | Wallet | [08-wallet](08-wallet.md) | `src/lib/wallet.ts`, `src/app/api/wallet/` |

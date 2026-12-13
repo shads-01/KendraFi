@@ -22,6 +22,10 @@ export const DIRECTION = {
   GUARANTEE_CALL: "OUT",
   FINE_OUT: "OUT",
   FINE_IN: "IN",
+  // ADR-0009 savings: weekly deposit out of the wallet, a withdrawal back in, paying back a group-fund advance.
+  SAVINGS_OUT: "OUT",
+  SAVINGS_IN: "IN",
+  FUND_REPAY_OUT: "OUT",
 } as const;
 export type EntryKind = keyof typeof DIRECTION;
 

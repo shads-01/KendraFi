@@ -54,6 +54,19 @@ type Settlement = {
   demo: boolean;
   defaultRules: { fineBps: number; meaning: string };
   default: DefaultInfo | null;
+  reschedule: Reschedule | null;
+};
+/** ADR-0009 flexible loan (src/lib/loan-reschedule.ts rescheduleView). */
+type Reschedule = {
+  rules: { max_per_loan: number; min_extra_days: number; max_extra_days: number; vote_hours: number };
+  rescheduledCount: number;
+  originalTenorDays: number | null;
+  canRequest: boolean;
+  canVote: boolean;
+  latest: {
+    id: string; status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED"; extraDays: number; reason: string; voteDeadline: string; decidedAt: string | null;
+    votes: { guarantorId: string; name: string; isYou: boolean; vote: "YES" | "NO" | null; note: string | null }[];
+  } | null;
 };
 /** A DEFAULTED event as the server shows it: the engine's guarantee call and fine (src/lib/loan-settlement.ts). */
 export type DefaultInfo = {
@@ -176,6 +189,13 @@ const ERRORS: Record<string, { en: string; bn: string }> = {
   rate_engine_unavailable: { en: "The rate engine is unreachable. Try again.", bn: "রেট ইঞ্জিনে পৌঁছানো যাচ্ছে না। আবার চেষ্টা করুন।" },
   not_in_default: { en: "The engine does not see this loan in default.", bn: "ইঞ্জিন এই ঋণকে খেলাপি দেখছে না।" },
   demo_disabled: { en: "Demo buttons are switched off on this server.", bn: "এই সার্ভারে ডেমো বোতাম বন্ধ।" },
+  reschedule_pending: { en: "A reschedule vote is open. Wait for the guarantors.", bn: "পুনর্নির্ধারণের ভোট চলছে। জামিনদারদের অপেক্ষা করুন।" },
+  reschedule_limit: { en: "This loan has already been rescheduled.", bn: "এই ঋণ আগেই পুনর্নির্ধারিত হয়েছে।" },
+  past_grace: { en: "Too late: the grace period has ended.", bn: "দেরি হয়ে গেছে: গ্রেসের সময় শেষ।" },
+  invalid_extra_days: { en: "Choose a number of extra days within the limits.", bn: "সীমার মধ্যে অতিরিক্ত দিন বেছে নিন।" },
+  invalid_reason: { en: "Say why in 5–300 characters.", bn: "৫–৩০০ অক্ষরে কারণ লিখুন।" },
+  already_voted: { en: "You have already voted.", bn: "আপনি আগেই ভোট দিয়েছেন।" },
+  no_open_reschedule: { en: "The vote is closed.", bn: "ভোট বন্ধ হয়ে গেছে।" },
 };
 
 export function PeerSettlement({
@@ -670,6 +690,94 @@ function DemoRepayBar({ s, bn, onChanged, onDone }: { s: Settlement; bn: boolean
   );
 }
 
+const RESCHEDULE_STATUS: Record<NonNullable<Reschedule["latest"]>["status"], { en: string; bn: string; tone: string }> = {
+  PENDING: { en: "Vote open", bn: "ভোট চলছে", tone: "warn" },
+  APPROVED: { en: "Rescheduled", bn: "পুনর্নির্ধারিত", tone: "valid" },
+  REJECTED: { en: "Declined", bn: "প্রত্যাখ্যাত", tone: "danger" },
+  EXPIRED: { en: "Expired", bn: "মেয়াদ শেষ", tone: "neutral" },
+};
+
+/** Flexible loan (Grameen II): the borrower asks for more days before default; every guarantor votes. */
+function ReschedulePanel({ s, bn, onChanged }: { s: Settlement; bn: boolean; onChanged: (s: Settlement) => void }) {
+  const t = (en: string, bnText: string) => (bn ? bnText : en);
+  const r = s.reschedule;
+  const [days, setDays] = useState(String(r?.rules.min_extra_days ?? 7));
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!r || (!r.latest && !r.canRequest)) return null;
+  const submit = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setErr(null);
+    const { ok, json } = await send(`/api/loan-requests/${s.loanRequestId}/reschedule`, body);
+    if (ok) onChanged(json.settlement);
+    else setErr(String(json?.error ?? "error"));
+    setBusy(false);
+  };
+  const st = r.latest ? RESCHEDULE_STATUS[r.latest.status] : null;
+  return (
+    <section className="kf-room-consent" data-testid="reschedule">
+      <div className="kf-cnp-toolbar">
+        <strong>{t("Flexible loan: more days to repay", "নমনীয় ঋণ: শোধের জন্য আরও সময়")}</strong>
+        {st && <span className={`kf-badge kf-badge--${st.tone}`} data-testid="reschedule-status">{bn ? st.bn : st.en}</span>}
+      </div>
+      {r.latest && (
+        <>
+          <p className="kf-shoploan-muted">
+            {t(`Asked for ${r.latest.extraDays} more days: "${r.latest.reason}".`, `আরও ${r.latest.extraDays} দিন চাওয়া হয়েছে: "${r.latest.reason}"।`)}
+            {r.latest.status === "PENDING" && ` ${t(`Vote closes ${new Date(r.latest.voteDeadline).toLocaleString("en-GB")}. The loan is not defaulted while the vote is open.`, `ভোট বন্ধ ${new Date(r.latest.voteDeadline).toLocaleString("bn-BD")}। ভোট চলাকালীন ঋণ খেলাপি হবে না।`)}`}
+            {r.latest.status === "APPROVED" && r.originalTenorDays !== null && ` ${t(`Tenor ${r.originalTenorDays} → ${s.tenorDays} days; the amount owed did not change.`, `মেয়াদ ${r.originalTenorDays} → ${s.tenorDays} দিন; মোট পাওনা বদলায়নি।`)}`}
+          </p>
+          <ul className="kf-split-list" data-testid="reschedule-votes">
+            {r.latest.votes.map((v) => (
+              <li key={v.guarantorId}>
+                <span>{v.isYou ? t("You", "আপনি") : v.name}{v.note ? ` · "${v.note}"` : ""}</span>
+                <strong className={v.vote === "YES" ? "kf-text-valid" : v.vote === "NO" ? "kf-text-danger" : ""}>
+                  {v.vote === "YES" ? t("Agrees", "রাজি") : v.vote === "NO" ? t("Declines", "রাজি নন") : t("Not voted", "ভোট দেননি")}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {r.canVote && (
+        <div className="kf-shoploan-field" data-testid="reschedule-vote">
+          <span>{t("Your vote: every guarantor must agree. You carry the same share for longer; your fee stays the same.", "আপনার ভোট: সব জামিনদারকে রাজি হতে হবে। আপনার অংশের ঝুঁকি বেশি দিন থাকবে; আয় একই থাকবে।")}</span>
+          <input className="kf-custom-input" maxLength={300} placeholder={t("Note (optional)", "মন্তব্য (ঐচ্ছিক)")} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Vote note" />
+          <div className="kf-shoploan-actions">
+            <button type="button" className="kf-btn kf-btn--primary kf-btn--sm" disabled={busy} onClick={() => void submit({ action: "vote", approve: true, note })} data-testid="reschedule-yes">
+              <Icon name="check" size={15} /><span>{t("Agree", "রাজি")}</span>
+            </button>
+            <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={busy} onClick={() => void submit({ action: "vote", approve: false, note })} data-testid="reschedule-no">
+              {t("Decline", "রাজি নই")}
+            </button>
+          </div>
+        </div>
+      )}
+      {r.canRequest && (
+        <div className="kf-shoploan-field" data-testid="reschedule-request">
+          <span>{t(`Can't keep up? Ask your guarantors for ${r.rules.min_extra_days}–${r.rules.max_extra_days} more days, once per loan. The amount owed stays the same; it is spread over more days.`,
+            `কিস্তি দিতে পারছেন না? জামিনদারদের কাছে ${r.rules.min_extra_days}–${r.rules.max_extra_days} দিন বেশি সময় চান, প্রতি ঋণে একবার। মোট পাওনা একই থাকবে, শুধু বেশি দিনে ভাগ হবে।`)}</span>
+          <div className="kf-shoploan-actions">
+            <input type="number" className="kf-custom-input kf-repay-input" min={r.rules.min_extra_days} max={r.rules.max_extra_days} value={days} onChange={(e) => setDays(e.target.value)} aria-label="Extra days" />
+            <span className="kf-shoploan-muted">{t("extra days", "অতিরিক্ত দিন")}</span>
+          </div>
+          <textarea className="kf-custom-input" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason"
+            placeholder={t("Why? e.g. flood closed the market for a week", "কেন? যেমন: বন্যায় এক সপ্তাহ বাজার বন্ধ ছিল")} />
+          <div className="kf-shoploan-actions">
+            <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={busy || reason.trim().length < 5}
+              onClick={() => void submit({ action: "request", extra_days: Number(days), reason })} data-testid="reschedule-ask">
+              <Icon name="calendar" size={15} /><span>{t("Ask my guarantors", "জামিনদারদের কাছে চাই")}</span>
+            </button>
+          </div>
+        </div>
+      )}
+      {err && <p className="kf-shoploan-error" role="alert">{bn ? ERRORS[err]?.bn ?? err : ERRORS[err]?.en ?? err}</p>}
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- Step 4
 
 function Repayment({ s, bn, myId, nameOf, onChanged, onBack, onOpenDefaults }: {
@@ -762,6 +870,7 @@ function Repayment({ s, bn, myId, nameOf, onChanged, onBack, onOpenDefaults }: {
 
       {(s.status === "REPAID" || s.status === "DEFAULTED") && <Closed s={s} plan={plan} bn={bn} nameOf={nameOf} onOpenDefaults={onOpenDefaults} />}
       {myId && s.status === "DISBURSED" && <MyStake plan={plan} myId={myId} bn={bn} />}
+      <ReschedulePanel s={s} bn={bn} onChanged={onChanged} />
       {s.demo && <DemoRepayBar s={s} bn={bn} onChanged={onChanged} onDone={() => void loadBalance()} />}
 
       {plan.arrears_bdt > 0 && plan.standing !== "REPAID" && (

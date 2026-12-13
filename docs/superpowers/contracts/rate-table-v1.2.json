@@ -123,5 +123,36 @@
     ],
     "min_tx_bdt": 10,
     "max_tx_bdt": 50000
+  },
+  "grameen": {
+    "status": "PROPOSED: new constants for ADR-0009, pending the integration coordinator's sign-off",
+    "groups": {
+      "min_members_to_activate": 3,
+      "max_members": 5,
+      "max_groups_per_centre": 8,
+      "invite_hours": 72,
+      "meaning": "A standing group of neighbour shops in one community, with a chair (Grameen: 5 members). It becomes ACTIVE with 3 members for the pilot. Groups of a community form its Kendra (centre), which meets weekly. A borrower in an ACTIVE group picks guarantors from that group."
+    },
+    "savings": {
+      "weekly_min_bdt": 50,
+      "max_deposit_bdt": 10000,
+      "group_fund_share_bps": 2000,
+      "meaning": "Members of an ACTIVE group save every week from their wallet. Each deposit is split: group_fund_share_bps goes to the group fund, the rest to the member's personal savings. Personal savings can be withdrawn unless the member has a loan being repaid. The chair can use the group fund to pay a member's arrears; the member owes that advance back to the fund."
+    },
+    "cycles": {
+      "first_ceiling_bdt": 50000,
+      "on_time_step_bps": 15000,
+      "late_step_bps": 10000,
+      "max_ceiling_bdt": 500000,
+      "meaning": "Progressive lending. The first loan may be up to first_ceiling_bdt. Each loan repaid by its due date multiplies the ceiling by on_time_step_bps / 10000; one repaid late (including after a reschedule) by late_step_bps / 10000. A default resets the ceiling to the first one and blocks new loans."
+    },
+    "reschedule": {
+      "max_per_loan": 1,
+      "min_extra_days": 7,
+      "max_extra_days": 60,
+      "vote_hours": 48,
+      "approve_rule": "ALL_GUARANTORS",
+      "meaning": "Flexible loan (Grameen II). A borrower who cannot keep up asks, before default, for more days. Every accepted guarantor votes; all must approve. On approval the same amount owed is spread over the longer tenor (no extra fee) and grace moves with it. While a vote is open the loan is not defaulted."
+    }
   }
 }

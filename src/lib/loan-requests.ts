@@ -246,6 +246,34 @@ type Fail = { error: string; status: number; extra?: Record<string, unknown> };
  * the total rate from the engine, and invites the neighbours. Used by POST /api/loan-requests and by asking again
  * after NO_DEAL / EXPIRED (appealOf), so both paths run the same checks.
  */
+/** What the engine says about the shop's next loan (api/core/risk_engine.loan_ceiling). */
+export interface LoanCeiling {
+  version: string;
+  cycle: number;
+  ceiling_bdt: number;
+  next_if_on_time_bdt: number;
+  max_ceiling_bdt: number;
+  blocked: boolean;
+  steps: { outcome: "ON_TIME" | "LATE" | "DEFAULTED"; ceiling_bdt: number }[];
+}
+
+/**
+ * Each closed loan of the shop, oldest first: ON_TIME when repaid by its original due date and never rescheduled,
+ * LATE when repaid after it (or rescheduled), DEFAULTED. The engine turns that into the next ceiling.
+ */
+export async function ceilingFor(profileId: string) {
+  const loans = await prisma.loanRequest.findMany({
+    where: { borrowerProfileId: profileId, status: { in: ["REPAID", "DEFAULTED"] } },
+    orderBy: { closedAt: "asc" },
+    select: { status: true, closedAt: true, disbursedAt: true, tenorDays: true, rescheduledCount: true },
+  });
+  const outcomes = loans.map((l) =>
+    l.status === "DEFAULTED" ? "DEFAULTED"
+      : l.rescheduledCount === 0 && l.disbursedAt && l.closedAt && l.closedAt.getTime() <= l.disbursedAt.getTime() + l.tenorDays * 86_400_000
+        ? "ON_TIME" : "LATE");
+  return callPythonBackend<LoanCeiling>("/api/kendra/loan-ceiling", { outcomes });
+}
+
 export async function createLoanRequest(input: {
   shop: { id: string; status: string; community: string };
   organizationId: string;
@@ -275,6 +303,25 @@ export async function createLoanRequest(input: {
   if (financed) return { error: "INVOICE_ALREADY_FINANCED", status: 409 };
   if (documents.length !== fields.documentIds.length) return { error: "DOCUMENT_NOT_FOUND", status: 404 };
   if (guarantors.length !== guarantorIds.length) return { error: "guarantor_not_available", status: 400 };
+
+  // ADR-0009: a borrower in an ACTIVE group borrows with its own group as guarantors.
+  const group = await prisma.groupMember.findFirst({
+    where: { profileId: shop.id, status: "ACTIVE", group: { status: "ACTIVE" } },
+    select: { group: { select: { members: { where: { status: "ACTIVE" }, select: { profileId: true } } } } },
+  });
+  if (group && !guarantorIds.every((g) => group.group.members.some((m) => m.profileId === g))) {
+    return { error: "guarantor_not_in_group", status: 400 };
+  }
+
+  // ADR-0009 progressive lending: the engine's ceiling from this shop's past loans.
+  let ceiling: LoanCeiling;
+  try {
+    ceiling = await ceilingFor(shop.id);
+  } catch {
+    return { error: "rate_engine_unavailable", status: 502 };
+  }
+  if (ceiling.blocked) return { error: "LOAN_BLOCKED_AFTER_DEFAULT", status: 403, extra: { ceiling } };
+  if (fields.amountBdt > ceiling.ceiling_bdt) return { error: "ABOVE_LOAN_CEILING", status: 422, extra: { ceiling } };
 
   const statement = await latestStatement(shop.id, input.organizationId);
   if (!statement) return { error: "SALES_HISTORY_REQUIRED", status: 409 };
@@ -511,6 +558,7 @@ export async function settleIfDue(id: string, now = new Date()) {
   }
   if (row.status === "DISBURSED") {
     if (!row.graceEndsAt || row.graceEndsAt > now) return;
+    if (await rescheduleHolds(id, row.round, now)) return;
     await defaultLoan(row, now, now);
     return;
   }
@@ -668,6 +716,27 @@ export async function defaultLoan(row: LoanRequestRow, now: Date, asOf: Date, op
   }, { timeout: 20_000 });
 }
 
+/**
+ * ADR-0009 flexible loan: an open reschedule vote holds the default until it is decided. A vote whose window has
+ * closed is marked EXPIRED here (and the borrower told), and the default goes ahead.
+ */
+export async function rescheduleHolds(loanRequestId: string, round: number, now = new Date()) {
+  const open = await prisma.loanReschedule.findFirst({ where: { loanRequestId, status: "PENDING" } });
+  if (!open) return false;
+  if (open.voteDeadline > now) return true;
+  await prisma.$transaction(async (tx) => {
+    const moved = await tx.loanReschedule.updateMany({ where: { id: open.id, status: "PENDING" }, data: { status: "EXPIRED", decidedAt: now } });
+    if (moved.count === 0) return;
+    await event(tx, loanRequestId, round, "SYSTEM", "RESCHEDULE_EXPIRED", { reschedule_id: open.id, extra_days: open.extraDays });
+    await tx.notification.create({ data: {
+      profileId: open.requestedByProfileId, kind: "RESCHEDULE_EXPIRED", loanRequestId,
+      titleEn: "Your reschedule request expired", titleBn: "আপনার কিস্তি পুনর্নির্ধারণের অনুরোধের মেয়াদ শেষ",
+      bodyEn: "Not every guarantor voted in time. The original schedule stands.", bodyBn: "সব জামিনদার সময়মতো ভোট দেননি। আগের কিস্তির তালিকাই থাকছে।",
+    } });
+  });
+  return false;
+}
+
 /** Demo button: treats the loan as if no more payments came and grace has ended, then runs the real default. */
 export async function simulateDefault(id: string, shopId: string) {
   const row = await loadRequest(id);
@@ -675,6 +744,7 @@ export async function simulateDefault(id: string, shopId: string) {
   if (row.borrowerProfileId !== shopId) return { error: "borrower_only", status: 403 } as const;
   if (row.status !== "DISBURSED" || !row.graceEndsAt) return { error: "not_repayable", status: 409 } as const;
   const now = new Date();
+  if (await prisma.loanReschedule.count({ where: { loanRequestId: id, status: "PENDING" } })) return { error: "reschedule_pending", status: 409 } as const;
   const asOf = new Date(Math.max(now.getTime(), row.graceEndsAt.getTime() + 1000));
   const done = await defaultLoan(row, now, asOf, { demo: true });
   return done ? ({ ok: true } as const) : ({ error: "not_in_default", status: 409 } as const);

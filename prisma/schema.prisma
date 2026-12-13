@@ -327,14 +327,14 @@ model ShopProfile {
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at")
 
-  organization       Organization       @relation(fields: [organizationId], references: [id])
-  user               User               @relation(fields: [userId], references: [id])
+  organization       Organization        @relation(fields: [organizationId], references: [id])
+  user               User                @relation(fields: [userId], references: [id])
   documents          KybDocument[]
   salesHistory       ShopSalesHistory[]
   invoices           InvoiceDocument[]
   requestDocs        RequestDocument[]
-  guaranteesAsked    GuaranteeRequest[] @relation("GuaranteeBorrower")
-  guaranteesReceived GuaranteeRequest[] @relation("GuaranteeGuarantor")
+  guaranteesAsked    GuaranteeRequest[]  @relation("GuaranteeBorrower")
+  guaranteesReceived GuaranteeRequest[]  @relation("GuaranteeGuarantor")
   negotiations       NegotiationLog[]
   loanRequests       LoanRequest[]
   guaranteeBids      GuaranteeBid[]
@@ -344,9 +344,14 @@ model ShopProfile {
   loanRepayments     LoanRepayment[]
   loanAutoBids       LoanAutoBid[]
   wallet             Wallet?
-  walletEntries      WalletEntry[]      @relation("WalletEntryOwner")
-  walletCounterparty WalletEntry[]      @relation("WalletEntryCounterparty")
+  walletEntries      WalletEntry[]       @relation("WalletEntryOwner")
+  walletCounterparty WalletEntry[]       @relation("WalletEntryCounterparty")
   notifications      Notification[]
+  groupMemberships   GroupMember[]
+  savingsAccount     SavingsAccount?
+  fundAdvances       GroupFundAdvance[]
+  rescheduleVotes    RescheduleVote[]
+  meetingAttendance  MeetingAttendance[]
 
   @@map("shop_profiles")
 }
@@ -354,14 +359,14 @@ model ShopProfile {
 // shortcut: file bytes live in Postgres because the Supabase service key is not valid yet;
 // move to a private Storage bucket (keep sha256 + mime here) once it is.
 model KybDocument {
-  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  profileId String   @map("profile_id") @db.Uuid
-  kind      String
-  mimeType  String   @map("mime_type")
-  sizeBytes Int      @map("size_bytes")
-  sha256    String
-  data      Bytes
-  createdAt DateTime @default(now()) @map("created_at")
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId  String    @map("profile_id") @db.Uuid
+  kind       String
+  mimeType   String    @map("mime_type")
+  sizeBytes  Int       @map("size_bytes")
+  sha256     String
+  data       Bytes
+  createdAt  DateTime  @default(now()) @map("created_at")
   // Re-uploads replace the row and reset it to PENDING_REVIEW; only an admin review sets VERIFIED or REJECTED.
   status     String    @default("PENDING_REVIEW")
   fileName   String?   @map("file_name")
@@ -510,6 +515,9 @@ model LoanRequest {
   disbursedAt       DateTime? @map("disbursed_at")
   graceEndsAt       DateTime? @map("grace_ends_at")
   closedAt          DateTime? @map("closed_at")
+  // ADR-0009 flexible loan: times rescheduled, and the tenor before the first reschedule.
+  rescheduledCount  Int       @default(0) @map("rescheduled_count")
+  originalTenorDays Int?      @map("original_tenor_days")
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
 
@@ -524,6 +532,7 @@ model LoanRequest {
   disbursement LoanDisbursement?
   repayments   LoanRepayment[]
   autoBids     LoanAutoBid[]
+  reschedules  LoanReschedule[]
 
   @@index([borrowerProfileId, createdAt])
   @@index([status, graceEndsAt])
@@ -713,4 +722,180 @@ model Notification {
 
   @@index([profileId, createdAt])
   @@map("notifications")
+}
+
+// ---------------------------------------------------------------- ADR-0009 Grameen features (test ledger)
+
+// A community's Kendra (centre): every group in the community, with a chief who records the weekly meeting.
+model KendraCentre {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  community      String   @unique
+  name           String
+  chiefProfileId String   @map("chief_profile_id") @db.Uuid
+  meetingWeekday Int      @default(6) @map("meeting_weekday")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  groups   KendraGroup[]
+  meetings CentreMeeting[]
+
+  @@map("kendra_centres")
+}
+
+// A standing group of neighbour shops with a chair (Grameen: 5). FORMING until enough members accept, then ACTIVE.
+model KendraGroup {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  centreId       String    @map("centre_id") @db.Uuid
+  name           String
+  chairProfileId String    @map("chair_profile_id") @db.Uuid
+  status         String    @default("FORMING")
+  activatedAt    DateTime? @map("activated_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  centre   KendraCentre       @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  members  GroupMember[]
+  fund     GroupFund?
+  advances GroupFundAdvance[]
+
+  @@index([centreId])
+  @@map("kendra_groups")
+}
+
+// A shop in a group. A partial unique index (SQL only) keeps a shop ACTIVE in at most one group.
+model GroupMember {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  groupId     String    @map("group_id") @db.Uuid
+  profileId   String    @map("profile_id") @db.Uuid
+  role        String    @default("MEMBER")
+  status      String    @default("INVITED")
+  invitedAt   DateTime  @default(now()) @map("invited_at")
+  respondedAt DateTime? @map("responded_at")
+
+  group   KendraGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, profileId])
+  @@index([profileId, status])
+  @@map("group_members")
+}
+
+// One weekly centre meeting and who came.
+model CentreMeeting {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  centreId            String   @map("centre_id") @db.Uuid
+  heldOn              DateTime @map("held_on") @db.Date
+  recordedByProfileId String   @map("recorded_by_profile_id") @db.Uuid
+  note                String?
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  centre     KendraCentre        @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  attendance MeetingAttendance[]
+
+  @@unique([centreId, heldOn])
+  @@map("centre_meetings")
+}
+
+model MeetingAttendance {
+  meetingId String  @map("meeting_id") @db.Uuid
+  profileId String  @map("profile_id") @db.Uuid
+  present   Boolean
+
+  meeting CentreMeeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  profile ShopProfile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, profileId])
+  @@map("meeting_attendance")
+}
+
+// A member's personal savings (balance moved only with a savings_entries row; CHECK >= 0 in SQL).
+model SavingsAccount {
+  profileId  String   @id @map("profile_id") @db.Uuid
+  balanceBdt Decimal  @default(0) @map("balance_bdt") @db.Decimal(14, 2)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("savings_accounts")
+}
+
+// The group's emergency fund, fed by a share of every deposit.
+model GroupFund {
+  groupId    String   @id @map("group_id") @db.Uuid
+  balanceBdt Decimal  @default(0) @map("balance_bdt") @db.Decimal(14, 2)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  group KendraGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@map("group_funds")
+}
+
+// Savings and group-fund movements, append-only. account = PERSONAL (profile_id) or GROUP_FUND (group_id).
+model SavingsEntry {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account         String
+  profileId       String?  @map("profile_id") @db.Uuid
+  groupId         String?  @map("group_id") @db.Uuid
+  actorProfileId  String   @map("actor_profile_id") @db.Uuid
+  kind            String
+  direction       String
+  amountBdt       Decimal  @map("amount_bdt") @db.Decimal(12, 2)
+  balanceAfterBdt Decimal  @map("balance_after_bdt") @db.Decimal(14, 2)
+  loanRequestId   String?  @map("loan_request_id") @db.Uuid
+  reference       String
+  note            String?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([profileId, createdAt])
+  @@index([groupId, createdAt])
+  @@map("savings_entries")
+}
+
+// Arrears the group fund paid for a member: owed back to the fund.
+model GroupFundAdvance {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  groupId       String   @map("group_id") @db.Uuid
+  profileId     String   @map("profile_id") @db.Uuid
+  loanRequestId String   @map("loan_request_id") @db.Uuid
+  amountBdt     Decimal  @map("amount_bdt") @db.Decimal(12, 2)
+  repaidBdt     Decimal  @default(0) @map("repaid_bdt") @db.Decimal(12, 2)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  group   KendraGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@map("group_fund_advances")
+}
+
+// Flexible loan: the borrower asks for more days; every accepted guarantor votes. One PENDING per loan (SQL index).
+model LoanReschedule {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  loanRequestId        String    @map("loan_request_id") @db.Uuid
+  requestedByProfileId String    @map("requested_by_profile_id") @db.Uuid
+  extraDays            Int       @map("extra_days")
+  reason               String
+  status               String    @default("PENDING")
+  voteDeadline         DateTime  @map("vote_deadline")
+  decidedAt            DateTime? @map("decided_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  loanRequest LoanRequest      @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+  votes       RescheduleVote[]
+
+  @@index([loanRequestId, createdAt])
+  @@map("loan_reschedules")
+}
+
+model RescheduleVote {
+  rescheduleId String   @map("reschedule_id") @db.Uuid
+  profileId    String   @map("profile_id") @db.Uuid
+  approve      Boolean
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  reschedule LoanReschedule @relation(fields: [rescheduleId], references: [id], onDelete: Cascade)
+  profile    ShopProfile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([rescheduleId, profileId])
+  @@map("reschedule_votes")
 }

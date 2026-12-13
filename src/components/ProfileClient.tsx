@@ -15,7 +15,7 @@ type Channel = "BKASH" | "NAGAD" | "ROCKET" | "UPAY";
 
 type Entry = {
   id: string;
-  kind: "TOPUP" | "CASHOUT" | "TRANSFER_IN" | "TRANSFER_OUT" | "LOAN_IN" | "SUPPLIER_OUT" | "REPAY_OUT" | "FEE_IN" | "GUARANTEE_CALL" | "FINE_OUT" | "FINE_IN";
+  kind: "TOPUP" | "CASHOUT" | "TRANSFER_IN" | "TRANSFER_OUT" | "LOAN_IN" | "SUPPLIER_OUT" | "REPAY_OUT" | "FEE_IN" | "GUARANTEE_CALL" | "FINE_OUT" | "FINE_IN" | "SAVINGS_OUT" | "SAVINGS_IN" | "FUND_REPAY_OUT";
   direction: "IN" | "OUT";
   amountBdt: number;
   balanceAfterBdt: number;
@@ -368,11 +368,14 @@ function entryText(e: Entry, bn: boolean) {
     case "FEE_IN": return t(`Backing fee from ${e.counterparty ?? "a loan"}`, `${e.counterparty ?? "একটি ঋণ"} থেকে জামিনের আয়`);
     case "GUARANTEE_CALL": return t(`Guarantee called: ${e.counterparty ?? "a loan"} defaulted`, `জামিন কর্তন: ${e.counterparty ?? "একটি ঋণ"} খেলাপি`);
     case "FINE_OUT": return t("Default fine", "খেলাপি জরিমানা");
+    case "SAVINGS_OUT": return t("Weekly savings", "সাপ্তাহিক সঞ্চয়");
+    case "SAVINGS_IN": return t("Savings withdrawn", "সঞ্চয় তোলা");
+    case "FUND_REPAY_OUT": return t("Group fund advance paid back", "দলের তহবিলে অগ্রিম ফেরত");
     case "FINE_IN": return t(`Share of ${e.counterparty ?? "the borrower"}'s default fine`, `${e.counterparty ?? "ঋণগ্রহীতা"}-এর জরিমানার অংশ`);
   }
 }
 const KIND_ICON: Record<Entry["kind"], string> = {
-  TOPUP: "↓", CASHOUT: "↑", TRANSFER_IN: "⇣", TRANSFER_OUT: "⇡", LOAN_IN: "৳", SUPPLIER_OUT: "→", REPAY_OUT: "↺", FEE_IN: "★", GUARANTEE_CALL: "!", FINE_OUT: "!", FINE_IN: "+",
+  TOPUP: "↓", CASHOUT: "↑", TRANSFER_IN: "⇣", TRANSFER_OUT: "⇡", LOAN_IN: "৳", SUPPLIER_OUT: "→", REPAY_OUT: "↺", FEE_IN: "★", GUARANTEE_CALL: "!", FINE_OUT: "!", FINE_IN: "+", SAVINGS_OUT: "⇢", SAVINGS_IN: "⇠", FUND_REPAY_OUT: "↺",
 };
 
 function History({ entries, bn, more, onMore, loadingMore }: { entries: Entry[]; bn: boolean; more: boolean; onMore: () => void; loadingMore: boolean }) {

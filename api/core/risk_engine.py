@@ -1386,6 +1386,51 @@ def peer_default_settlement(amount_bdt: float, accepted: List[Dict[str, Any]], t
     }
 
 
+def savings_deposit_split(amount_bdt: float, table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Grameen compulsory savings (rate table ``grameen.savings``): one weekly deposit, split into the member's
+    personal savings and the group fund. Paisa half-up; personal savings absorbs the rounding."""
+    table = table or load_rate_table()
+    rules = table["grameen"]["savings"]
+    amount = money(amount_bdt)
+    if amount < money(rules["weekly_min_bdt"]) or amount > money(rules["max_deposit_bdt"]):
+        raise ValueError("deposit outside the savings limits")
+    fund = money(amount * int(rules["group_fund_share_bps"]) / Decimal(FULL_COVER_BPS))
+    return {"version": table["version"], "amount_bdt": float(amount), "group_fund_bdt": float(fund),
+            "personal_bdt": float(amount - fund), "group_fund_share_bps": int(rules["group_fund_share_bps"])}
+
+
+def loan_ceiling(outcomes: List[str], table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Progressive lending (rate table ``grameen.cycles``). ``outcomes`` = the shop's closed neighbour loans, oldest
+    first, each ON_TIME, LATE or DEFAULTED. Returns the ceiling for the next loan and how it got there."""
+    table = table or load_rate_table()
+    rules = table["grameen"]["cycles"]
+    first, top = money(rules["first_ceiling_bdt"]), money(rules["max_ceiling_bdt"])
+    step = {"ON_TIME": int(rules["on_time_step_bps"]), "LATE": int(rules["late_step_bps"])}
+    ceiling, blocked, steps = first, False, []
+    for o in outcomes:
+        if o == "DEFAULTED":
+            ceiling, blocked = first, True
+        elif o in step:
+            ceiling = min(top, money(ceiling * step[o] / Decimal(FULL_COVER_BPS)))
+        else:
+            raise ValueError(f"unknown outcome {o}")
+        steps.append({"outcome": o, "ceiling_bdt": float(ceiling)})
+    nxt = min(top, money(ceiling * step["ON_TIME"] / Decimal(FULL_COVER_BPS)))
+    return {"version": table["version"], "cycle": len(outcomes) + 1, "ceiling_bdt": float(ceiling),
+            "next_if_on_time_bdt": float(nxt), "max_ceiling_bdt": float(top), "blocked": blocked, "steps": steps}
+
+
+def group_fund_cover(arrears_bdt: float, fund_balance_bdt: float) -> Dict[str, Any]:
+    """How much of a member's arrears the group fund can pay now: all of it, or what the fund holds."""
+    arrears, fund = money(arrears_bdt), money(fund_balance_bdt)
+    if arrears <= 0:
+        raise ValueError("no arrears to cover")
+    if fund < 0:
+        raise ValueError("fund balance must not be negative")
+    cover = min(arrears, fund)
+    return {"cover_bdt": float(cover), "uncovered_bdt": float(arrears - cover), "fund_after_bdt": float(fund - cover)}
+
+
 def peer_exposure(items: List[Dict[str, Any]], statement: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """One shop's guarantee exposure: stakes, money at risk and fees across its neighbour loans.
 

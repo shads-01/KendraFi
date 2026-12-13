@@ -82,6 +82,8 @@ vi.mock("@/lib/prisma", () => {
     notification: { createMany: mocks.noteCreateMany, findMany: mocks.noteFindMany, updateMany: mocks.noteUpdateMany },
     $queryRaw: mocks.queryRaw,
     $executeRaw: mocks.executeRaw,
+    groupMember: { findFirst: vi.fn().mockResolvedValue(null) },
+    loanReschedule: { findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0) },
     $transaction: (arg: unknown): unknown =>
       typeof arg === "function" ? (arg as (tx: unknown) => unknown)(client) : Promise.all(arg as Promise<unknown>[]),
   };
@@ -171,6 +173,7 @@ function engine(overrides: Record<string, unknown> = {}) {
     if (path === "/api/kendra/clear-bids") return LOCKED;
     if (path === "/api/kendra/suppliers") return { suppliers: [{ supplier_id: "SUP-MEGHNA", name: "Meghna Wholesale", wallet: WALLET }] };
     if (path === "/api/kendra/peer-repayment-plan") return plan();
+    if (path === "/api/kendra/loan-ceiling") return { version: "rate-table/1.2", cycle: 1, ceiling_bdt: 50000, next_if_on_time_bdt: 75000, max_ceiling_bdt: 500000, blocked: false, steps: [] };
     if (path === "/api/kendra/peer-exposure") return { totals: { stake_bdt: 6000, at_risk_bdt: 0, fee_bdt: 210, fee_earned_bdt: 0 }, by_stage: {}, avg_30d_inflow_bdt: null, at_risk_to_30d_inflow: null };
     if (path === "/api/kendra/rate-quote") return { eligible: true, total_rate_bps: 500, band: "B/LOW", reasons: [], dscr: 1.7, cv: 0.2, inputs_hash: "0xdef", version: "rate-table/1.2", risk_status: "VERIFIED" };
     throw new Error(`unexpected ${path}`);
@@ -186,6 +189,7 @@ beforeEach(() => {
   mocks.lrCount.mockResolvedValue(0);
   mocks.lrFindUnique.mockResolvedValue(row());
   mocks.lrUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.lrFindMany.mockResolvedValue([]);
   mocks.lrGroupBy.mockResolvedValue([]);
   mocks.gGroupBy.mockResolvedValue([]);
   mocks.bidGroupBy.mockResolvedValue([]);

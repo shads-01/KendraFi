@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   consentCreate: vi.fn(),
   consentCount: vi.fn(),
   viewUpsert: vi.fn(),
+  gmFindFirst: vi.fn(),
 }));
 
 vi.mock("@/lib/auth-context", async (orig) => {
@@ -67,6 +68,8 @@ vi.mock("@/lib/prisma", () => {
     bidEvent: { create: mocks.eventCreate },
     loanConsent: { create: mocks.consentCreate, count: mocks.consentCount },
     loanRequestView: { upsert: mocks.viewUpsert },
+    groupMember: { findFirst: mocks.gmFindFirst },
+    loanReschedule: { findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0) },
     $transaction: (arg: unknown): unknown =>
       typeof arg === "function" ? (arg as (tx: unknown) => unknown)(client) : Promise.all(arg as Promise<unknown>[]),
   };
@@ -138,6 +141,7 @@ beforeEach(() => {
   mocks.lrFindUniqueOrThrow.mockResolvedValue(requestRow({ status: "INVITING", round: 0 }));
   mocks.lrUpdateMany.mockResolvedValue({ count: 1 });
   mocks.bidUpdateMany.mockResolvedValue({ count: 0 });
+  mocks.gmFindFirst.mockResolvedValue(null);
 });
 
 describe("POST /api/loan-requests", () => {
@@ -170,6 +174,27 @@ describe("POST /api/loan-requests", () => {
     expect(mocks.gCreate).toHaveBeenCalledTimes(2);
     expect(mocks.gCreate.mock.calls[0][0].data.loanRequestId).toBe(REQ);
     expect(mocks.eventCreate.mock.calls.map((c) => c[0].data.type)).toEqual(["RATE_SET", "INVITED", "INVITED"]);
+  });
+
+  it("ADR-0009: refuses an amount above the engine's loan ceiling, and a borrower blocked after a default", async () => {
+    const ceiling = { version: "rate-table/1.2", cycle: 1, ceiling_bdt: 5000, next_if_on_time_bdt: 7500, max_ceiling_bdt: 500000, blocked: false, steps: [] };
+    mocks.python.mockImplementation(async (path: string) => (path === "/api/kendra/loan-ceiling" ? ceiling : null));
+    const res = await create(body);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "ABOVE_LOAN_CEILING", ceiling: { ceiling_bdt: 5000 } });
+    mocks.python.mockImplementation(async (path: string) => (path === "/api/kendra/loan-ceiling" ? { ...ceiling, ceiling_bdt: 50000, blocked: true } : null));
+    expect((await create(body)).status).toBe(403);
+    expect(mocks.lrCreate).not.toHaveBeenCalled();
+    const sent = mocks.python.mock.calls.find((c) => c[0] === "/api/kendra/loan-ceiling")![1];
+    expect(sent).toEqual({ outcomes: [] });
+  });
+
+  it("ADR-0009: a borrower in an active group picks guarantors from that group", async () => {
+    mocks.gmFindFirst.mockResolvedValue({ group: { members: [{ profileId: ME }, { profileId: X }] } });
+    const res = await create(body);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("guarantor_not_in_group");
+    expect(mocks.lrCreate).not.toHaveBeenCalled();
   });
 
   it("allows one open request per borrower", async () => {

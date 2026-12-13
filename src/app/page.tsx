@@ -6,6 +6,7 @@ import { Icon, type IconName } from "@/components/Icons";
 import { HistoryScreen } from "@/components/HistoryScreen";
 import { GuaranteesScreen } from "@/components/GuaranteesScreen";
 import { DefaultsScreen } from "@/components/DefaultsScreen";
+import { KendraScreen } from "@/components/KendraScreen";
 import { BiddingHistoryScreen } from "@/components/BiddingHistoryScreen";
 import { OverviewScreen } from "@/components/OverviewScreen";
 import { BacktestScreen } from "@/components/BacktestScreen";
@@ -48,10 +49,11 @@ const VIEW_INDEX: Record<ViewId, number> = {
   safety: 3,
   repayment: 4,
   guarantees: 5,
-  defaults: 6,
-  bids: 7,
-  history: 8,
-  risk: 9,
+  kendra: 6,
+  defaults: 7,
+  bids: 8,
+  history: 9,
+  risk: 10,
 };
 
 type NavPage = { id: ViewId; icon: IconName; en: string; bn: string };
@@ -71,6 +73,7 @@ const PAGES: NavPage[] = [
   { id: "safety", icon: "shield", en: "Safety & payment", bn: "নিরাপত্তা ও পেমেন্ট" },
   { id: "repayment", icon: "calendar", en: "Repayment", bn: "কিস্তি" },
   { id: "guarantees", icon: "rings", en: "Guarantees", bn: "জামিনের অনুরোধ" },
+  { id: "kendra", icon: "hub", en: "Kendra", bn: "কেন্দ্র" },
   { id: "defaults", icon: "alert", en: "Defaults", bn: "খেলাপি" },
   { id: "bids", icon: "receipt", en: "Bidding history", bn: "দর কষাকষি" },
   { id: "history", icon: "ledger", en: "History", bn: "ইতিহাস" },
@@ -1014,6 +1017,7 @@ export default function HomePage() {
             }}
           />
         )}
+        {view === "kendra" && <KendraScreen lang={lang} />}
         {view === "defaults" && (
           <DefaultsScreen
             lang={lang}

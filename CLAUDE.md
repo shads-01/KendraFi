@@ -93,6 +93,10 @@ See `/docs/decisions/` for the ADR log of decisions and why they were made.
 
 ## Current phase
 
+Grameen features (ADR-0009, approved 2026-12-13) on `feat/grameen-features`: groups with a chair, the Kendra centre and
+weekly meetings, savings + group fund, loan ceiling by cycle, flexible-loan reschedule. Rules: `rate-table-v1.2.json →
+grameen`, all PROPOSED until the integration coordinator signs off. Test ledger only.
+
 Human peer bidding (ADR-0008, Option A, approved 2026-12-12) is built on `feat/user-page-real`: shops bid share and
 rate, the engine clears, everyone signs, Step 3 runs ten gates and pays the supplier in the **test ledger**, Step 4
 records repayments with the engine's split. Nothing of it settles on-chain. Rules: `docs/superpowers/contracts/rate-table-v1.2.json`.

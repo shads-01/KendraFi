@@ -30,8 +30,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
-from api.core.risk_engine import (clear_bids, compute_request_rate, peer_default_settlement, peer_exposure,
-                                  peer_repayment_plan)
+from api.core.risk_engine import (clear_bids, compute_request_rate, group_fund_cover, loan_ceiling,
+                                  peer_default_settlement, peer_exposure, peer_repayment_plan,
+                                  savings_deposit_split)
 from api.core.schemas import (
     BorrowerStatement,
     minor_to_bdt,
@@ -465,6 +466,68 @@ async def peer_default_endpoint(
                                        payload.paid_bdt, payload.guarantor_balances_bdt, payload.borrower_balance_bdt)
     except ValueError as exc:
         return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "DEFAULT_INVALID", "message": str(exc)}})
+
+
+class SavingsSplitRequest(BaseModel):
+    amount_bdt: float = Field(..., gt=0, le=1_000_000.0)
+
+
+class LoanCeilingRequest(BaseModel):
+    outcomes: List[str] = Field(default_factory=list, max_length=500)
+
+
+class GroupFundCoverRequest(BaseModel):
+    arrears_bdt: float = Field(..., gt=0, le=1_000_000.0)
+    fund_balance_bdt: float = Field(..., ge=0, le=100_000_000.0)
+
+
+def _grameen_error(reason: str, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": reason, "message": str(exc)}})
+
+
+@app.post("/api/kendra/savings-split", dependencies=[Depends(rate_limit("savings_split", limit=120, per_seconds=60))])
+async def savings_split_endpoint(
+    payload: SavingsSplitRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Split one weekly savings deposit into personal savings and the group fund (ADR-0009)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return savings_deposit_split(payload.amount_bdt)
+    except ValueError as exc:
+        return _grameen_error("SAVINGS_INVALID", exc)
+
+
+@app.post("/api/kendra/loan-ceiling", dependencies=[Depends(rate_limit("loan_ceiling", limit=240, per_seconds=60))])
+async def loan_ceiling_endpoint(
+    payload: LoanCeilingRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Progressive lending: the next loan ceiling from the shop's past loan outcomes (ADR-0009)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return loan_ceiling(payload.outcomes)
+    except ValueError as exc:
+        return _grameen_error("CEILING_INVALID", exc)
+
+
+@app.post("/api/kendra/group-fund-cover", dependencies=[Depends(rate_limit("fund_cover", limit=60, per_seconds=60))])
+async def group_fund_cover_endpoint(
+    payload: GroupFundCoverRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """How much of a member's arrears the group fund pays now (ADR-0009)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return group_fund_cover(payload.arrears_bdt, payload.fund_balance_bdt)
+    except ValueError as exc:
+        return _grameen_error("COVER_INVALID", exc)
 
 
 @app.post("/api/kendra/peer-exposure", dependencies=[Depends(rate_limit("peer_exposure", limit=60, per_seconds=60))])

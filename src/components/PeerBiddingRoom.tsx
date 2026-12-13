@@ -105,6 +105,8 @@ export type LoanRequestView = {
   needsMyBid: boolean;
   needsMyConsent: boolean;
   waitingConsents: string[];
+  /** Demo autopilot is on for this host and the viewer is the borrower. */
+  autopilot?: boolean;
 };
 
 // ---------------------------------------------------------------- formatting only (no maths: every figure is the engine's)
@@ -219,6 +221,13 @@ export function PeerBiddingRoom({
 
   const replace = (fresh: LoanRequestView) =>
     setList((l) => (l ? { ...l, requests: l.requests.map((r) => (r.id === fresh.id ? fresh : r)) } : l));
+  // Autopilot may move on to another request (asking again): show it, adding it to the list if new.
+  const showRequest = (fresh: LoanRequestView) => {
+    setList((l) => (!l ? l : l.requests.some((r) => r.id === fresh.id)
+      ? { ...l, requests: l.requests.map((r) => (r.id === fresh.id ? fresh : r)) }
+      : { ...l, requests: [fresh, ...l.requests] }));
+    if (fresh.id !== current?.id) onSelect(fresh.id);
+  };
 
   return (
     <article className="kf-stage-card" aria-label={t("Peer backing", "জামিন")} data-testid="bidding-room">
@@ -289,6 +298,9 @@ export function PeerBiddingRoom({
               onSelect(fresh.id);
             }}
           />
+          {current.autopilot && (
+            <AutopilotBar r={current} bn={bn} onStart={() => setTab("log")} onStep={showRequest} />
+          )}
 
           <div className="kf-segmented kf-segmented--full" role="tablist" aria-label="Syndicate view">
             {([
@@ -442,6 +454,91 @@ function RequestSummary({ r, bn, now, onChanged, onOpenSettlement, onSelect, onA
         </div>
       )}
       {err && <p className="kf-shoploan-error" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- demo autopilot
+
+const AUTOPILOT_FROM = new Set(["INVITING", "BIDDING", "LOCKED", "NO_DEAL", "EXPIRED"]);
+const AUTOPILOT_STEP: Record<string, [string, string]> = {
+  ASKED_AGAIN: ["Asked again with the same neighbours", "একই প্রতিবেশীদের কাছে আবার চাওয়া হলো"],
+  FOLLOWED_APPEAL: ["Moved to the request you asked again", "আবার চাওয়া অনুরোধে যাওয়া হলো"],
+  ACCEPTED: ["A neighbour agreed to join", "একজন প্রতিবেশী রাজি হলেন"],
+  OPENED: ["Bidding opened", "দর শুরু হলো"],
+  BID: ["A neighbour bid", "একজন প্রতিবেশী দর দিলেন"],
+  SETTLED: ["The engine closed the round", "ইঞ্জিন রাউন্ড শেষ করল"],
+  SIGNED: ["A party signed the terms", "একজন শর্তে সই করলেন"],
+  DONE: ["Agreed", "চুক্তি হয়েছে"],
+};
+const AUTOPILOT_DELAY_MS = 900;
+const AUTOPILOT_MAX_STEPS = 60;
+
+/** One click runs the whole negotiation to AGREED, a step at a time so the log fills in front of the judges. */
+function AutopilotBar({ r, bn, onStart, onStep }: {
+  r: LoanRequestView;
+  bn: boolean;
+  onStart: () => void;
+  onStep: (v: LoanRequestView) => void;
+}) {
+  const t = (en: string, bnText: string) => (bn ? bnText : en);
+  const [running, setRunning] = useState(false);
+  const [last, setLast] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const stop = useRef(false);
+  useEffect(() => () => { stop.current = true; }, []);
+
+  if (!running && !AUTOPILOT_FROM.has(r.status)) return null;
+
+  const run = async () => {
+    stop.current = false;
+    setRunning(true);
+    setErr(null);
+    onStart();
+    let id = r.id;
+    for (let i = 0; i < AUTOPILOT_MAX_STEPS && !stop.current; i++) {
+      const { ok, json } = await post(`/api/loan-requests/${id}`, { action: "autopilot" }).catch(() => ({ ok: false, json: null }));
+      if (!ok || !json?.request) {
+        setErr(String(json?.error ?? "network_error"));
+        break;
+      }
+      onStep(json.request);
+      setLast(json.step);
+      id = json.request.id;
+      if (json.done) break;
+      await new Promise((res) => window.setTimeout(res, AUTOPILOT_DELAY_MS));
+    }
+    setRunning(false);
+  };
+
+  const label = last ? AUTOPILOT_STEP[last] : null;
+  return (
+    <div className="kf-room-consent" data-testid="autopilot">
+      <strong>{t("Demo autopilot", "ডেমো অটোপাইলট")}</strong>
+      <p className="kf-shoploan-muted">
+        {t(
+          "Runs the whole negotiation for you: neighbours accept, bid over the rounds and everyone signs. Every step it takes is marked Autopilot in the log; real shops did not choose these bids.",
+          "পুরো দর কষাকষি নিজে চালায়: প্রতিবেশীরা রাজি হন, রাউন্ডে দর দেন, সবাই সই করেন। প্রতিটি ধাপ লগে অটোপাইলট লেখা থাকে; আসল দোকান এই দর বেছে নেয়নি।",
+        )}
+      </p>
+      <div className="kf-shoploan-actions">
+        {running ? (
+          <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" onClick={() => { stop.current = true; }} data-testid="autopilot-stop">
+            {t("Stop", "থামান")}
+          </button>
+        ) : (
+          <button type="button" className="kf-btn kf-btn--primary kf-btn--sm" onClick={() => void run()} data-testid="autopilot-run">
+            <Icon name="play" size={15} />
+            <span>{t("Auto-run to agreement", "স্বয়ংক্রিয়ভাবে চুক্তি পর্যন্ত চালান")}</span>
+          </button>
+        )}
+      </div>
+      {label && (
+        <p className="kf-shoploan-muted" role="status" aria-live="polite" data-testid="autopilot-step" data-step={last}>
+          {running ? "… " : ""}{bn ? label[1] : label[0]}
+        </p>
+      )}
+      {err && <p className="kf-shoploan-error" role="alert">{t(`Autopilot stopped: ${err}`, `অটোপাইলট থেমেছে: ${err}`)}</p>}
     </div>
   );
 }
@@ -609,7 +706,13 @@ function GroupMap({ r, bn, now }: { r: LoanRequestView; bn: boolean; now: number
 
 // ---------------------------------------------------------------- bidding log
 
+/** Autopilot acts are labelled as such: the shop named did not take them itself. */
 function sentence(e: EventRow, r: LoanRequestView, bn: boolean): string {
+  const s = eventSentence(e, r, bn);
+  return (e.payload as { autopilot?: boolean })?.autopilot ? (bn ? `অটোপাইলট: ${s}` : `Autopilot: ${s}`) : s;
+}
+
+function eventSentence(e: EventRow, r: LoanRequestView, bn: boolean): string {
   const t = (en: string, bnText: string) => (bn ? bnText : en);
   const who = e.actorName ?? (e.actorKind === "RATE_ENGINE" ? t("Rate engine", "রেট ইঞ্জিন") : e.actorKind === "CLEARING" ? t("Clearing", "নিষ্পত্তি") : t("System", "সিস্টেম"));
   const p = e.payload as Record<string, unknown>;

@@ -3,20 +3,21 @@ import { Prisma } from "@prisma/client";
 import { authzErrorResponse, requirePermission } from "@/lib/auth-context";
 import { callerShop } from "@/lib/guarantees";
 import {
-  BIDDING,
   createLoanRequest,
   event,
   isUuid,
   loadRequest,
   openBidding,
   parseGuarantorIds,
+  partiesOf,
+  previousGroup,
   reputationOf,
   roleOf,
   settleIfDue,
+  signTerms,
   toDetailView,
-  type Clearing,
-  type LoanRequestRow,
 } from "@/lib/loan-requests";
+import { autopilotEnabled, autopilotStep } from "@/lib/loan-autopilot";
 import { parseLoanFields } from "@/lib/shop-loan";
 import { prisma } from "@/lib/prisma";
 
@@ -53,12 +54,14 @@ export async function GET(_req: Request, { params }: Params) {
 // POST /api/loan-requests/:id — {action: "open"} borrower starts bidding early; {action: "cancel"} borrower stops
 // the request; {action: "consent", terms_hash} the borrower or an accepted guarantor signs the locked terms;
 // {action: "appeal", note, amount_bdt?, tenor_days?, guarantor_ids?} after NO_DEAL / EXPIRED the borrower asks again:
-// a new request on the same invoice, linked to this one, re-priced by the engine and sent to the neighbours again.
+// a new request on the same invoice, linked to this one, re-priced by the engine and sent to the neighbours again;
+// {action: "autopilot"} (demo only, DEMO_AUTOPILOT="true") the borrower advances the request one step toward AGREED.
 export async function POST(req: Request, { params }: Params) {
   try {
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const action = body?.action;
     if (action === "appeal") return appeal(params, body!);
+    if (action === "autopilot") return autopilot(params);
     if (action !== "open" && action !== "cancel" && action !== "consent") {
       return NextResponse.json({ error: "invalid_action" }, { status: 400 });
     }
@@ -97,21 +100,9 @@ export async function POST(req: Request, { params }: Params) {
       await requirePermission(role === "BORROWER" ? "loan:request" : "bid:place");
       if (row.status !== "LOCKED" || !row.termsHash) return NextResponse.json({ error: "not_locked" }, { status: 409 });
       if (body?.terms_hash !== row.termsHash) return NextResponse.json({ error: "terms_changed" }, { status: 409 });
-      const clearing = row.clearing as unknown as Clearing;
-      const parties = new Set([row.borrowerProfileId, ...clearing.bids.filter((b) => b.accepted).map((b) => b.guarantor_id)]);
-      if (!parties.has(shop.id)) return NextResponse.json({ error: "not_a_party" }, { status: 403 });
+      if (!partiesOf(row).includes(shop.id)) return NextResponse.json({ error: "not_a_party" }, { status: 403 });
       try {
-        await prisma.$transaction(async (tx) => {
-          await tx.loanConsent.create({
-            data: { loanRequestId: id, profileId: shop.id, role: role === "BORROWER" ? "BORROWER" : "GUARANTOR", termsHash: row.termsHash! },
-          });
-          await event(tx, id, row.round, "SHOP", "SIGNED", { terms_hash: row.termsHash }, shop.id);
-          const signed = await tx.loanConsent.count({ where: { loanRequestId: id } });
-          if (signed >= parties.size) {
-            const moved = await tx.loanRequest.updateMany({ where: { id, status: "LOCKED" }, data: { status: "AGREED" } });
-            if (moved.count) await event(tx, id, row.round, "SYSTEM", "AGREED", { terms_hash: row.termsHash, settlement: "NOT_PRODUCED" });
-          }
-        });
+        await signTerms(row, shop.id);
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
           return NextResponse.json({ error: "already_signed" }, { status: 409 });
@@ -129,10 +120,27 @@ export async function POST(req: Request, { params }: Params) {
 
 const APPEALABLE = ["NO_DEAL", "EXPIRED"];
 
-/** Default group for asking again: whoever accepted last time, else everyone who was invited. */
-function previousGroup(row: LoanRequestRow) {
-  const accepted = row.guarantees.filter((g) => g.status === "ACCEPTED").map((g) => g.guarantorProfileId);
-  return accepted.length >= BIDDING.min_guarantors ? accepted : row.guarantees.map((g) => g.guarantorProfileId).slice(0, BIDDING.max_guarantors);
+async function autopilot(params: Params["params"]) {
+  try {
+    // Off: indistinguishable from an unknown action, so public hosts do not advertise it.
+    if (!autopilotEnabled()) return NextResponse.json({ error: "invalid_action" }, { status: 400 });
+    const ctx = await requirePermission("loan:request");
+    const { id } = await params;
+    if (!isUuid(id)) return notFound();
+    const shop = await callerShop(ctx);
+    if (!shop) return notFound();
+    const row = await loadRequest(id);
+    const role = row ? roleOf(row, shop.id) : null;
+    if (!row || !role) return notFound();
+    if (role !== "BORROWER") return NextResponse.json({ error: "forbidden" }, { status: 403 });
+
+    const result = await autopilotStep(row, shop, ctx.organization.id);
+    if ("error" in result) return NextResponse.json({ error: result.error, ...result.extra }, { status: result.status });
+    const fresh = await loadRequest(result.id);
+    return NextResponse.json({ request: toDetailView(fresh!, shop.id), step: result.step, done: result.done });
+  } catch (e) {
+    return authzErrorResponse(e);
+  }
 }
 
 async function appeal(params: Params["params"], body: Record<string, unknown>) {

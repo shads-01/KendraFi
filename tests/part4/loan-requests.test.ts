@@ -77,6 +77,7 @@ import { POST as CREATE } from "@/app/api/loan-requests/route";
 import { POST as ACT } from "@/app/api/loan-requests/[id]/route";
 import { POST as BID } from "@/app/api/loan-requests/[id]/bids/route";
 import { termsHashOf, type Clearing } from "@/lib/loan-requests";
+import { autopilotBid } from "@/lib/loan-autopilot";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const X = "22222222-2222-4222-8222-222222222222";
@@ -239,5 +240,64 @@ describe("termsHashOf", () => {
     const row = { id: REQ, amountBdt: 10000, tenorDays: 30, totalRateBps: 500 } as unknown as Parameters<typeof termsHashOf>[0];
     expect(termsHashOf(row, a)).toBe(termsHashOf(row, b));
     expect(termsHashOf(row, a)).toMatch(/^0x[0-9a-f]{64}$/);
+  });
+});
+
+describe("demo autopilot", () => {
+  const ap = () => act({ action: "autopilot" });
+
+  it("is an unknown action unless DEMO_AUTOPILOT is on, and is the borrower's only", async () => {
+    vi.stubEnv("DEMO_AUTOPILOT", "false");
+    expect((await ap()).status).toBe(400);
+    vi.stubEnv("DEMO_AUTOPILOT", "true");
+    mocks.shopFindUnique.mockResolvedValue(shop(X));
+    expect((await ap()).status).toBe(403);
+    expect(mocks.bidCreate).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it("bids for the next member as an AUTO bid, logged as autopilot", async () => {
+    vi.stubEnv("DEMO_AUTOPILOT", "true");
+    mocks.python.mockResolvedValue(clearing());
+    const res = await ap();
+    expect(res.status).toBe(200);
+    expect((await res.json()).step).toBe("BID");
+    expect(mocks.bidCreate.mock.calls[0][0].data).toMatchObject({ guarantorProfileId: X, round: 1, shareBps: 5000, source: "AUTO" });
+    expect(mocks.eventCreate.mock.calls[0][0].data).toMatchObject({ actorKind: "SYSTEM", type: "BID_PLACED", actorProfileId: X });
+    expect(mocks.eventCreate.mock.calls[0][0].data.payload).toMatchObject({ autopilot: true });
+    vi.unstubAllEnvs();
+  });
+
+  it("signs locked terms for the next unsigned party, marked autopilot", async () => {
+    vi.stubEnv("DEMO_AUTOPILOT", "true");
+    const c = clearing({ status: "LOCKED", covered_bps: 10000, bids: [{ ...clearing().bids[0], guarantor_id: X }] });
+    mocks.lrFindUnique.mockResolvedValue(requestRow({ status: "LOCKED", clearing: c, termsHash: "0xterms" }));
+    mocks.consentCount.mockResolvedValue(1);
+    const res = await ap();
+    expect(res.status).toBe(200);
+    expect(mocks.consentCreate.mock.calls[0][0].data).toMatchObject({ profileId: ME, role: "BORROWER", termsHash: "0xterms" });
+    expect(mocks.eventCreate.mock.calls[0][0].data.payload).toMatchObject({ autopilot: true });
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("autopilotBid", () => {
+  it("round 1 splits 100% within the pack limits and bids over the total rate", () => {
+    for (const count of [2, 3, 4]) {
+      const bids = [...Array(count)].map((_, index) => autopilotBid({ index, count, round: 1, totalRateBps: 450, ceilingBps: null, lastRateBps: null }));
+      expect(bids.reduce((s, b) => s + b.shareBps, 0)).toBe(10000);
+      for (const b of bids) {
+        expect(b.shareBps).toBeLessThanOrEqual(6000);
+        expect(b.shareBps).toBeGreaterThanOrEqual(500);
+        expect(b.rateBps).toBeGreaterThan(450);
+        expect(b.rateBps).toBeLessThanOrEqual(2000);
+      }
+    }
+  });
+
+  it("from round 2 reprices to the engine's ceiling, never above its last rate", () => {
+    expect(autopilotBid({ index: 1, count: 3, round: 2, totalRateBps: 450, ceilingBps: 450, lastRateBps: 1225 }).rateBps).toBe(450);
+    expect(autopilotBid({ index: 1, count: 3, round: 2, totalRateBps: 450, ceilingBps: 900, lastRateBps: 600 }).rateBps).toBe(600);
+    expect(autopilotBid({ index: 0, count: 2, round: 2, totalRateBps: 450, ceilingBps: null, lastRateBps: 1000 }).rateBps).toBe(450);
   });
 });

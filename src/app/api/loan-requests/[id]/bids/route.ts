@@ -11,6 +11,7 @@ import {
   refreshLiveClearing,
   roleOf,
   runClearing,
+  saveBid,
   settleIfDue,
   toDetailView,
 } from "@/lib/loan-requests";
@@ -61,21 +62,7 @@ export async function POST(req: Request, { params }: Params): Promise<NextRespon
       }
     }
 
-    await prisma.$transaction(async (tx) => {
-      const replaced = await tx.guaranteeBid.updateMany({
-        where: { loanRequestId: id, guarantorProfileId: shop.id, round: row.round, status: "ACTIVE" },
-        data: { status: "SUPERSEDED" },
-      });
-      // Carry-forward bids from earlier rounds are replaced by this one.
-      await tx.guaranteeBid.updateMany({
-        where: { loanRequestId: id, guarantorProfileId: shop.id, round: { lt: row.round }, status: "ACTIVE" },
-        data: { status: "SUPERSEDED" },
-      });
-      await tx.guaranteeBid.create({
-        data: { loanRequestId: id, guarantorProfileId: shop.id, round: row.round, shareBps: bid.shareBps, rateBps: bid.rateBps },
-      });
-      await event(tx, id, row.round, "SHOP", replaced.count ? "BID_EDITED" : "BID_PLACED", { share_bps: bid.shareBps, rate_bps: bid.rateBps }, shop.id);
-    });
+    await saveBid(id, row.round, shop.id, bid);
 
     // Closes the round at once when every member has bid; otherwise shows the engine's live verdict.
     await settleIfDue(id).catch((e) => console.error("settle failed", id, e));

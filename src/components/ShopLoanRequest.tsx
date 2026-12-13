@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icons";
 import type { CustomLoanPayload, UiLang } from "@/data/kendraData";
+import { StatusBadge, useGuarantees } from "@/components/GuaranteesScreen";
+import RATE_TABLE from "../../docs/superpowers/contracts/rate-table-v1.2.json";
 
 interface SalesHistory {
   fileName: string;
@@ -35,11 +37,34 @@ interface UploadedInvoice {
   extraction: Extraction | null;
 }
 
+interface RequestDoc {
+  id: string;
+  fileName: string;
+}
+
+interface CommunityShop {
+  id: string;
+  shopName: string;
+  ownerName: string;
+  shopAddress: string;
+  isYou: boolean;
+}
+
+const MAX_DOCS = 5;
+// ADR-0008: group size comes from the contract pack's rate table.
+const { min_guarantors: MIN_GUARANTORS, max_guarantors: MAX_GUARANTORS } = RATE_TABLE.bidding;
+const PURPOSE_MIN = 5;
 const STATEMENT_HEADER = "date,direction,amount,counterparty";
 const TENOR_MIN = 7;
 const TENOR_MAX = 90;
 
 const ERRORS: Record<string, [string, string]> = {
+  open_request_exists: ["You already have an open request. Finish or cancel it on Peer backing first.", "আপনার একটি অনুরোধ এখনো খোলা। আগে জামিন পাতায় সেটা শেষ বা বাতিল করুন।"],
+  NOT_ELIGIBLE: ["The rate engine cannot price this request:", "রেট ইঞ্জিন এই অনুরোধের রেট দিতে পারেনি:"],
+  already_pending: ["You already asked one of these shops and they have not answered yet.", "এই দোকানগুলোর একটিকে আগেই বলেছেন, এখনো উত্তর দেয়নি।"],
+  guarantor_not_available: ["One of the chosen shops can no longer guarantee.", "বেছে নেওয়া একটি দোকান এখন জামিন দিতে পারবে না।"],
+  invalid_guarantors: [`Pick ${MIN_GUARANTORS}–${MAX_GUARANTORS} neighbour shops.`, `${MIN_GUARANTORS}–${MAX_GUARANTORS}টি প্রতিবেশী দোকান বেছে নিন।`],
+  rate_engine_unavailable: ["The rate engine is not reachable. Try again.", "রেট ইঞ্জিনে পৌঁছানো যায়নি। আবার চেষ্টা করুন।"],
   statement_missing: ["Choose your statement file.", "স্টেটমেন্ট ফাইল বেছে নিন।"],
   statement_too_large: ["The file is larger than 2 MB.", "ফাইলটি ২ MB-এর বেশি।"],
   statement_not_text: ["Save the statement as a CSV text file.", "স্টেটমেন্টটি CSV ফাইল হিসেবে সেভ করুন।"],
@@ -57,6 +82,12 @@ const ERRORS: Record<string, [string, string]> = {
   invoice_missing: ["Choose an invoice photo or PDF.", "রসিদের ছবি বা PDF বেছে নিন।"],
   invoice_too_large: ["The invoice must be at most 4 MB.", "রসিদ সর্বোচ্চ ৪ MB হতে পারে।"],
   invoice_type_not_allowed: ["Upload a JPEG, PNG, WebP or PDF.", "JPEG, PNG, WebP বা PDF দিন।"],
+  document_missing: ["Choose a file.", "ফাইল বেছে নিন।"],
+  document_too_large: ["Each document must be at most 4 MB.", "প্রতিটি ডকুমেন্ট সর্বোচ্চ ৪ MB।"],
+  document_type_not_allowed: ["Upload a JPEG, PNG or PDF.", "JPEG, PNG বা PDF দিন।"],
+  document_daily_limit: ["Too many uploads today. Try again tomorrow.", "আজ অনেক আপলোড হয়েছে। কাল আবার চেষ্টা করুন।"],
+  too_many_pending: ["At most 4 open guarantee requests.", "একসাথে সর্বোচ্চ ৪টি খোলা অনুরোধ।"],
+  invalid_message: ["Say what the money is for first.", "আগে লিখুন টাকা কী কাজে লাগবে।"],
   SHOP_VERIFICATION_PENDING: ["Your shop is still under review.", "আপনার দোকান যাচাই চলছে।"],
 };
 
@@ -68,10 +99,13 @@ export function ShopLoanRequest({
   lang,
   disabled,
   onRequestQuote,
+  onLoanRequestCreated,
 }: {
   lang: UiLang;
   disabled: boolean;
   onRequestQuote: (payload: CustomLoanPayload) => void;
+  /** ADR-0008: the request went to the neighbours; open its bidding room. */
+  onLoanRequestCreated?: (id: string) => void;
 }) {
   const bn = lang === "bn";
   const t = (en: string, bnText: string) => (bn ? bnText : en);
@@ -96,6 +130,18 @@ export function ShopLoanRequest({
   const [amount, setAmount] = useState("");
   const [tenor, setTenor] = useState(30);
   const [note, setNote] = useState("");
+  const [docs, setDocs] = useState<RequestDoc[]>([]);
+  const [docsBusy, setDocsBusy] = useState(false);
+  const [docsError, setDocsError] = useState<string | null>(null);
+  const docsInput = useRef<HTMLInputElement>(null);
+
+  // 4 · guarantors: neighbour shops of the same community, asked through /api/guarantees
+  const [neighbours, setNeighbours] = useState<CommunityShop[] | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [askBusy, setAskBusy] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
+  const [askReasons, setAskReasons] = useState<string[]>([]);
+  const { lists: guarantees, reload: reloadGuarantees } = useGuarantees();
 
   useEffect(() => {
     fetch("/api/shop/sales-history", { cache: "no-store" })
@@ -109,6 +155,10 @@ export function ShopLoanRequest({
         setReaderOn(b ? b.invoice_reader === "GEMINI_2_5_FLASH" : null);
       })
       .catch(() => setSuppliers([]));
+    fetch("/api/team/community", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => setNeighbours(Array.isArray(b?.shops) ? (b.shops as CommunityShop[]).filter((x) => !x.isYou) : []))
+      .catch(() => setNeighbours([]));
   }, []);
 
   const uploadHistory = async () => {
@@ -149,7 +199,8 @@ export function ShopLoanRequest({
         const ex: Extraction | null = body.extraction;
         setInvoice({ invoiceId: body.invoiceId, fileName: file.name, reader: body.reader, readerError: body.readerError, extraction: ex });
         setSupplierId(ex?.supplier_id ?? "");
-        setAmount(typeof ex?.total_amount_bdt === "number" ? String(ex.total_amount_bdt) : "");
+        // The owner's own amount wins; the invoice total only fills an empty field.
+        if (typeof ex?.total_amount_bdt === "number") setAmount((a) => a || String(ex.total_amount_bdt));
       }
     } catch {
       setInvoiceError(t("Upload failed. Check your connection.", "আপলোড হয়নি। সংযোগ দেখুন।"));
@@ -157,7 +208,36 @@ export function ShopLoanRequest({
     setInvoiceBusy(false);
   };
 
+  const uploadDocs = async (files: File[]) => {
+    const room = MAX_DOCS - docs.length;
+    if (files.length > room) setDocsError(t(`At most ${MAX_DOCS} documents.`, `সর্বোচ্চ ${MAX_DOCS}টি ডকুমেন্ট।`));
+    else setDocsError(null);
+    setDocsBusy(true);
+    for (const file of files.slice(0, room)) {
+      const form = new FormData();
+      form.set("document", file);
+      try {
+        const res = await fetch("/api/shop/documents", { method: "POST", body: form });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          setDocsError(`${file.name}: ${say(String(body?.error ?? res.status), bn)}`);
+          break;
+        }
+        setDocs((d) => [...d, { id: body.document.id, fileName: body.document.fileName }]);
+      } catch {
+        setDocsError(t("Upload failed. Check your connection.", "আপলোড হয়নি। সংযোগ দেখুন।"));
+        break;
+      }
+    }
+    setDocsBusy(false);
+  };
+
   const amountNum = Number(amount);
+
+  // Latest request per neighbour, so each row shows where that shop stands.
+  const latestFor = (shopId: string) => guarantees?.sent.find((g) => g.guarantor.shopId === shopId);
+  const togglePick = (id: string) =>
+    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < MAX_GUARANTORS ? [...p, id] : p));
   const printedTotal = invoice?.extraction?.total_amount_bdt ?? null;
   const amountError =
     amount === "" ? null
@@ -166,7 +246,44 @@ export function ShopLoanRequest({
         : printedTotal !== null && amountNum > printedTotal
           ? t("More than the invoice total.", "রসিদের মোটের চেয়ে বেশি।")
           : null;
-  const ready = !!history && !!invoice && !!supplierId && amount !== "" && !amountError && !disabled;
+  const purposeOk = note.trim().length >= PURPOSE_MIN;
+  const ready = !!history && !!invoice && !!supplierId && purposeOk && amount !== "" && !amountError && !docsBusy && !disabled;
+  const groupOk = picked.length >= MIN_GUARANTORS && picked.length <= MAX_GUARANTORS;
+
+  // ADR-0008: the request goes to the chosen neighbours, who bid share % + rate % under the engine's total rate.
+  const sendToNeighbours = async () => {
+    if (!ready || !groupOk || !invoice) return;
+    setAskBusy(true);
+    setAskError(null);
+    setAskReasons([]);
+    try {
+      const res = await fetch("/api/loan-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoice_id: invoice.invoiceId,
+          supplier_id: supplierId,
+          amount_bdt: amountNum,
+          tenor_days: tenor,
+          note: note.trim(),
+          document_ids: docs.map((d) => d.id),
+          guarantor_ids: picked,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setAskError(say(String(body?.error ?? res.status), bn));
+        if (Array.isArray(body?.reasons)) setAskReasons(body.reasons);
+      } else {
+        setPicked([]);
+        await reloadGuarantees();
+        onLoanRequestCreated?.(body.request.id);
+      }
+    } catch {
+      setAskError(t("Could not reach the server.", "সার্ভারে পৌঁছানো যায়নি।"));
+    }
+    setAskBusy(false);
+  };
 
   const submit = () => {
     if (!ready || !invoice) return;
@@ -177,7 +294,8 @@ export function ShopLoanRequest({
       supplierId,
       amountBdt: amountNum,
       tenorDays: tenor,
-      note: note.trim() || undefined,
+      note: note.trim(),
+      documentIds: docs.map((d) => d.id),
     });
   };
 
@@ -245,12 +363,46 @@ export function ShopLoanRequest({
         )}
       </section>
 
-      {/* 2 · Supplier invoice */}
+      {/* 2 · The request: what the money is for, how much, how long */}
+      <section className="kf-shoploan-step" aria-labelledby="kf-shoploan-terms">
+        <div className="kf-shoploan-step-head">
+          <span className="kf-shoploan-step-num">2</span>
+          <div>
+            <h3 id="kf-shoploan-terms" className="kf-shoploan-step-title">{t("Your request", "আপনার অনুরোধ")}</h3>
+            <p className="kf-shoploan-step-sub">
+              {t("Say what the money is for. Your backers read this; the amount always comes from the box below.",
+                "টাকা কী কাজে লাগবে লিখুন। জামিনদাররা এটা পড়বেন; টাকার অঙ্ক সবসময় নিচের ঘর থেকেই নেওয়া হয়।")}
+            </p>
+          </div>
+        </div>
+        <label className="kf-shoploan-field">
+          <span>{t("What do you need the money for?", "টাকা কী কাজে লাগবে?")}</span>
+          <textarea className="kf-custom-input" rows={3} maxLength={300} aria-label="What the money is for"
+            placeholder={t("e.g. Restock 20 bags of rice before Eid", "যেমন: ঈদের আগে ২০ বস্তা চাল কিনব")}
+            value={note} onChange={(e) => setNote(e.target.value)} />
+          <small className="kf-shoploan-muted kf-tabular">{note.length}/300</small>
+        </label>
+        <div className="kf-shoploan-grid">
+          <label className="kf-shoploan-field">
+            <span>{t("Amount you need (৳)", "কত টাকা দরকার (৳)")}</span>
+            <input type="number" min={1000} max={500000} inputMode="decimal" className="kf-custom-input kf-tabular"
+              aria-label="Loan amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            {amountError && <small className="kf-shoploan-error">{amountError}</small>}
+          </label>
+          <label className="kf-shoploan-field">
+            <span>{t("Repay in", "শোধের সময়")} <strong className="kf-tabular">{tenor} {t("days", "দিন")}</strong></span>
+            <input type="range" min={TENOR_MIN} max={TENOR_MAX} step={1} aria-label="Repayment days"
+              value={tenor} onChange={(e) => setTenor(Number(e.target.value))} />
+          </label>
+        </div>
+      </section>
+
+      {/* 3 · Documents: the AI-read supplier invoice, then anything else that supports the request */}
       <section className={`kf-shoploan-step ${invoice ? "is-done" : ""}`} aria-labelledby="kf-shoploan-invoice">
         <div className="kf-shoploan-step-head">
-          <span className="kf-shoploan-step-num">{invoice ? <Icon name="check" size={14} /> : "2"}</span>
+          <span className="kf-shoploan-step-num">{invoice ? <Icon name="check" size={14} /> : "3"}</span>
           <div>
-            <h3 id="kf-shoploan-invoice" className="kf-shoploan-step-title">{t("Supplier invoice", "পাইকারের রসিদ")}</h3>
+            <h3 id="kf-shoploan-invoice" className="kf-shoploan-step-title">{t("Documents", "ডকুমেন্ট")}</h3>
             <p className="kf-shoploan-step-sub">
               {readerOn === false
                 ? t("Upload the invoice; the AI reader is off on this server, so you type the details.",
@@ -329,48 +481,111 @@ export function ShopLoanRequest({
             )}
           </div>
         )}
+
+        <div className="kf-shoploan-field">
+          <span>{t("Other documents (optional)", "অন্যান্য ডকুমেন্ট (ঐচ্ছিক)")}</span>
+          <p className="kf-shoploan-muted">
+            {t("Trade licence, past receipts or anything that supports your request. Up to 5 files, JPEG · PNG · PDF · ≤ 4 MB each.",
+              "ট্রেড লাইসেন্স, আগের রসিদ বা অনুরোধের পক্ষে যেকোনো কাগজ। সর্বোচ্চ ৫টি ফাইল, JPEG · PNG · PDF · প্রতিটি ≤ ৪ MB।")}
+          </p>
+          {docs.length > 0 && (
+            <ul className="kf-shoploan-docs" data-testid="request-documents">
+              {docs.map((d) => (
+                <li key={d.id}>
+                  <span>{d.fileName}</span>
+                  <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" aria-label={`Remove ${d.fileName}`}
+                    onClick={() => setDocs((all) => all.filter((x) => x.id !== d.id))}>
+                    {t("Remove", "সরান")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="kf-shoploan-actions">
+            <button type="button" className="kf-btn kf-btn--secondary kf-btn--sm" disabled={docsBusy || disabled || docs.length >= MAX_DOCS}
+              onClick={() => docsInput.current?.click()}>
+              <Icon name="fileText" size={15} />
+              <span>{docsBusy ? t("Uploading…", "আপলোড হচ্ছে…") : t("Add documents", "ডকুমেন্ট যোগ করুন")}</span>
+            </button>
+          </div>
+          <input ref={docsInput} type="file" hidden multiple aria-label="Other documents" accept="image/jpeg,image/png,application/pdf"
+            onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; if (f.length) void uploadDocs(f); }} />
+          {docsError && <p className="kf-shoploan-error" role="alert">{docsError}</p>}
+        </div>
       </section>
 
-      {/* 3 · Terms */}
-      <section className="kf-shoploan-step" aria-labelledby="kf-shoploan-terms">
+      {/* 4 · Guarantors: ask neighbour shops to back this loan */}
+      <section className="kf-shoploan-step" aria-labelledby="kf-shoploan-guarantors">
         <div className="kf-shoploan-step-head">
-          <span className="kf-shoploan-step-num">3</span>
+          <span className="kf-shoploan-step-num">4</span>
           <div>
-            <h3 id="kf-shoploan-terms" className="kf-shoploan-step-title">{t("Loan terms", "ঋণের শর্ত")}</h3>
+            <h3 id="kf-shoploan-guarantors" className="kf-shoploan-step-title">{t("Ask neighbours to guarantee", "প্রতিবেশীদের কাছে জামিন চান")}</h3>
             <p className="kf-shoploan-step-sub">
-              {t("The quote shows the exact repayment from your own sales. Nothing is signed until you hold to sign.",
-                "কোটে আপনার নিজের বিক্রি থেকে ঠিক কত শোধ করতে হবে দেখাবে। চেপে ধরে সই না করা পর্যন্ত কিছুই হবে না।")}
+              {t(`Pick ${MIN_GUARANTORS}–${MAX_GUARANTORS} shops from your community. Those who agree bid how much of the amount they will guarantee and the rate they want; a rule-based engine sets the total rate their bids must fit under.`,
+                `আপনার কমিউনিটির ${MIN_GUARANTORS}–${MAX_GUARANTORS}টি দোকান বেছে নিন। যাঁরা রাজি হবেন তাঁরা কত অংশের জামিন দেবেন আর কত রেট চান তা দর দেবেন; নিয়মভিত্তিক ইঞ্জিন মোট রেট ঠিক করে, দর তার মধ্যে থাকতে হবে।`)}
             </p>
           </div>
         </div>
-        <div className="kf-shoploan-grid">
-          <label className="kf-shoploan-field">
-            <span>{t("Amount (৳)", "পরিমাণ (৳)")}</span>
-            <input type="number" min={1000} max={500000} inputMode="decimal" className="kf-custom-input kf-tabular"
-              aria-label="Loan amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            {amountError && <small className="kf-shoploan-error">{amountError}</small>}
-          </label>
-          <label className="kf-shoploan-field">
-            <span>{t("Repay in", "শোধের সময়")} <strong className="kf-tabular">{tenor} {t("days", "দিন")}</strong></span>
-            <input type="range" min={TENOR_MIN} max={TENOR_MAX} step={1} aria-label="Repayment days"
-              value={tenor} onChange={(e) => setTenor(Number(e.target.value))} />
-          </label>
-        </div>
-        <label className="kf-shoploan-field">
-          <span>{t("Note for your backers (optional)", "জামিনদারদের জন্য নোট (ঐচ্ছিক)")}</span>
-          <textarea className="kf-custom-input" rows={2} maxLength={300} aria-label="Note for backers"
-            value={note} onChange={(e) => setNote(e.target.value)} />
-        </label>
-        <div className="kf-shoploan-actions">
-          {!history && history !== undefined && (
-            <span className="kf-shoploan-muted">{t("Add your sales history first.", "আগে বিক্রির হিসাব দিন।")}</span>
-          )}
-          <button type="button" className="kf-btn kf-btn--primary" disabled={!ready} onClick={submit}>
-            <Icon name="arrowRight" size={16} />
-            <span>{disabled ? t("Checking…", "যাচাই হচ্ছে…") : t("Get my quote", "আমার কোট দেখুন")}</span>
-          </button>
-        </div>
+
+        {neighbours === null ? (
+          <p className="kf-shoploan-muted">{t("Loading shops…", "দোকান লোড হচ্ছে…")}</p>
+        ) : neighbours.length === 0 ? (
+          <p className="kf-shoploan-muted">{t("No other shops in your community yet.", "আপনার কমিউনিটিতে এখনো অন্য দোকান নেই।")}</p>
+        ) : (
+          <ul className="kf-guarantor-picker" data-testid="guarantor-picker">
+            {neighbours.map((n) => {
+              const latest = latestFor(n.id);
+              const open = latest?.status === "PENDING";
+              const checked = picked.includes(n.id);
+              return (
+                <li key={n.id} className={checked ? "is-picked" : ""}>
+                  <label>
+                    <input type="checkbox" checked={checked} disabled={open || (!checked && picked.length >= MAX_GUARANTORS) || askBusy}
+                      onChange={() => togglePick(n.id)} aria-label={`Ask ${n.shopName}`} />
+                    <span className="kf-guarantor-who">
+                      <strong>{n.shopName}</strong>
+                      <small>{n.ownerName} · {n.shopAddress}</small>
+                    </span>
+                  </label>
+                  {latest && <StatusBadge status={latest.status} bn={bn} />}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {askError && (
+          <div className="kf-shoploan-error" role="alert">
+            {askError}
+            {askReasons.length > 0 && <ul>{askReasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+          </div>
+        )}
+        <p className="kf-shoploan-muted kf-tabular" role="status">
+          {t(`${picked.length} of ${MIN_GUARANTORS}–${MAX_GUARANTORS} chosen`, `${MIN_GUARANTORS}–${MAX_GUARANTORS}টির মধ্যে ${picked.length}টি বেছে নেওয়া হয়েছে`)}
+        </p>
       </section>
+
+      <div className="kf-shoploan-actions">
+        {!history && history !== undefined && (
+          <span className="kf-shoploan-muted">{t("Add your sales history first.", "আগে বিক্রির হিসাব দিন।")}</span>
+        )}
+        <button type="button" className="kf-btn kf-btn--secondary" disabled={!ready} onClick={submit}
+          title={t("The AI backers quote at once (guided protocol)", "AI জামিনদাররা সাথে সাথে কোট দেয়")}>
+          <Icon name="bolt" size={16} />
+          <span>{disabled ? t("Checking…", "যাচাই হচ্ছে…") : t("Instant AI quote", "তাৎক্ষণিক AI কোট")}</span>
+        </button>
+        <button type="button" className="kf-btn kf-btn--primary" disabled={!ready || !groupOk || askBusy}
+          onClick={() => void sendToNeighbours()} data-testid="send-to-neighbours">
+          <Icon name="users" size={16} />
+          <span>
+            {askBusy
+              ? t("Sending…", "পাঠানো হচ্ছে…")
+              : picked.length
+                ? t(`Send to ${picked.length} neighbours for bidding`, `${picked.length}টি প্রতিবেশীর কাছে দরের জন্য পাঠান`)
+                : t("Send to neighbours for bidding", "প্রতিবেশীদের কাছে দরের জন্য পাঠান")}
+          </span>
+        </button>
+      </div>
     </div>
   );
 }

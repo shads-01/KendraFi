@@ -214,7 +214,14 @@ export function AccountMenu({ lang }: { lang: UiLang }) {
               {isBn ? "যাচাইকারীর নোট" : "Reviewer note"}: {shop.reviewNote}
             </p>
           )}
-          <div className="mt-4 flex gap-2">
+          <a
+            href={`/profile?lang=${lang}`}
+            className="kf-btn kf-btn--primary mt-4 w-full justify-center text-[13px]"
+            data-testid="open-profile"
+          >
+            {isBn ? "প্রোফাইল ও ওয়ালেট" : "Profile & wallet"}
+          </a>
+          <div className="mt-2 flex gap-2">
             <a href="/team" className="kf-btn kf-btn--secondary flex-1 justify-center text-[13px]">
               {isBn ? "দল" : "Team"}
             </a>

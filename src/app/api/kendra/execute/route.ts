@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import { latestStatement, ownShop, SHOP_AGENT_SEAT } from "@/lib/shop-loan";
+import { recordNegotiation } from "@/lib/negotiations";
 
 export async function POST(req: NextRequest) {
   try {
@@ -12,7 +13,8 @@ export async function POST(req: NextRequest) {
     delete body.borrower_statement;
 
     const { ctx, shop } = await ownShop();
-    if (ctx && shop && (body.scenario === "CUSTOM_LIVE" || "quote" in body)) {
+    const shopRun = !!(ctx && shop && (body.scenario === "CUSTOM_LIVE" || "quote" in body));
+    if (ctx && shop && shopRun) {
       // A signed-in shop's request is a real borrowing request: only an approved shop, only its own evidence.
       if (shop.status !== "APPROVED") {
         const error = shop.status === "REJECTED" ? "SHOP_VERIFICATION_REJECTED" : "SHOP_VERIFICATION_PENDING";
@@ -24,6 +26,8 @@ export async function POST(req: NextRequest) {
       if (!("quote" in body)) body.borrower_agent_id = SHOP_AGENT_SEAT;
     }
     const data = await callPythonBackend("/api/kendra/execute", body);
+    // The shop's own bidding history (the guided demo runs are not a shop's and are not kept).
+    if (shopRun && shop) await recordNegotiation(shop.id, data);
     return NextResponse.json(data);
   } catch (error: unknown) {
     // propagate upstream 4xx (validation 400, rate-limit 429); only unknown failures are 500

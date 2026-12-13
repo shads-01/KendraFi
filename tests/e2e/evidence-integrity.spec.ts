@@ -3,8 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
-import { quoteAndSign } from "./consent";
-import { openWithScenarioA, showPage } from "./nav";
+import { launchScenario, openWithScenarioA, showPage } from "./nav";
+import { openShopRequest, submitShopRequest } from "./shop";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
@@ -19,7 +19,7 @@ const openBiddingLog = async (page: Page) => {
   await expect(page.getByTestId("execution-evidence-panel")).toBeVisible({ timeout: 20_000 });
 };
 
-test("custom request shows only custom negotiation amounts and tenor", async ({ page }) => {
+test("a shop's request shows only its own negotiation amounts and tenor", async ({ page, baseURL }) => {
   await page.route("**/api/kendra/execute", async (route) => {
     const body = route.request().postDataJSON() as { scenario?: string };
     const payload = body.scenario === "CUSTOM_LIVE" ? CUSTOM_25K_15D : CANONICAL;
@@ -30,17 +30,13 @@ test("custom request shows only custom negotiation amounts and tenor", async ({ 
     });
   });
 
-  await openWithScenarioA(page);
+  await openShopRequest(page, baseURL!);
+  await submitShopRequest(page);
+  // A signed-in shop's Peer backing is its neighbour bidding room (ADR-0008); its instant AI quote's receipt
+  // is on Safety & payment, and must carry only this request's figures (custom fixture), never the canonical demo's.
   await showPage(page, "Safety & payment");
-  await expect(page.getByText("45,462.33").first()).toBeVisible({ timeout: 20_000 });
-
-  await showPage(page, "Request money");
-  await quoteAndSign(page, () => page.getByRole("button", { name: /Safe .?25k Rice/i }).click());
-  await openBiddingLog(page);
-
-  const evidence = page.getByTestId("execution-evidence-panel");
-  await expect(evidence.getByText("10,113.70")).toBeVisible();
-  await expect(evidence.getByText("45,462.33")).toHaveCount(0);
+  await expect(page.getByText("25,284.26").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("45,462.33")).toHaveCount(0);
   await showPage(page, "Repayment");
   await expect(page.getByLabel(/of 15 daily installments recorded/)).toBeVisible();
 });
@@ -55,8 +51,7 @@ test("blocked and chain-error runs show no downstream proof or approval", async 
     });
   });
 
-  await openWithScenarioA(page);
-  await page.getByRole("button", { name: /Wash-Ring Hold/i }).click(); // scenario 03 is the wash hold (I3)
+  await launchScenario(page, "Held"); // scenario 03 is the wash hold (I3)
   await showPage(page, "Safety & payment");
 
   await expect(page.getByText("SYBIL_WASH_COLLUSION_HOLD").first()).toBeVisible({ timeout: 20_000 });

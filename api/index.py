@@ -21,7 +21,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -30,7 +30,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
+from api.core.risk_engine import clear_bids, compute_request_rate, peer_exposure, peer_repayment_plan
 from api.core.schemas import (
+    BorrowerStatement,
     minor_to_bdt,
     ExecuteScenarioRequest,
     QuoteRequest,
@@ -336,6 +338,121 @@ async def quote_request(
     statement = payload.borrower_statement.model_dump() if payload.borrower_statement else None
     return build_quote(payload.custom_text, payload.borrower_agent_id, payload.supplier_id,
                        payload.amount_bdt, payload.tenor_days, statement=statement)
+
+
+class RateQuoteRequest(BaseModel):
+    """ADR-0008: the total rate a human-bid request's bids must fit under, from the shop's own statement."""
+    borrower_statement: BorrowerStatement
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    tenor_days: int = Field(..., ge=7, le=90)
+    supplier_id: str = Field(..., pattern=r"^[A-Z0-9-]{2,64}$")
+
+
+class HumanBid(BaseModel):
+    bid_id: str = Field(..., min_length=1, max_length=64)
+    guarantor_id: str = Field(..., min_length=1, max_length=64)
+    share_bps: int = Field(..., ge=0, le=10000)
+    rate_bps: int = Field(..., ge=0, le=10000)
+    placed_at: float = Field(..., ge=0)
+
+
+class ClearBidsRequest(BaseModel):
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    total_rate_bps: int = Field(..., ge=0, le=10000)
+    round: int = Field(..., ge=1, le=10)
+    bids: List[HumanBid] = Field(default_factory=list, max_length=8)
+
+
+@app.post("/api/kendra/rate-quote", dependencies=[Depends(rate_limit("rate_quote", limit=30, per_seconds=60))])
+async def rate_quote(
+    payload: RateQuoteRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Rule-based total rate (rate-table v1.2) with its reasons. Nothing is stored here."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return compute_request_rate(payload.borrower_statement.model_dump(), payload.amount_bdt, payload.tenor_days,
+                                payload.supplier_id)
+
+
+@app.post("/api/kendra/clear-bids", dependencies=[Depends(rate_limit("clear_bids", limit=120, per_seconds=60))])
+async def clear_human_bids(
+    payload: ClearBidsRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Clear one round of neighbour bids. Pure function: the BFF stores the outcome."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return clear_bids(payload.amount_bdt, payload.total_rate_bps, [b.model_dump() for b in payload.bids],
+                          payload.round)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "BID_INVALID", "message": str(exc)}})
+
+
+class AcceptedShare(BaseModel):
+    guarantor_id: str = Field(..., min_length=1, max_length=64)
+    accepted_share_bps: int = Field(..., ge=1, le=10000)
+    fee_bdt: float = Field(..., ge=0, le=500000.0)
+
+
+class PeerRepaymentPlanRequest(BaseModel):
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    tenor_days: int = Field(..., ge=7, le=90)
+    accepted: List[AcceptedShare] = Field(..., min_length=1, max_length=8)
+    paid_bdt: float = Field(0.0, ge=0, le=1_000_000.0)
+    start_ts: Optional[float] = Field(None, ge=0)
+    now_ts: Optional[float] = Field(None, ge=0)
+    payment_bdt: Optional[float] = Field(None, gt=0, le=1_000_000.0)
+
+
+class ExposureItem(BaseModel):
+    loan_request_id: str = Field(..., min_length=1, max_length=64)
+    stage: str = Field(..., pattern=r"^[A-Z_]{2,24}$")
+    stake_bdt: float = Field(0.0, ge=0, le=500000.0)
+    at_risk_bdt: float = Field(0.0, ge=0, le=500000.0)
+    fee_bdt: float = Field(0.0, ge=0, le=500000.0)
+    fee_earned_bdt: float = Field(0.0, ge=0, le=500000.0)
+
+
+class PeerExposureRequest(BaseModel):
+    items: List[ExposureItem] = Field(default_factory=list, max_length=200)
+    statement: Optional[BorrowerStatement] = None
+
+
+@app.post("/api/kendra/peer-repayment-plan", dependencies=[Depends(rate_limit("peer_plan", limit=240, per_seconds=60))])
+async def peer_repayment_plan_endpoint(
+    payload: PeerRepaymentPlanRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Repayment split, fees earned, money at risk and default preview for an agreed neighbour loan (ADR-0008)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return peer_repayment_plan(payload.amount_bdt, [a.model_dump() for a in payload.accepted], payload.tenor_days,
+                                   payload.paid_bdt, payload.start_ts, payload.now_ts,
+                                   payment_bdt=payload.payment_bdt)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "PLAN_INVALID", "message": str(exc)}})
+
+
+@app.post("/api/kendra/peer-exposure", dependencies=[Depends(rate_limit("peer_exposure", limit=60, per_seconds=60))])
+async def peer_exposure_endpoint(
+    payload: PeerExposureRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Totals of one shop's guarantee stakes, money at risk and fees (figures are engine outputs)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return peer_exposure([i.model_dump() for i in payload.items],
+                             payload.statement.model_dump() if payload.statement else None)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "EXPOSURE_INVALID", "message": str(exc)}})
 
 
 class InvoiceReadRequest(BaseModel):
@@ -694,7 +811,7 @@ async def get_system_state(
         ],
         "agent_mandates": [
             {"agent_id": p.agent_id, "max_alpha_bps": p.max_alpha_bps, "min_yield_apr_bps": p.min_yield_apr_bps,
-             "max_cv": p.max_cv}
+             "max_cv": p.max_cv, "account_address": p.account_address, "observed_cv": p.observed_cv}
             for p in runner.policies.values()
         ],
         "macro_parameters": {

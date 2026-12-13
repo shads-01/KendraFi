@@ -1,7 +1,7 @@
 /** One page per step of the loan journey, plus the facility history. */
 export type WorkspacePage = "request" | "backing" | "safety" | "repayment";
 /** "dashboard" is the overview; signed-out visitors get "workspace" (every step on one page) instead of the step pages. */
-export type ViewId = "dashboard" | "workspace" | WorkspacePage | "history" | "risk";
+export type ViewId = "dashboard" | "workspace" | WorkspacePage | "guarantees" | "bids" | "history" | "risk";
 export const WORKSPACE_PAGES: readonly WorkspacePage[] = ["request", "backing", "safety", "repayment"];
 export type ScenarioId = "valid" | "blocked" | "wash";
 export type UiLang = "en" | "bn";
@@ -13,9 +13,11 @@ export interface CustomLoanPayload {
   supplierId?: string;
   amountBdt?: number;
   tenorDays?: number;
-  /** Signed-in shop: the uploaded invoice this request is for, and an optional note for the backers. */
+  /** Signed-in shop: the uploaded invoice this request is for, and what the money is for (read by the backers). */
   invoiceId?: string;
   note?: string;
+  /** Signed-in shop: supporting documents uploaded through /api/shop/documents. */
+  documentIds?: string[];
 }
 
 // The execution receipt is defined next to the v1.1 parser so the UI cannot

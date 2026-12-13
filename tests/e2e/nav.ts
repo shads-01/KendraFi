@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
 /** Header pages (src/app/page.tsx). Signed out: Overview · Workspace · Risk Study. Signed in: Dashboard + one page per step + History. */
 export type AppPage =
   | "Overview" | "Workspace" | "Risk Study"
-  | "Dashboard" | "Request money" | "Peer backing" | "Safety & payment" | "Repayment" | "History";
+  | "Dashboard" | "Request money" | "Peer backing" | "Safety & payment" | "Repayment" | "Guarantees" | "History";
 
 const STEP_PAGES = new Set<AppPage>(["Request money", "Peer backing", "Safety & payment", "Repayment"]);
 
@@ -27,11 +27,16 @@ export async function openApp(page: Page) {
   await showPage(page, "Workspace");
 }
 
-/** Open the app and run guided Scenario A. */
-export async function openWithScenarioA(page: Page) {
-  await openApp(page);
-  await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();
+/** Open the app signed out, in English, and launch a guided scenario from the Overview hero (the Workspace has no scenario picker). */
+export async function launchScenario(page: Page, preview: "Approved" | "Blocked" | "Held" = "Approved") {
+  await page.goto("/");
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
+  await page.getByRole("group", { name: "Preview scenario on hero card" }).getByRole("button", { name: preview, exact: true }).click();
+  await page.getByRole("button", { name: /Open Live Workspace/ }).click();
 }
+
+/** Open the app and run guided Scenario A. */
+export const openWithScenarioA = (page: Page) => launchScenario(page);
 
 /**
  * Pose as a signed-in shop owner in the browser only: a session cookie that supabase-js reads without a network
@@ -51,7 +56,7 @@ export async function fakeSignIn(page: Page, baseURL: string) {
   await page.route("**/api/shop/profile", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
       account: { email: user.email, name: "E2E Owner", role: "OWNER", organization: "E2E Store" },
-      shop: { status: "APPROVED", shopName: "E2E Store", community: "KARWAN_BAZAR" },
+      shop: { status: "APPROVED", shopName: "E2E Store", community: "KARWAN_BAZAR", shopAddress: "Stall 14, Karwan Bazar" },
     }) }),
   );
 }

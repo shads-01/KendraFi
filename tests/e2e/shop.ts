@@ -1,5 +1,7 @@
 // Mocks for a browser-signed-in shop (see fakeSignIn in nav.ts): its sales history, suppliers and an AI-read invoice.
 import { expect, type Page } from "@playwright/test";
+import { fakeSignIn, showPage } from "./nav";
+import { quoteAndSign } from "./consent";
 
 export const INVOICE_ID = "3f2a1c9e-1111-4222-8333-444455556666";
 
@@ -18,6 +20,13 @@ export async function mockShopApis(page: Page) {
       suppliers: [{ supplier_id: "MEGHNA-01", name: "Meghna Group Wholesale (Grains & Oils)" }],
     }) }),
   );
+  let docs = 0;
+  await page.route("**/api/shop/documents", (route) => {
+    docs += 1;
+    return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({
+      document: { id: `9b1d2e3f-0000-4111-8222-${String(docs).padStart(12, "0")}`, fileName: `doc-${docs}.pdf`, mimeType: "application/pdf", sizeBytes: 8 },
+    }) });
+  });
   await page.route("**/api/shop/invoice", (route) =>
     route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({
       invoiceId: INVOICE_ID, reader: "GEMINI_2_5_FLASH", readerError: null,
@@ -38,4 +47,44 @@ export async function saveSalesHistory(page: Page) {
 export async function uploadInvoice(page: Page) {
   await page.getByLabel("Invoice file").setInputFiles({ name: "invoice.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]) });
   await expect(page.getByTestId("invoice-fields")).toBeVisible();
+}
+
+export const PURPOSE = "Restock 20 bags of rice before Eid";
+
+/** Step 2 of the form: what the money is for (the amount is filled from the invoice unless typed). */
+export async function fillRequest(page: Page, purpose = PURPOSE) {
+  await page.getByLabel("What the money is for").fill(purpose);
+}
+
+/** A signed, quoted offer for the hold-to-sign card. */
+export function quoted(terms: Record<string, unknown> = {}) {
+  return {
+    status: "QUOTED", quote_hash: "0x" + "ab".repeat(32),
+    quote: {
+      inputs: {}, issued_at: 1, expires_at: 4102444800,
+      terms: {
+        borrower_agent_id: "AGT-01", supplier_id: "MEGHNA-01", supplier_wallet: "0x71C0000000000000000000000000000000000a91",
+        principal_bdt: 30000, tenor_days: 30, gross_repayment_bdt: 30308.22, net_supplier_payout_bdt: 29550, dscr: 2.1, ...terms,
+      },
+    },
+  };
+}
+
+/** Browser-signed-in shop on its Request money page, in English, with the shop APIs and /quote mocked. */
+export async function openShopRequest(page: Page, baseURL: string, quote: object = quoted()) {
+  await fakeSignIn(page, baseURL);
+  await mockShopApis(page);
+  await page.route("**/api/kendra/quote", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(quote) }));
+  await page.goto("/");
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
+  await showPage(page, "Request money");
+}
+
+/** Fill the whole form and ask for a quote; a QUOTED answer is held to sign, a held one is recorded as blocked. */
+export async function submitShopRequest(page: Page) {
+  await saveSalesHistory(page);
+  await fillRequest(page);
+  await uploadInvoice(page);
+  await quoteAndSign(page, () => page.getByRole("button", { name: "Instant AI quote" }).click());
 }

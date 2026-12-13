@@ -40,11 +40,15 @@ export interface LoanFields {
   amountBdt: number;
   tenorDays: number;
   note: string;
+  /** Supporting documents (ids from /api/shop/documents); /quote checks each belongs to the shop. */
+  documentIds: string[];
 }
+
+export const MAX_REQUEST_DOCUMENTS = 5;
 
 /** Validates the owner's confirmed loan request (trust boundary: the browser). */
 export function parseLoanFields(body: Record<string, unknown>): LoanFields | { error: string } {
-  const { invoice_id, supplier_id, amount_bdt, tenor_days, note } = body;
+  const { invoice_id, supplier_id, amount_bdt, tenor_days, note, document_ids } = body;
   if (typeof invoice_id !== "string" || !UUID.test(invoice_id)) return { error: "invoice_required" };
   if (typeof supplier_id !== "string" || !SUPPLIER_ID.test(supplier_id)) return { error: "invalid_supplier" };
   if (typeof amount_bdt !== "number" || !Number.isFinite(amount_bdt) || amount_bdt < 1000 || amount_bdt > 500000)
@@ -52,7 +56,13 @@ export function parseLoanFields(body: Record<string, unknown>): LoanFields | { e
   if (typeof tenor_days !== "number" || !Number.isInteger(tenor_days) || tenor_days < 7 || tenor_days > 90)
     return { error: "invalid_tenor" };
   if (note !== undefined && (typeof note !== "string" || note.length > 300)) return { error: "invalid_note" };
-  return { invoiceId: invoice_id, supplierId: supplier_id, amountBdt: amount_bdt, tenorDays: tenor_days, note: (note ?? "").trim() };
+  const ids = document_ids ?? [];
+  if (!Array.isArray(ids) || ids.length > MAX_REQUEST_DOCUMENTS || !ids.every((id) => typeof id === "string" && UUID.test(id)))
+    return { error: "invalid_documents" };
+  return {
+    invoiceId: invoice_id, supplierId: supplier_id, amountBdt: amount_bdt, tenorDays: tenor_days,
+    note: (note ?? "").trim(), documentIds: [...new Set(ids as string[])],
+  };
 }
 
 interface Extraction {
@@ -67,7 +77,12 @@ interface Extraction {
  * The request text perception reads and the firewall scans: the owner's confirmed terms first, then what the
  * invoice itself says (so an instruction hidden in an invoice image is screened like typed text).
  */
-export function composeRequestText(shopName: string, f: LoanFields, extraction: Extraction | null): string {
+export function composeRequestText(
+  shopName: string,
+  f: LoanFields,
+  extraction: Extraction | null,
+  documentNames: string[] = [],
+): string {
   const items = (extraction?.line_items ?? [])
     .map((i) => [i.description, i.quantity].filter(Boolean).join(" "))
     .filter(Boolean)
@@ -78,7 +93,8 @@ export function composeRequestText(shopName: string, f: LoanFields, extraction: 
       ` from supplier ${f.supplierId}${extraction?.supplier_name ? ` (${extraction.supplier_name})` : ""}.`,
     items && `Items: ${items}.`,
     `Requested ${f.amountBdt} BDT, repay in ${f.tenorDays} days.`,
-    f.note && `Owner note: ${f.note}`,
+    f.note && `Owner request: ${f.note}`,
+    documentNames.length > 0 && `Supporting documents: ${documentNames.join(", ")}.`,
     extraction?.raw_text && `Invoice text: ${extraction.raw_text}`,
   ].filter(Boolean);
   return parts.join(" ").slice(0, 1500);

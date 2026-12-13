@@ -480,6 +480,37 @@ export interface LiveChainReceipt {
   repayReceipt?: RepayReceipt;
 }
 
+const toLiveCnpMessage = (msg: CNPWallMessage): LiveCnpMessage => ({
+  round: msg.round_num,
+  senderAgent: msg.sender_agent,
+  messageType: msg.message_type,
+  proposedAlpha: msg.proposed_alpha,
+  proposedYieldAprBps: msg.proposed_yield_apr_bps,
+  expectedCashUtilityBdt: msg.expected_cash_utility_bdt,
+  detail: msg.detail,
+});
+
+const toLivePeerVote = (vote: PeerAgentVote): LivePeerVote => ({
+  agentId: vote.agent_id,
+  alphaStar: vote.alpha_star,
+  stakeBdt: vote.stake_bdt,
+  expectedCashUtilityBdt: vote.utility?.expected_cash_utility_bdt ?? null,
+  decision: vote.decision,
+  abstentionReason: vote.abstention_reason,
+  authorizedSubsidyBdt: vote.authorized_subsidy_bdt,
+  cashYieldBdt: vote.utility?.cash_yield_bdt ?? null,
+  expectedLossBdt: vote.utility?.expected_loss_bdt ?? null,
+  volatilityCostBdt: vote.utility?.volatility_cost_bdt ?? null,
+});
+
+/** A stored bidding log (GET /api/kendra/negotiations/:id), checked against the same v1.1 contract as a live run. */
+export function parseNegotiationLog(cnpLog: unknown, peerVotes: unknown): { cnpLog: LiveCnpMessage[]; peerVotes: LivePeerVote[] } {
+  return {
+    cnpLog: asArray("cnp_negotiation_log", cnpLog).map((m, i) => toLiveCnpMessage(parseCnpMessage(`cnp_negotiation_log[${i}]`, m))),
+    peerVotes: asArray("peer_votes", peerVotes).map((v, i) => toLivePeerVote(parsePeerVote(`peer_votes[${i}]`, v))),
+  };
+}
+
 export function toLiveChainReceipt(result: EscrowExecutionResult): LiveChainReceipt {
   const tx = result.tx_result;
   return {
@@ -494,27 +525,8 @@ export function toLiveChainReceipt(result: EscrowExecutionResult): LiveChainRece
     dscr: result.risk_report?.dscr ?? null,
     riskReport: result.risk_report,
     zkProof: result.zk_proof,
-    cnpLog: result.cnp_negotiation_log.map((msg) => ({
-      round: msg.round_num,
-      senderAgent: msg.sender_agent,
-      messageType: msg.message_type,
-      proposedAlpha: msg.proposed_alpha,
-      proposedYieldAprBps: msg.proposed_yield_apr_bps,
-      expectedCashUtilityBdt: msg.expected_cash_utility_bdt,
-      detail: msg.detail,
-    })),
-    peerVotes: result.peer_votes.map((vote) => ({
-      agentId: vote.agent_id,
-      alphaStar: vote.alpha_star,
-      stakeBdt: vote.stake_bdt,
-      expectedCashUtilityBdt: vote.utility?.expected_cash_utility_bdt ?? null,
-      decision: vote.decision,
-      abstentionReason: vote.abstention_reason,
-      authorizedSubsidyBdt: vote.authorized_subsidy_bdt,
-      cashYieldBdt: vote.utility?.cash_yield_bdt ?? null,
-      expectedLossBdt: vote.utility?.expected_loss_bdt ?? null,
-      volatilityCostBdt: vote.utility?.volatility_cost_bdt ?? null,
-    })),
+    cnpLog: result.cnp_negotiation_log.map(toLiveCnpMessage),
+    peerVotes: result.peer_votes.map(toLivePeerVote),
     signers: (tx?.signer_proofs ?? []).map((proof) => ({
       agentId: proof.agent_id,
       name: proof.name,

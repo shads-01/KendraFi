@@ -230,19 +230,19 @@ model RelayerNonceLock {
 // ============================================================================
 
 model KendraFacilityLedger {
-  facilityId          String  @id @map("facility_id")
-  borrowerAgentId     String  @map("borrower_agent_id")
-  supplierWallet      String  @default("") @map("supplier_wallet")
-  principalBdt        Float   @map("principal_bdt")
-  grossRepaymentBdt   Float   @map("gross_repayment_bdt")
-  paidBdt             Float   @default(0) @map("paid_bdt")
-  tenorDays           Int     @default(30) @map("tenor_days")
-  installmentsCount   Int     @default(0) @map("installments_count")
+  facilityId          String @id @map("facility_id")
+  borrowerAgentId     String @map("borrower_agent_id")
+  supplierWallet      String @default("") @map("supplier_wallet")
+  principalBdt        Float  @map("principal_bdt")
+  grossRepaymentBdt   Float  @map("gross_repayment_bdt")
+  paidBdt             Float  @default(0) @map("paid_bdt")
+  tenorDays           Int    @default(30) @map("tenor_days")
+  installmentsCount   Int    @default(0) @map("installments_count")
   status              String
-  blockReason         String  @default("") @map("block_reason")
-  yieldDistributedBdt Float   @default(0) @map("yield_distributed_bdt")
-  createdAt           Float   @map("created_at")
-  updatedAt           Float   @map("updated_at")
+  blockReason         String @default("") @map("block_reason")
+  yieldDistributedBdt Float  @default(0) @map("yield_distributed_bdt")
+  createdAt           Float  @map("created_at")
+  updatedAt           Float  @map("updated_at")
 
   webhooks MfsWebhookEvent[]
 
@@ -327,11 +327,25 @@ model ShopProfile {
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at")
 
-  organization Organization  @relation(fields: [organizationId], references: [id])
-  user         User          @relation(fields: [userId], references: [id])
-  documents    KybDocument[]
-  salesHistory ShopSalesHistory[]
-  invoices     InvoiceDocument[]
+  organization       Organization       @relation(fields: [organizationId], references: [id])
+  user               User               @relation(fields: [userId], references: [id])
+  documents          KybDocument[]
+  salesHistory       ShopSalesHistory[]
+  invoices           InvoiceDocument[]
+  requestDocs        RequestDocument[]
+  guaranteesAsked    GuaranteeRequest[] @relation("GuaranteeBorrower")
+  guaranteesReceived GuaranteeRequest[] @relation("GuaranteeGuarantor")
+  negotiations       NegotiationLog[]
+  loanRequests       LoanRequest[]
+  guaranteeBids      GuaranteeBid[]
+  loanConsents       LoanConsent[]
+  loanRequestViews   LoanRequestView[]
+  loanDisbursements  LoanDisbursement[]
+  loanRepayments     LoanRepayment[]
+  loanAutoBids       LoanAutoBid[]
+  wallet             Wallet?
+  walletEntries      WalletEntry[]      @relation("WalletEntryOwner")
+  walletCounterparty WalletEntry[]      @relation("WalletEntryCounterparty")
 
   @@map("shop_profiles")
 }
@@ -347,6 +361,12 @@ model KybDocument {
   sha256    String
   data      Bytes
   createdAt DateTime @default(now()) @map("created_at")
+  // Re-uploads replace the row and reset it to PENDING_REVIEW; only an admin review sets VERIFIED or REJECTED.
+  status     String    @default("PENDING_REVIEW")
+  fileName   String?   @map("file_name")
+  reviewNote String?   @map("review_note")
+  reviewedAt DateTime? @map("reviewed_at")
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
 
   profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
@@ -357,16 +377,16 @@ model KybDocument {
 // A shop owner's own MFS statement (bKash/Nagad export), the cash-flow evidence for their loan checks.
 // Private: service role only. The latest upload is the one the risk engine reads.
 model ShopSalesHistory {
-  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  profileId  String   @map("profile_id") @db.Uuid
-  fileName   String   @map("file_name")
-  sha256     String
-  cSubBdt    Decimal  @map("c_sub_bdt") @db.Decimal(12, 2)
-  transfers  Json
-  rowCount   Int      @map("row_count")
-  firstDate  DateTime @map("first_date") @db.Date
-  lastDate   DateTime @map("last_date") @db.Date
-  createdAt  DateTime @default(now()) @map("created_at")
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId String   @map("profile_id") @db.Uuid
+  fileName  String   @map("file_name")
+  sha256    String
+  cSubBdt   Decimal  @map("c_sub_bdt") @db.Decimal(12, 2)
+  transfers Json
+  rowCount  Int      @map("row_count")
+  firstDate DateTime @map("first_date") @db.Date
+  lastDate  DateTime @map("last_date") @db.Date
+  createdAt DateTime @default(now()) @map("created_at")
 
   profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
@@ -391,4 +411,285 @@ model InvoiceDocument {
 
   @@index([profileId, createdAt])
   @@map("invoice_documents")
+}
+
+// Supporting documents a shop attaches to a loan request (trade licence, past receipts, …). Same storage shortcut
+// as KybDocument: bytes in Postgres until the private Storage bucket is usable.
+model RequestDocument {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId String   @map("profile_id") @db.Uuid
+  fileName  String   @map("file_name")
+  mimeType  String   @map("mime_type")
+  sizeBytes Int      @map("size_bytes")
+  sha256    String
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@map("request_documents")
+}
+
+// A shop asks a neighbour shop in its community to stand guarantee for a loan it is requesting. A record of
+// consent between people: it moves no money and does not change the agents' negotiation or the risk math.
+model GuaranteeRequest {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  borrowerProfileId  String    @map("borrower_profile_id") @db.Uuid
+  guarantorProfileId String    @map("guarantor_profile_id") @db.Uuid
+  amountBdt          Decimal   @map("amount_bdt") @db.Decimal(12, 2)
+  tenorDays          Int       @map("tenor_days")
+  message            String
+  status             String    @default("PENDING")
+  responseNote       String?   @map("response_note")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  respondedAt        DateTime? @map("responded_at")
+
+  loanRequestId String? @map("loan_request_id") @db.Uuid
+
+  loanRequest LoanRequest? @relation(fields: [loanRequestId], references: [id], onDelete: SetNull)
+  borrower    ShopProfile  @relation("GuaranteeBorrower", fields: [borrowerProfileId], references: [id], onDelete: Cascade)
+  guarantor   ShopProfile  @relation("GuaranteeGuarantor", fields: [guarantorProfileId], references: [id], onDelete: Cascade)
+
+  @@index([borrowerProfileId, createdAt])
+  @@index([guarantorProfileId, createdAt])
+  @@index([loanRequestId])
+  @@map("guarantee_requests")
+}
+
+// The agents' bidding log for one of a shop's loan requests, kept as the risk engine returned it (no numbers are
+// derived here). The Python ledger keeps only the settled terms; this is the round-by-round history behind them.
+model NegotiationLog {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId       String   @map("profile_id") @db.Uuid
+  facilityId      String   @unique @map("facility_id")
+  borrowerAgentId String   @map("borrower_agent_id")
+  status          String
+  principalBdt    Decimal  @map("principal_bdt") @db.Decimal(12, 2)
+  tenorDays       Int?     @map("tenor_days")
+  supplierName    String?  @map("supplier_name")
+  cnpLog          Json     @map("cnp_log")
+  peerVotes       Json     @map("peer_votes")
+  signerCount     Int      @default(0) @map("signer_count")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@map("negotiation_logs")
+}
+
+// ADR-0008: a shop's money request that its accepting neighbours bid on (share % + rate %). Off-chain only:
+// AGREED means every party signed the cleared terms, not that money moved.
+model LoanRequest {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  borrowerProfileId String    @map("borrower_profile_id") @db.Uuid
+  amountBdt         Decimal   @map("amount_bdt") @db.Decimal(12, 2)
+  tenorDays         Int       @map("tenor_days")
+  purpose           String
+  invoiceId         String    @map("invoice_id") @db.Uuid
+  supplierId        String    @map("supplier_id")
+  documentIds       String[]  @default([]) @map("document_ids") @db.Uuid
+  status            String    @default("INVITING")
+  totalRateBps      Int       @map("total_rate_bps")
+  rateBand          String    @map("rate_band")
+  rateReasons       Json      @map("rate_reasons")
+  rateDscr          Decimal?  @map("rate_dscr") @db.Decimal(10, 4)
+  rateEngineVersion String    @map("rate_engine_version")
+  rateInputsHash    String    @map("rate_inputs_hash")
+  round             Int       @default(0)
+  roundDeadline     DateTime? @map("round_deadline")
+  clearedRateBps    Int?      @map("cleared_rate_bps")
+  clearing          Json?
+  termsHash         String?   @map("terms_hash")
+  expiresAt         DateTime  @map("expires_at")
+  // Asking again after NO_DEAL / EXPIRED makes a new request that points at the old one.
+  appealOfId        String?   @map("appeal_of_id") @db.Uuid
+  appealNote        String?   @map("appeal_note")
+  disbursedAt       DateTime? @map("disbursed_at")
+  graceEndsAt       DateTime? @map("grace_ends_at")
+  closedAt          DateTime? @map("closed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  borrower     ShopProfile        @relation(fields: [borrowerProfileId], references: [id], onDelete: Cascade)
+  guarantees   GuaranteeRequest[]
+  bids         GuaranteeBid[]
+  events       BidEvent[]
+  consents     LoanConsent[]
+  views        LoanRequestView[]
+  appealOf     LoanRequest?       @relation("LoanAppeal", fields: [appealOfId], references: [id], onDelete: SetNull)
+  appeals      LoanRequest[]      @relation("LoanAppeal")
+  disbursement LoanDisbursement?
+  repayments   LoanRepayment[]
+  autoBids     LoanAutoBid[]
+
+  @@index([borrowerProfileId, createdAt])
+  @@index([status, graceEndsAt])
+  @@index([status, roundDeadline])
+  @@map("loan_requests")
+}
+
+// Append-only: an edit inserts a new ACTIVE row and marks the old one SUPERSEDED.
+model GuaranteeBid {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  loanRequestId      String   @map("loan_request_id") @db.Uuid
+  guarantorProfileId String   @map("guarantor_profile_id") @db.Uuid
+  round              Int
+  shareBps           Int      @map("share_bps")
+  rateBps            Int      @map("rate_bps")
+  status             String   @default("ACTIVE")
+  // AUTO = placed by the member's own auto-bid rule, MANUAL = typed by the member.
+  source             String   @default("MANUAL")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  loanRequest LoanRequest @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+  guarantor   ShopProfile @relation(fields: [guarantorProfileId], references: [id], onDelete: Cascade)
+
+  @@index([loanRequestId, round])
+  @@map("guarantee_bids")
+}
+
+// The bidding log: every invite, answer, bid, round result and consent, with engine outputs copied as returned.
+model BidEvent {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  loanRequestId  String   @map("loan_request_id") @db.Uuid
+  round          Int
+  actorProfileId String?  @map("actor_profile_id") @db.Uuid
+  actorKind      String   @map("actor_kind")
+  type           String
+  payload        Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  loanRequest LoanRequest @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+
+  @@index([loanRequestId, createdAt])
+  @@map("bid_events")
+}
+
+model LoanConsent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  loanRequestId String   @map("loan_request_id") @db.Uuid
+  profileId     String   @map("profile_id") @db.Uuid
+  role          String
+  termsHash     String   @map("terms_hash")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  loanRequest LoanRequest @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+  profile     ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([loanRequestId, profileId])
+  @@map("loan_consents")
+}
+
+// Privacy check: who opened a request's bids, and when.
+model LoanRequestView {
+  loanRequestId String   @map("loan_request_id") @db.Uuid
+  profileId     String   @map("profile_id") @db.Uuid
+  viewCount     Int      @default(1) @map("view_count")
+  firstViewedAt DateTime @default(now()) @map("first_viewed_at")
+  lastViewedAt  DateTime @default(now()) @map("last_viewed_at")
+
+  loanRequest LoanRequest @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+  profile     ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([loanRequestId, profileId])
+  @@map("loan_request_views")
+}
+
+// ADR-0008 Option A: the supplier payout, recorded in KendraFi's test ledger (no real money, nothing on-chain).
+// One per request, append-only; gates is the safety-check snapshot the payout passed.
+model LoanDisbursement {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  loanRequestId       String   @unique @map("loan_request_id") @db.Uuid
+  supplierId          String   @map("supplier_id")
+  supplierName        String   @map("supplier_name")
+  payeeWallet         String   @map("payee_wallet")
+  amountBdt           Decimal  @map("amount_bdt") @db.Decimal(12, 2)
+  mode                String   @default("SANDBOX_LEDGER")
+  termsHash           String   @map("terms_hash")
+  gates               Json
+  receiptHash         String   @map("receipt_hash")
+  releasedByProfileId String   @map("released_by_profile_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  loanRequest LoanRequest @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+  releasedBy  ShopProfile @relation(fields: [releasedByProfileId], references: [id], onDelete: Cascade)
+
+  @@map("loan_disbursements")
+}
+
+// A borrower repayment in the test ledger, with the engine's plan right after it. Append-only.
+model LoanRepayment {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  loanRequestId   String   @map("loan_request_id") @db.Uuid
+  amountBdt       Decimal  @map("amount_bdt") @db.Decimal(12, 2)
+  mode            String   @default("SANDBOX_LEDGER")
+  paidByProfileId String   @map("paid_by_profile_id") @db.Uuid
+  plan            Json
+  receiptHash     String   @map("receipt_hash")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  loanRequest LoanRequest @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+  paidBy      ShopProfile @relation(fields: [paidByProfileId], references: [id], onDelete: Cascade)
+
+  @@index([loanRequestId, createdAt])
+  @@map("loan_repayments")
+}
+
+// A member's standing rule: "bid this share at this rate in every round I have not bid myself".
+model LoanAutoBid {
+  loanRequestId String   @map("loan_request_id") @db.Uuid
+  profileId     String   @map("profile_id") @db.Uuid
+  maxShareBps   Int      @map("max_share_bps")
+  minRateBps    Int      @map("min_rate_bps")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  loanRequest LoanRequest @relation(fields: [loanRequestId], references: [id], onDelete: Cascade)
+  profile     ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([loanRequestId, profileId])
+  @@map("loan_auto_bids")
+}
+
+// A shop's KendraFi wallet (test ledger, ADR-0008 Option A: no real money). balance_bdt is the running total of
+// wallet_entries, moved only inside the same transaction as the entry; a CHECK keeps it from going below zero.
+model Wallet {
+  profileId  String   @id @map("profile_id") @db.Uuid
+  cardNumber String   @unique @map("card_number")
+  balanceBdt Decimal  @default(0) @map("balance_bdt") @db.Decimal(14, 2)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@map("wallets")
+}
+
+// One wallet movement, append-only. amount_bdt is always positive; direction says which way it went.
+model WalletEntry {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId             String   @map("profile_id") @db.Uuid
+  kind                  String
+  direction             String
+  amountBdt             Decimal  @map("amount_bdt") @db.Decimal(12, 2)
+  balanceAfterBdt       Decimal  @map("balance_after_bdt") @db.Decimal(14, 2)
+  channel               String?
+  msisdn                String?
+  counterpartyProfileId String?  @map("counterparty_profile_id") @db.Uuid
+  loanRequestId         String?  @map("loan_request_id") @db.Uuid
+  reference             String
+  note                  String?
+  idempotencyKey        String?  @map("idempotency_key")
+  mode                  String   @default("SANDBOX_LEDGER")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  profile      ShopProfile  @relation("WalletEntryOwner", fields: [profileId], references: [id], onDelete: Cascade)
+  counterparty ShopProfile? @relation("WalletEntryCounterparty", fields: [counterpartyProfileId], references: [id], onDelete: SetNull)
+
+  @@unique([profileId, idempotencyKey])
+  @@index([profileId, createdAt])
+  @@map("wallet_entries")
 }

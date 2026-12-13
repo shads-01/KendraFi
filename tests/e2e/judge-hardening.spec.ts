@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { showPage } from "./nav";
+import { openShopRequest, submitShopRequest } from "./shop";
 
 // Frozen v1.1 contract-pack fixtures.
 const fixture = (name: string) =>
@@ -9,10 +11,29 @@ const fixture = (name: string) =>
 const CANONICAL = fixture("canonical-result-v1.json");
 const CUSTOM = fixture("custom-result-v1.json");
 
-test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeeper appeal UX", async ({
-  page,
-}) => {
-  // 1. Mock custom execute API honestly in OFFLINE_SIMULATION mode
+test("Bilingual toggle and honest offline mode on a guided run", async ({ page }) => {
+  await page.route("**/api/kendra/execute", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(CANONICAL) }));
+  await page.goto("/");
+  const nav = (name: string) => page.getByRole("navigation", { name: "Primary views" }).getByRole("button", { name, exact: true });
+
+  // Default loads cleanly in Bangla first, on the overview
+  await expect(nav("সংক্ষেপ")).toBeVisible();
+  await expect(nav("সংক্ষেপ")).toHaveAttribute("aria-current", "page");
+
+  // Toggle বাং -> EN -> বাং
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
+  await expect(nav("Workspace")).toBeVisible();
+  await expect(nav("Risk Study")).toBeVisible();
+  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "বাং", exact: true }).click();
+
+  // Run guided Scenario A from the Overview hero, then read its settlement mode on the safety page
+  await page.getByRole("button", { name: /লাইভ\s*ওয়ার্কস্পেস\s*খুলুন/ }).click();
+  await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible({ timeout: 20_000 });
+});
+
+test("A shop's over-limit request is blocked honestly and appealed in Bangla", async ({ page, baseURL }) => {
+  // 1. Mock the shop's execute honestly in OFFLINE_SIMULATION mode; the quote holds it (no hold-to-sign)
   await page.route("**/api/kendra/execute", async (route) => {
     const body = route.request().postDataJSON() as { scenario?: string };
     if (body?.scenario === "CUSTOM_LIVE") {
@@ -82,26 +103,10 @@ test("Bilingual toggle, custom Bangla request, honest offline mode, and shopkeep
     });
   });
 
-  await page.goto("/");
-  const nav = (name: string) => page.getByRole("navigation", { name: "Primary views" }).getByRole("button", { name, exact: true });
-
-  // Default loads cleanly in Bangla first, on the overview
-  await expect(nav("সংক্ষেপ")).toBeVisible();
-  await expect(nav("সংক্ষেপ")).toHaveAttribute("aria-current", "page");
-
-  // Toggle বাং -> EN -> বাং
-  await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "EN", exact: true }).click();
-  await expect(nav("Workspace")).toBeVisible();
-  await expect(nav("Risk Study")).toBeVisible();
+  await openShopRequest(page, baseURL!, { status: "BLOCKED_ADVERSARIAL" });
+  await submitShopRequest(page);
+  await showPage(page, "Safety & payment");
   await page.getByRole("group", { name: "Interface language" }).getByRole("button", { name: "বাং", exact: true }).click();
-  await nav("ওয়ার্কস্পেস").click();
-
-  // Run guided Scenario A, then read its settlement mode on the safety page
-  await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();
-  await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible({ timeout: 20_000 });
-
-  // Over-Limit custom Bangla preset (request page) -> blocked cleanly; appeal on the safety page
-  await page.getByRole("button", { name: "সীমার বেশি ৳২.৫ লাখ" }).click();
   await expect(page.getByText("Offline Simulation (SIM-INTERCEPT-E2E99)")).toBeVisible({ timeout: 20_000 });
   await page.getByLabel("Appeal explanation in Bangla or English").fill("ঈদের অগ্রিম চালান ও দৈনিক খাতা আছে");
   await page.getByRole("button", { name: /প্রতিবেশীদের পুনঃবিবেচনার জন্য পাঠান/ }).click();

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
 import { fakeSignIn, showPage } from "./nav";
-import { mockShopApis, saveSalesHistory, uploadInvoice } from "./shop";
+import { fillRequest, mockShopApis, saveSalesHistory, uploadInvoice } from "./shop";
 import { holdToSign } from "./consent";
 
 const CANONICAL = JSON.parse(
@@ -42,14 +42,18 @@ test("signed in: each journey step is its own page; history and notifications re
   // The shop's own request: sales history, invoice, quote, hold to sign.
   await showPage(page, "Request money");
   await saveSalesHistory(page);
+  await fillRequest(page);
   await uploadInvoice(page);
-  await page.getByRole("button", { name: "Get my quote" }).click();
+  await page.getByRole("button", { name: "Instant AI quote" }).click();
   await holdToSign(page);
+  await showPage(page, "Repayment");
   await expect(page.getByTestId("active-facility")).toHaveText(CANONICAL.facility_id);
+  await showPage(page, "Request money");
   // The request page holds only the request; the receipt lives on Safety & payment.
   await expect(page.getByRole("tab", { name: /Bidding log/i })).toHaveCount(0);
+  // A signed-in shop's Peer backing is its neighbour bidding room (ADR-0008), not the AI seats.
   await showPage(page, "Peer backing");
-  await expect(page.getByRole("tab", { name: /Bidding log/i })).toBeVisible();
+  await expect(page.getByTestId("bidding-room")).toBeVisible();
   await expect(page.getByTestId("capital-stack-card")).toHaveCount(0);
   await showPage(page, "Safety & payment");
   await expect(page.getByTestId("capital-stack-card")).toBeVisible();
@@ -79,7 +83,7 @@ test("signed out: Overview, Workspace and Risk Study, as before sign-in", async 
   await page.getByRole("button", { name: /Open Live Workspace/ }).click();
   await expect(nav.getByRole("button", { name: "Workspace", exact: true })).toHaveAttribute("aria-current", "page");
   // The Workspace holds every step at once: the request, the bidding log and the receipt.
-  await expect(page.getByRole("button", { name: /01\s*Rice Restock/i })).toBeVisible();
+  await expect(page.getByTestId("signin-prompt")).toBeVisible();
   await expect(page.getByRole("tab", { name: /Bidding log/i })).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Receipt detail view" })).toBeVisible();
 });

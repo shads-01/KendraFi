@@ -176,6 +176,10 @@ export interface AgentMandate {
   max_alpha_bps: number;
   min_yield_apr_bps: number;
   max_cv: number;
+  /** The seat's smart-account wallet (EIP-55, as the backend checksums it); absent from older servers. */
+  account_address?: string;
+  /** The seat's own latest inflow volatility, compared against max_cv. */
+  observed_cv?: number;
 }
 
 /** Network parameters published by GET /api/kendra/state. */
@@ -195,7 +199,13 @@ export function parseNetworkState(data: unknown): NetworkState {
     const row = m as Record<string, unknown>;
     const a = num(row.max_alpha_bps), y = num(row.min_yield_apr_bps), cv = num(row.max_cv);
     if (typeof row.agent_id === "string" && a !== null && y !== null && cv !== null) {
-      mandates[row.agent_id] = { max_alpha_bps: a, min_yield_apr_bps: y, max_cv: cv };
+      mandates[row.agent_id] = {
+        max_alpha_bps: a,
+        min_yield_apr_bps: y,
+        max_cv: cv,
+        ...(typeof row.account_address === "string" ? { account_address: row.account_address } : {}),
+        ...(num(row.observed_cv) !== null ? { observed_cv: num(row.observed_cv)! } : {}),
+      };
     }
   }
   return { aprPct: num(macro.apr), mdrPct: num(macro.wholesaler_mdr_fee), mandates };

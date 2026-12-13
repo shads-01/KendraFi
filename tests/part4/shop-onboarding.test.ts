@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   callPythonBackend: vi.fn(),
   invoiceFindFirst: vi.fn(),
   historyFindFirst: vi.fn(),
+  documentFindMany: vi.fn(),
+  txUserFindFirst: vi.fn(),
+  txShopFindFirst: vi.fn(),
 }));
 
 vi.mock("@/lib/auth-context", async (orig) => {
@@ -29,17 +32,18 @@ vi.mock("@/lib/auth-context", async (orig) => {
 });
 vi.mock("@/lib/prisma", () => {
   const tx = {
-    user: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "user-1" }) },
+    user: { findFirst: mocks.txUserFindFirst, create: vi.fn().mockResolvedValue({ id: "user-1" }), update: vi.fn() },
     invite: { findFirst: vi.fn().mockResolvedValue(null), update: vi.fn() },
     organization: { create: vi.fn().mockResolvedValue({ id: "org-1" }) },
-    shopProfile: { create: mocks.profileCreate },
+    shopProfile: { create: mocks.profileCreate, findFirst: mocks.txShopFindFirst },
   };
   return {
     prisma: {
       invite: { findFirst: mocks.inviteFindFirst },
-      shopProfile: { findUnique: mocks.profileFindUnique },
+      shopProfile: { findUnique: mocks.profileFindUnique, create: mocks.profileCreate },
       invoiceDocument: { findFirst: mocks.invoiceFindFirst },
       shopSalesHistory: { findFirst: mocks.historyFindFirst },
+      requestDocument: { findMany: mocks.documentFindMany },
       $transaction: (fn: (t: typeof tx) => unknown) => fn(tx),
     },
   };
@@ -52,6 +56,7 @@ vi.mock("@/lib/zerotrust", () => ({
 import { POST as signup } from "@/app/api/auth/signup/route";
 import { POST as quote } from "@/app/api/kendra/quote/route";
 import { POST as execute } from "@/app/api/kendra/execute/route";
+import { POST as createShop } from "@/app/api/shop/profile/route";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
@@ -116,12 +121,77 @@ describe("shop onboarding validation", () => {
   });
 });
 
+function shopForm(overrides: Record<string, string> = {}) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries({ ...PROFILE, ...overrides })) form.set(k, v);
+  for (const [kind, bytes] of Object.entries({ TRADE_LICENCE: PDF, NID_FRONT: PNG, NID_BACK: PNG })) {
+    form.set(kind, new File([bytes], `${kind}.bin`));
+  }
+  return createShop(new NextRequest("http://localhost/api/shop/profile", { method: "POST", body: form }));
+}
+
+describe("POST /api/shop/profile (an existing account registers its shop)", () => {
+  const OWNER = { user: { id: "user-9", email: "a@b.c", name: null }, organization: { id: "org-9", name: "Old Org" }, role: "OWNER" };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getAuthContext.mockResolvedValue(OWNER);
+    mocks.profileFindUnique.mockResolvedValue(null);
+    mocks.profileCreate.mockResolvedValue({ id: "p-9" });
+  });
+
+  it("needs a signed-in owner whose organization has no shop yet", async () => {
+    mocks.getAuthContext.mockResolvedValue(null);
+    expect((await shopForm()).status).toBe(401);
+    mocks.getAuthContext.mockResolvedValue({ ...OWNER, role: "MEMBER" });
+    expect((await shopForm()).status).toBe(403);
+    mocks.getAuthContext.mockResolvedValue(OWNER);
+    mocks.profileFindUnique.mockResolvedValueOnce({ status: "APPROVED" });
+    expect((await shopForm()).status).toBe(409);
+    expect(mocks.profileCreate).not.toHaveBeenCalled();
+  });
+
+  it("validates like sign-up and refuses a registered NID", async () => {
+    const bad = await shopForm({ community: "" });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).fields).toMatchObject({ community: "invalid_community" });
+    mocks.profileFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "other" });
+    expect((await (await shopForm()).json()).fields).toEqual({ nidNumber: "nid_in_use" });
+    expect(mocks.profileCreate).not.toHaveBeenCalled();
+  });
+
+  it("creates the shop for the caller's own organization, with its documents", async () => {
+    const res = await shopForm({ organizationId: "someone-else", status: "REJECTED" });
+    expect(res.status).toBe(201);
+    const { data } = mocks.profileCreate.mock.calls[0][0];
+    expect(data).toMatchObject({ shopName: "Rahim Store", organizationId: "org-9", userId: "user-9", status: "APPROVED" });
+    expect(data.documents.create).toHaveLength(3);
+  });
+});
+
 describe("POST /api/auth/signup with a shop profile", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.inviteFindFirst.mockResolvedValue(null);
     mocks.profileFindUnique.mockResolvedValue(null);
     mocks.signUp.mockResolvedValue({ data: { user: { id: "auth-1" }, session: null }, error: null });
+    mocks.txUserFindFirst.mockResolvedValue(null);
+    mocks.txShopFindFirst.mockResolvedValue(null);
+  });
+
+  it("an already-registered email is refused, never silently dropping the shop", async () => {
+    // Supabase's stand-in user for a taken email carries a different id than the real account.
+    mocks.txUserFindFirst.mockResolvedValue({ id: "u-old", authUserId: "auth-real", organizationId: "org-old", role: "OWNER" });
+    const res = await signupForm();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("email_taken");
+    expect(mocks.profileCreate).not.toHaveBeenCalled();
+  });
+
+  it("a repeated sign-up of the same unconfirmed account still stores its shop", async () => {
+    mocks.txUserFindFirst.mockResolvedValue({ id: "u-old", authUserId: "auth-1", organizationId: "org-old", role: "OWNER" });
+    const res = await signupForm();
+    expect(res.status).toBe(200);
+    expect(mocks.profileCreate.mock.calls[0][0].data).toMatchObject({ organizationId: "org-old", userId: "u-old", status: "APPROVED" });
   });
 
   it("refuses an incomplete profile before any account is created", async () => {
@@ -142,7 +212,7 @@ describe("POST /api/auth/signup with a shop profile", () => {
   it("stores the profile pending review with all three documents", async () => {
     const res = await signupForm();
     expect(res.status).toBe(200);
-    expect((await res.json()).shop_status).toBe("PENDING_REVIEW");
+    expect((await res.json()).shop_status).toBe("APPROVED");
     const { data } = mocks.profileCreate.mock.calls[0][0];
     expect(data).toMatchObject({ shopName: "Rahim Store", community: "KARWAN_BAZAR", mfsNumber: "01712345678", organizationId: "org-1", userId: "user-1" });
     expect(data.documents.create.map((d: { kind: string; mimeType: string }) => `${d.kind}:${d.mimeType}`)).toEqual([
@@ -220,6 +290,28 @@ describe("POST /api/kendra/quote borrowing gate", () => {
     expect(res.status).toBe(409);
     expect((await res.json()).error).toBe("SALES_HISTORY_REQUIRED");
     expect(mocks.callPythonBackend).not.toHaveBeenCalled();
+  });
+
+  it("supporting documents must be the shop's own and are named in the screened request text", async () => {
+    const DOC = "9b1d2e3f-0000-4111-8222-333344445555";
+    mocks.profileFindUnique.mockResolvedValue(SHOP);
+    mocks.invoiceFindFirst.mockResolvedValue({ extraction: null });
+    mocks.historyFindFirst.mockResolvedValue({ cSubBdt: "1500.00", transfers: [] });
+    mocks.documentFindMany.mockResolvedValue([]); // another shop's id finds nothing here
+    const foreign = await askForShop({ document_ids: [DOC] });
+    expect(foreign.status).toBe(404);
+    expect((await foreign.json()).error).toBe("DOCUMENT_NOT_FOUND");
+    expect(mocks.documentFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: { in: [DOC] }, profileId: "p-1" },
+    }));
+    expect(mocks.callPythonBackend).not.toHaveBeenCalled();
+
+    mocks.documentFindMany.mockResolvedValue([{ fileName: "trade-licence.pdf" }]);
+    const res = await askForShop({ document_ids: [DOC], note: "Eid rice stock" });
+    expect(res.status).toBe(200);
+    const [, sent] = mocks.callPythonBackend.mock.calls[0];
+    expect(sent.custom_text).toContain("Owner request: Eid rice stock");
+    expect(sent.custom_text).toContain("Supporting documents: trade-licence.pdf.");
   });
 
   it("signed-out visitors keep the public sandbox demo", async () => {

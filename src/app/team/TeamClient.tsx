@@ -10,6 +10,17 @@ type Member = {
   createdAt: string;
 };
 
+type CommunityShop = {
+  id: string;
+  shopName: string;
+  ownerName: string;
+  shopAddress: string;
+  role: string;
+  isYou: boolean;
+};
+
+const COMMUNITY_NAMES: Record<string, string> = { KARWAN_BAZAR: "Karwan Bazar · কারওয়ান বাজার" };
+
 const ROLE_OPTIONS = ["ADMIN", "MEMBER", "VIEWER"] as const;
 const ROLE_BADGE: Record<string, string> = {
   OWNER: "bg-[var(--kf-act)] text-[var(--kf-on-accent)]",
@@ -32,6 +43,7 @@ export default function TeamClient({
   inviteToken: string | null;
 }) {
   const [members, setMembers] = useState<Member[]>([]);
+  const [community, setCommunity] = useState<{ id: string; shops: CommunityShop[] } | null>(null);
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<(typeof ROLE_OPTIONS)[number]>("MEMBER");
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +64,10 @@ export default function TeamClient({
 
   useEffect(() => {
     loadMembers();
+    fetch("/api/team/community")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => b && setCommunity({ id: b.community, shops: b.shops }))
+      .catch(() => undefined);
   }, [loadMembers]);
 
   async function send(
@@ -137,6 +153,45 @@ export default function TeamClient({
         </p>
       )}
 
+      {community && (
+        <section aria-labelledby="kf-community" className="space-y-2">
+          <h2 id="kf-community" className="text-sm font-extrabold text-[var(--kf-ink)]">
+            Community · কমিউনিটি: {COMMUNITY_NAMES[community.id] ?? community.id}{" "}
+            <span className="font-semibold text-[var(--kf-mute)]">· {community.shops.length} shops</span>
+          </h2>
+          <div className="rounded-2xl border border-[var(--kf-line)] bg-[var(--kf-surface)] shadow-sm overflow-x-auto">
+            <table className="w-full text-sm" data-testid="community-roster">
+              <thead>
+                <tr className="text-left text-xs font-bold text-[var(--kf-mute)] uppercase tracking-wide border-b border-[var(--kf-line)]">
+                  <th className="px-4 py-3">Shop · দোকান</th>
+                  <th className="px-4 py-3">Owner · মালিক</th>
+                  <th className="px-4 py-3">Address · ঠিকানা</th>
+                  <th className="px-4 py-3">Role</th>
+                </tr>
+              </thead>
+              <tbody>
+                {community.shops.map((s) => (
+                  <tr key={s.id} className="border-b border-[var(--kf-line)]/60 last:border-0">
+                    <td className="px-4 py-3 font-semibold text-[var(--kf-ink)]">
+                      {s.shopName}
+                      {s.isYou && <span className="ml-2 text-xs font-bold text-[var(--kf-good)]">You · আপনি</span>}
+                    </td>
+                    <td className="px-4 py-3 text-[var(--kf-ink)]">{s.ownerName}</td>
+                    <td className="px-4 py-3 text-[var(--kf-mute)]">{s.shopAddress}</td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-block text-xs font-bold rounded-full px-3 py-1 ${ROLE_BADGE[s.role] ?? ROLE_BADGE.VIEWER}`}>
+                        {s.role}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <h2 className="text-sm font-extrabold text-[var(--kf-ink)]">Your shop&apos;s team · আপনার দোকানের দল</h2>
       <section className="rounded-2xl border border-[var(--kf-line)] bg-[var(--kf-surface)] shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead>

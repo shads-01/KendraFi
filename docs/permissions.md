@@ -22,6 +22,17 @@ truth; the frontend only hides controls cosmetically.**
 | member:remove | yes | yes* | no | no |
 | org:transfer_ownership | yes | no | no | no |
 | org:leave | yes | yes | yes | yes |
+| guarantee:read | yes | yes | yes | yes |
+| guarantee:request | yes | yes | no | no |
+| guarantee:respond | yes | yes | no | no |
+| negotiation:read | yes | yes | yes | yes |
+| loan:request | yes | yes | no | no |
+| bid:read | yes | yes | yes | yes |
+| bid:place | yes | yes | no | no |
+| loan:disburse | yes | yes | no | no |
+| loan:repay | yes | yes | no | no |
+| wallet:read | yes | yes | yes | yes |
+| wallet:move | yes | yes | no | no |
 
 \* ADMIN may change/remove **MEMBER and VIEWER rows only**. OWNER and ADMIN
 targets are denied (ADMIN-on-ADMIN included — only OWNER outranks ADMIN, and

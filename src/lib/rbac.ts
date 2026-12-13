@@ -19,6 +19,17 @@ export const ACTIONS = [
   "member:remove",
   "org:transfer_ownership",
   "org:leave",
+  "guarantee:read",
+  "guarantee:request",
+  "guarantee:respond",
+  "negotiation:read",
+  "loan:request",
+  "bid:read",
+  "bid:place",
+  "loan:disburse",
+  "loan:repay",
+  "wallet:read",
+  "wallet:move",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -41,6 +52,17 @@ export const PERMISSIONS_MATRIX: Record<Action, readonly Role[]> = {
   "member:remove": ["OWNER", "ADMIN"],
   "org:transfer_ownership": ["OWNER"],
   "org:leave": ROLES,
+  "guarantee:read": ROLES,
+  "guarantee:request": ["OWNER", "ADMIN"],
+  "guarantee:respond": ["OWNER", "ADMIN"],
+  "negotiation:read": ROLES,
+  "loan:request": ["OWNER", "ADMIN"],
+  "bid:read": ROLES,
+  "bid:place": ["OWNER", "ADMIN"],
+  "loan:disburse": ["OWNER", "ADMIN"],
+  "loan:repay": ["OWNER", "ADMIN"],
+  "wallet:read": ROLES,
+  "wallet:move": ["OWNER", "ADMIN"],
 };
 
 export type ActionResource = { targetRole?: string };

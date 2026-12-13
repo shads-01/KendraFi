@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { CommandCenterScreen } from "@/components/CommandCenterScreen";
 import { Icon, type IconName } from "@/components/Icons";
 import { HistoryScreen } from "@/components/HistoryScreen";
+import { GuaranteesScreen } from "@/components/GuaranteesScreen";
+import { BiddingHistoryScreen } from "@/components/BiddingHistoryScreen";
 import { OverviewScreen } from "@/components/OverviewScreen";
 import { BacktestScreen } from "@/components/BacktestScreen";
 import { AccountMenu, NotificationBell, type AppNotification } from "@/components/AccountMenu";
@@ -25,10 +27,8 @@ import {
 } from "@/lib/execution-result";
 import {
   intentFields,
-  parseEnvironment,
   parseNetworkState,
   parseQuote,
-  type EnvironmentInfo,
   type SignedQuote,
   type NetworkState,
 } from "@/lib/receipt-view";
@@ -46,8 +46,10 @@ const VIEW_INDEX: Record<ViewId, number> = {
   backing: 2,
   safety: 3,
   repayment: 4,
-  history: 5,
-  risk: 6,
+  guarantees: 5,
+  bids: 6,
+  history: 7,
+  risk: 8,
 };
 
 type NavPage = { id: ViewId; icon: IconName; en: string; bn: string };
@@ -66,6 +68,8 @@ const PAGES: NavPage[] = [
   { id: "backing", icon: "users", en: "Peer backing", bn: "জামিন" },
   { id: "safety", icon: "shield", en: "Safety & payment", bn: "নিরাপত্তা ও পেমেন্ট" },
   { id: "repayment", icon: "calendar", en: "Repayment", bn: "কিস্তি" },
+  { id: "guarantees", icon: "rings", en: "Guarantees", bn: "জামিনের অনুরোধ" },
+  { id: "bids", icon: "receipt", en: "Bidding history", bn: "দর কষাকষি" },
   { id: "history", icon: "ledger", en: "History", bn: "ইতিহাস" },
 ];
 const HISTORY_KEY = "kendrafi:facility-history";
@@ -109,6 +113,11 @@ const fromLedger = (facilityId: string, ledger: FacilityLedger): LiveChainReceip
 export default function HomePage() {
   const [view, setView] = useState<ViewId>("dashboard");
   const [signedIn, setSignedIn] = useState(false);
+  // Guarantee requests waiting for this shop's answer; re-read on every page change so the nav count stays current.
+  const [guaranteesWaiting, setGuaranteesWaiting] = useState(0);
+  // ADR-0008: the neighbour-bid request open on Peer backing, and how many need this shop's bid or signature.
+  const [activeLoanRequestId, setActiveLoanRequestId] = useState<string | null>(null);
+  const [biddingWaiting, setBiddingWaiting] = useState(0);
   // Signed out, every journey step lives on the one Workspace page.
   const stepView = (v: ViewId): ViewId => (!signedIn && isWorkspacePage(v) ? "workspace" : v);
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
@@ -126,10 +135,9 @@ export default function HomePage() {
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
   const [shopStatus, setShopStatus] = useState<string | null>(null);
-  const [ownShop, setOwnShop] = useState<{ shopName: string; community: string } | null>(null);
+  const [ownShop, setOwnShop] = useState<{ shopName: string; community: string; shopAddress: string } | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
-  const [environment, setEnvironment] = useState<EnvironmentInfo>(() => parseEnvironment(null));
   const [pendingQuote, setPendingQuote] = useState<{ input: CustomLoanPayload; signed: SignedQuote } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
@@ -145,12 +153,6 @@ export default function HomePage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) setNetwork(parseNetworkState(data));
-      })
-      .catch(() => undefined);
-    void fetch("/api/kendra/environment")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data) setEnvironment(parseEnvironment(data));
       })
       .catch(() => undefined);
     return () => {
@@ -277,13 +279,38 @@ export default function HomePage() {
           .then((body) => {
             const status = body?.shop?.status ?? null;
             setShopStatus(status);
-            if (body?.shop?.shopName) setOwnShop({ shopName: body.shop.shopName, community: body.shop.community });
+            if (body?.shop?.shopName) setOwnShop({ shopName: body.shop.shopName, community: body.shop.community, shopAddress: body.shop.shopAddress ?? "" });
             if (status === "PENDING_REVIEW") pushNotification("Your shop documents are under review · দোকান যাচাই চলছে");
             if (status === "REJECTED") pushNotification("Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি");
           })
           .catch(() => setShopStatus(null));
       });
   }, []);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let cancelled = false;
+    fetch("/api/guarantees", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b: { received?: { status: string }[] } | null) => {
+        if (!cancelled) setGuaranteesWaiting(b?.received?.filter((g) => g.status === "PENDING").length ?? 0);
+      })
+      .catch(() => undefined);
+    // Requests where this shop's bid or signature is needed (also re-read every minute while bidding runs).
+    const readBidding = () =>
+      fetch("/api/loan-requests", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b: { requests?: { needsMyBid: boolean; needsMyConsent: boolean }[] } | null) => {
+          if (!cancelled) setBiddingWaiting(b?.requests?.filter((x) => x.needsMyBid || x.needsMyConsent).length ?? 0);
+        })
+        .catch(() => undefined);
+    void readBidding();
+    const timer = window.setInterval(readBidding, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [signedIn, view]);
 
   const persistFacility = (receipt: LiveChainReceipt, isCustom: boolean) => {
     if (!receipt.facilityId) return;
@@ -416,7 +443,8 @@ export default function HomePage() {
         body: JSON.stringify(
           input.invoiceId
             ? { invoice_id: input.invoiceId, supplier_id: input.supplierId, amount_bdt: input.amountBdt,
-                tenor_days: input.tenorDays, ...(input.note ? { note: input.note } : {}) }
+                tenor_days: input.tenorDays, ...(input.note ? { note: input.note } : {}),
+                ...(input.documentIds?.length ? { document_ids: input.documentIds } : {}) }
             : { custom_text: input.customText, borrower_agent_id: input.borrowerAgentId },
         ),
       });
@@ -446,7 +474,9 @@ export default function HomePage() {
               ? "Add your sales history first · আগে বিক্রির হিসাব দিন"
               : err === "INVOICE_NOT_FOUND"
                 ? "Upload the invoice again · রসিদ আবার দিন"
-                : `Quote failed: ${typeof err === "string" ? err : "no response"}`,
+                : err === "DOCUMENT_NOT_FOUND"
+                  ? "Upload your documents again · ডকুমেন্ট আবার দিন"
+                  : `Quote failed: ${typeof err === "string" ? err : "no response"}`,
       );
       return;
     }
@@ -856,6 +886,16 @@ export default function HomePage() {
               >
                 <Icon name={p.icon} size={16} />
                 <span>{lang === "bn" ? p.bn : p.en}</span>
+                {p.id === "backing" && biddingWaiting > 0 && (
+                  <span className="kf-nav-count kf-tabular" aria-label={`${biddingWaiting} need your bid or signature`}>
+                    {biddingWaiting}
+                  </span>
+                )}
+                {p.id === "guarantees" && guaranteesWaiting > 0 && (
+                  <span className="kf-nav-count kf-tabular" aria-label={`${guaranteesWaiting} waiting for your answer`}>
+                    {guaranteesWaiting}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -913,17 +953,64 @@ export default function HomePage() {
       {/* Active View with Directional Slide & Fade */}
       <div key={view} className={`kf-view-container kf-view-slide-${navDirection}`}>
         {view === "dashboard" && (
-          <OverviewScreen onNavigate={handleNavigate} onLaunchScenario={runChoreographedScenario} lang={lang} />
+          <OverviewScreen
+            onNavigate={handleNavigate}
+            onLaunchScenario={runChoreographedScenario}
+            lang={lang}
+            signedIn={!!ownShop}
+            onOpenLoan={(id, page) => {
+              setActiveLoanRequestId(id);
+              handleNavigate(page);
+            }}
+          />
         )}
 
         {view === "risk" && <BacktestScreen onNavigate={handleNavigate} lang={lang} />}
 
-        {view === "history" && <HistoryScreen lang={lang} />}
+        {view === "history" && (
+          <HistoryScreen
+            lang={lang}
+            onOpenLoan={(id, page) => {
+              setActiveLoanRequestId(id);
+              handleNavigate(page);
+            }}
+          />
+        )}
+        {view === "guarantees" && (
+          <GuaranteesScreen
+            lang={lang}
+            onRequestMoney={() => handleNavigate("request")}
+            onOpenBidding={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("backing");
+            }}
+          />
+        )}
+        {view === "bids" && (
+          <BiddingHistoryScreen
+            lang={lang}
+            onRequestMoney={() => handleNavigate("request")}
+            onOpenBidding={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("backing");
+            }}
+            onOpenSettlement={(id, page) => {
+              setActiveLoanRequestId(id);
+              handleNavigate(page);
+            }}
+          />
+        )}
 
         {isWorkspacePage(view) && (
           <CommandCenterScreen
             page={view}
             onNavigatePage={handleNavigate}
+            activeLoanRequestId={activeLoanRequestId}
+            onSelectLoanRequest={setActiveLoanRequestId}
+            onLoanRequestCreated={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("backing");
+            }}
             scenario={scenario}
             lang={lang}
             executionStep={executionStep}
@@ -934,12 +1021,11 @@ export default function HomePage() {
             customReceipt={customReceipt}
             isCustomActive={ownShop ? true : isCustomActive}
             ownShop={ownShop}
+            signedIn={signedIn}
             appealsByFacility={appealsByFacility}
             network={network}
-            environment={environment}
             shopStatus={shopStatus}
             onFacilityAction={handleFacilityAction}
-            onSelectScenario={runChoreographedScenario}
             onReplayScenario={() => runChoreographedScenario(scenario)}
             onRunCustomRequest={requestQuote}
             pendingQuote={pendingQuote?.signed ?? null}

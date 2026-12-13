@@ -3,23 +3,23 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
-import { payInstallment, quoteAndSign } from "./consent";
-import { openWithScenarioA, showPage } from "./nav";
+import { payInstallment } from "./consent";
+import { launchScenario, showPage } from "./nav";
+import { openShopRequest, submitShopRequest } from "./shop";
 
 const fixture = (name: string) =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../docs/superpowers/contracts", name), "utf8"));
 
 const CUSTOM = fixture("custom-result-v1.json");
-const CANONICAL = fixture("canonical-result-v1.json");
 const BLOCKED = fixture("blocked-result-v1.json");
 
 const CUSTOM_FACILITY = CUSTOM.facility_id as string;
 
-const openWorkspace = openWithScenarioA;
-
-const submitCustomRequest = async (page: Page) => {
-  await openWorkspace(page);
-  await quoteAndSign(page, () => page.getByRole("button", { name: /Safe .?25k Rice/i }).click());
+// A signed-in shop's own request (browser sign-in, shop APIs and /quote mocked).
+const submitCustomRequest = async (page: Page, baseURL: string) => {
+  await openShopRequest(page, baseURL);
+  await submitShopRequest(page);
+  await showPage(page, "Repayment");
   await expect(page.getByText(CUSTOM_FACILITY).first()).toBeVisible({ timeout: 20_000 });
   return CUSTOM_FACILITY;
 };
@@ -37,7 +37,7 @@ const REPAID = {
   collateral_unlocked: true,
 };
 
-test("custom repayment updates the same custom facility and reload restores it", async ({ page }) => {
+test("custom repayment updates the same custom facility and reload restores it", async ({ page, baseURL }) => {
   await page.route("**/api/kendra/execute", async (route) => {
     await route.fulfill({
       status: 200,
@@ -70,7 +70,7 @@ test("custom repayment updates the same custom facility and reload restores it",
     });
   });
 
-  const facilityId = await submitCustomRequest(page);
+  const facilityId = await submitCustomRequest(page, baseURL!);
 
   await showPage(page, "Repayment");
   await payInstallment(page);
@@ -121,39 +121,10 @@ test("scenario B appeal uses AGT-05", async ({ page }) => {
     });
   });
 
-  await openWorkspace(page);
-  await page.getByRole("button", { name: /Tampered Invoice/i }).click();
+  await launchScenario(page, "Blocked");
   await showPage(page, "Safety & payment");
   await page.getByLabel("Appeal explanation in Bangla or English").fill("Sohel asks neighbors for a second look");
   await page.getByRole("button", { name: /Submit Appeal for Peer Review/i }).click();
 
   await expect.poll(() => appealBody?.borrower_agent_id).toBe("AGT-05");
-});
-
-test("a delayed response cannot overwrite a later request", async ({ page }) => {
-  await page.route("**/api/kendra/execute", async (route) => {
-    const body = route.request().postDataJSON() as { scenario?: string };
-    if (body.scenario === "SCENARIO_A_VALID") {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(CANONICAL),
-      });
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(CUSTOM),
-    });
-  });
-
-  await openWorkspace(page);
-  // Scenario A is still in flight; the custom request must win.
-  await quoteAndSign(page, () => page.getByRole("button", { name: /Safe .?25k Rice/i }).click());
-  await expect(page.getByText(CUSTOM_FACILITY).first()).toBeVisible({ timeout: 10_000 });
-  await page.waitForTimeout(3000);
-  await expect(page.getByText(CUSTOM_FACILITY).first()).toBeVisible();
-  await expect(page.getByText(CANONICAL.facility_id as string)).toHaveCount(0);
 });

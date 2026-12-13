@@ -12,12 +12,62 @@ import { Icon } from "./Icons";
 import { SigningMark } from "./SigningMark";
 import { StackedBarChart, type BarRow, type LegendItem } from "./StackedBarChart";
 import { pct, taka, times } from "@/lib/format";
+import { STATUS_LABEL, useLoanRequests, type LoanRequestView } from "./PeerBiddingRoom";
 
 interface OverviewScreenProps {
   onNavigate: (view: ViewId) => void;
   onLaunchScenario: (scenario: ScenarioId) => void;
   lang?: UiLang;
+  /** Signed in with a shop: the hero shows the shop's own neighbour loans instead of the demo. */
+  signedIn?: boolean;
+  onOpenLoan?: (loanRequestId: string, view: "backing" | "safety" | "repayment" | "history") => void;
 }
+
+// ---------------------------------------------------------------- live hero (the shop's own neighbour loans)
+
+const LIVE = new Set(["INVITING", "BIDDING", "LOCKED", "AGREED", "DISBURSED"]);
+// good and gold are both warm in the dark theme, so they never sit next to each other.
+const SEGMENT_COLORS = ["var(--kf-good)", "var(--kf-peer)", "var(--kf-accent)", "var(--kf-gold)"];
+const PAID_OUT = new Set(["DISBURSED", "REPAID", "DEFAULTED"]);
+
+/** The loans worth showing first: the shop's own live loan, then loans it backs, newest first (the list is newest first). */
+function featured(requests: LoanRequestView[]) {
+  const rank = (r: LoanRequestView) => (r.role === "BORROWER" ? 0 : 2) + (LIVE.has(r.status) ? 0 : 1);
+  return requests.filter((r) => r.role !== "INVITED").map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r).slice(0, 3);
+}
+
+/** Display model for one loan. No maths: shares, amounts and fees are the clearing engine's stored values. */
+function liveModel(r: LoanRequestView, lang: UiLang) {
+  const bn = lang === "bn";
+  const t = (en: string, bnText: string) => (bn ? bnText : en);
+  const accepted = r.clearing?.bids.filter((b) => b.accepted) ?? [];
+  const nameOf = (id: string) => r.members.find((m) => m.shopId === id)?.shopName ?? id.slice(0, 6);
+  const locked = accepted.length > 0;
+  // Before the clearing: each joined member's latest bid, shown as provisional.
+  const segments = locked
+    ? accepted.map((b) => ({ id: b.guarantor_id, name: nameOf(b.guarantor_id), bps: b.accepted_share_bps, bdt: b.amount_bdt as number | null, rateBps: b.rate_bps }))
+    : r.members.filter((m) => m.latestBid).map((m) => ({ id: m.shopId, name: m.shopName, bps: m.latestBid!.shareBps, bdt: null, rateBps: m.latestBid!.rateBps }));
+  const joined = r.members.filter((m) => m.inviteStatus === "ACCEPTED").length;
+  const parties = locked ? accepted.length + 1 : joined + 1;
+  const signed = r.status === "LOCKED" ? r.consents.length : ["AGREED", ...PAID_OUT].includes(r.status) ? parties : 0;
+  const status = STATUS_LABEL[r.status];
+  const tone = status.tone === "danger" ? "bad" : status.tone === "valid" ? "good" : "peer";
+  const rateBps = r.clearedRateBps ?? r.totalRateBps;
+  const cta: { en: string; bn: string; view: "backing" | "safety" | "repayment" | "history" } =
+    r.status === "AGREED" ? { en: r.role === "BORROWER" ? "Release payout to supplier" : "See the safety checks", bn: r.role === "BORROWER" ? "পাইকারকে পরিশোধ ছাড় দিন" : "নিরাপত্তা যাচাই দেখুন", view: "safety" }
+    : r.status === "DISBURSED" ? { en: r.role === "BORROWER" ? "Pay the next instalment" : "Follow the repayments", bn: r.role === "BORROWER" ? "পরের কিস্তি দিন" : "কিস্তি দেখুন", view: "repayment" }
+    : r.status === "REPAID" || r.status === "DEFAULTED" ? { en: "See it in History", bn: "ইতিহাসে দেখুন", view: "history" }
+    : r.needsMyConsent ? { en: "Sign the terms", bn: "শর্তে সই করুন", view: "backing" }
+    : r.needsMyBid ? { en: "Place your bid", bn: "আপনার দর দিন", view: "backing" }
+    : r.status === "NO_DEAL" || r.status === "EXPIRED" ? { en: "Ask your neighbours again", bn: "আবার প্রতিবেশীদের কাছে চান", view: "backing" }
+    : { en: "Open the bidding room", bn: "দরের ঘর খুলুন", view: "backing" };
+  return {
+    r, accepted, segments, locked, parties, signed, joined, status, tone, rateBps, cta,
+    who: r.role === "BORROWER" ? t("Your loan", "আপনার ঋণ") : t(`You back ${r.borrower.shopName}`, `আপনি ${r.borrower.shopName}-এর জামিনদার`),
+  };
+}
+
+export type LiveHero = ReturnType<typeof liveModel>;
 
 const SHOP_SPRITE_BY_AGENT: Record<string, string> = {
   "AGT-01": "shop-rice",
@@ -48,12 +98,19 @@ export function OverviewScreen({
   onNavigate,
   onLaunchScenario,
   lang = "en",
+  signedIn = false,
+  onOpenLoan,
 }: OverviewScreenProps) {
   const isBn = lang === "bn";
   const [heroScenario, setHeroScenario] = useState<ScenarioId>("valid");
   const [journeyTab, setJourneyTab] = useState<"journey" | "trust">("journey");
   const preview = SCENARIOS[heroScenario];
-  const targetPrincipal = preview.merchant.invoice.principalBdt;
+  const { list } = useLoanRequests(15_000, signedIn);
+  const loans = signedIn && list ? featured(list.requests) : [];
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const picked = loans.find((r) => r.id === pickedId) ?? loans[0];
+  const live = picked ? liveModel(picked, lang) : null;
+  const targetPrincipal = live ? live.r.amountBdt : preview.merchant.invoice.principalBdt;
   const [displayPrincipal, setDisplayPrincipal] = useState<number>(targetPrincipal);
 
   useEffect(() => {
@@ -212,8 +269,24 @@ export function OverviewScreen({
               <Icon name="arrowRight" size={14} />
             </button>
 
-            <h1 className={`kf-hero-title kf-display ${isBn ? "is-bn" : ""}`} lang={lang}>
-              {isBn ? (
+            <h1 className={`kf-hero-title kf-display ${isBn ? "is-bn" : ""}`} lang={lang} data-testid={live ? "hero-live-title" : undefined}>
+              {live ? (
+                // The neighbour rate is flat for the whole loan term (rate table v1.2), never an APR.
+                isBn ? (
+                  <>
+                    {live.r.role === "BORROWER" ? "আপনার" : `${live.r.borrower.shopName}-এর`} {taka(live.r.amountBdt, lang)} ঋণ{" "}
+                    <span className="kf-hero-rate kf-tabular">{live.r.clearedRateBps === null ? "সর্বোচ্চ " : ""}{pct(live.rateBps / 100, lang)}</span> খরচে {live.r.tenorDays} দিনের জন্য,{" "}
+                    <span className="kf-hero-phrase">{live.locked ? live.accepted.length : live.joined}টি প্রতিবেশী দোকানের জামিনে।</span>
+                  </>
+                ) : (
+                  <>
+                    {live.r.role === "BORROWER" ? "Your" : `${live.r.borrower.shopName}'s`} {taka(live.r.amountBdt, lang)} stock loan{" "}
+                    {live.r.clearedRateBps === null ? "at up to " : "at "}
+                    <span className="kf-hero-rate kf-tabular">{pct(live.rateBps / 100, lang)}</span> for {live.r.tenorDays} days,{" "}
+                    backed by <span className="kf-hero-phrase">{live.locked ? live.accepted.length : live.joined} neighboring shops.</span>
+                  </>
+                )
+              ) : isBn ? (
                 <>
                   মাত্র <span className="kf-hero-rate kf-tabular">১২.৫০% সুদে</span> মালামাল কিনুন,{" "}
                   <span className="kf-hero-phrase">পাশের দোকানিদের জামিনে।</span>
@@ -236,10 +309,12 @@ export function OverviewScreen({
               <button
                 type="button"
                 className="kf-btn kf-btn--brand kf-btn--go kf-btn--shine kf-btn--ripple"
-                onClick={() => onLaunchScenario(heroScenario)}
+                onClick={() => (live ? onOpenLoan?.(live.r.id, "backing") : onLaunchScenario(heroScenario))}
               >
                 <span>
-                  {isBn ? (
+                  {live ? (
+                    isBn ? <>আমার <em className="kf-btn-word">ঋণ</em> খুলুন</> : <>Open <em className="kf-btn-word">my loan</em></>
+                  ) : isBn ? (
                     <>
                       লাইভ <em className="kf-btn-word">ওয়ার্কস্পেস</em> খুলুন
                     </>
@@ -275,26 +350,39 @@ export function OverviewScreen({
             <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-4 py-3">
               <SigningMark
                 variant="tip"
-                signed={heroSignedCount}
+                signed={live ? live.signed : heroSignedCount}
+                total={live ? live.parties : 5}
                 size={156}
-                label={`${heroSignedCount} of 5 peer thumbprints inked`}
+                label={live ? `${live.signed} of ${live.parties} signed` : `${heroSignedCount} of 5 peer thumbprints inked`}
               />
-              <div className="min-w-0">
+              <div className="min-w-0" data-testid={live ? "hero-live-signatures" : undefined}>
                 <div className="text-[13px] font-bold text-[var(--kf-ink)]">
-                  {isBn
-                    ? `টিপসই ও জামিন স্বাক্ষর (${heroSignedCount}/৫)`
-                    : `Tipsahi Quorum Proof (${heroSignedCount} of 5 signed)`}
+                  {live
+                    ? isBn ? `টিপসই ও জামিন স্বাক্ষর (${live.signed}/${live.parties})` : `Tipsahi proof (${live.signed} of ${live.parties} signed)`
+                    : isBn
+                      ? `টিপসই ও জামিন স্বাক্ষর (${heroSignedCount}/৫)`
+                      : `Tipsahi Quorum Proof (${heroSignedCount} of 5 signed)`}
                 </div>
                 <div className="text-[13px] text-[var(--kf-mute)]">
-                  {isBn
-                    ? "প্রতিবেশী দোকানদারের অনুমোদনে কাগজের রসিদ-নির্ভর ক্রেডিট"
-                    : "Shop-backed commitment before direct supplier payment"}
+                  {live
+                    ? live.r.status === "LOCKED" && live.r.waitingConsents.length
+                      ? isBn ? `সইয়ের অপেক্ষা: ${live.r.waitingConsents.join(", ")}` : `Waiting for: ${live.r.waitingConsents.join(", ")}`
+                      : live.signed === live.parties && live.signed > 0
+                        ? isBn ? "সবাই একই শর্তে সই করেছেন" : "Everyone signed the same terms"
+                        : isBn ? "দর শেষ হলে সবাই চূড়ান্ত শর্তে সই করবেন" : "Everyone signs the final terms once bidding locks"
+                    : isBn
+                      ? "প্রতিবেশী দোকানদারের অনুমোদনে কাগজের রসিদ-নির্ভর ক্রেডিট"
+                      : "Shop-backed commitment before direct supplier payment"}
                 </div>
               </div>
             </div>
           </div>
 
           {/* Stacked-Paper Hero Loan Ticket with High-Contrast Deep Vault Header */}
+          {live ? (
+            <LiveTicket live={live} loans={loans} lang={lang} amount={displayPrincipal}
+              onPick={setPickedId} onOpen={(view) => onOpenLoan?.(live.r.id, view)} />
+          ) : (
           <aside className="kf-ledger-ticket" aria-label="Interactive facility preview">
             <article className="kf-loan kf-m-lift">
               <div className="kf-loan__vault">
@@ -339,7 +427,8 @@ export function OverviewScreen({
                 </div>
 
                 <div className="text-[13px] font-medium opacity-80 kf-num">
-                  {isBn ? "উদাহরণ · ডেমো তথ্য" : "Example · demo data"} · Loan #2026-001 · {preview.merchant.name} (
+                  {isBn ? "উদাহরণ · ডেমো তথ্য" : "Example · demo data"}
+                  {signedIn && list && (isBn ? " · আপনার প্রথম অনুরোধ এখানে দেখাবে" : " · your first request will show here")} · Loan #2026-001 · {preview.merchant.name} (
                   <span className="kf-bn">{preview.merchant.nameBn}</span>) →{" "}
                   {preview.merchant.invoice.supplier.split(" (")[0]}
                 </div>
@@ -443,6 +532,7 @@ export function OverviewScreen({
               </div>
             </article>
           </aside>
+          )}
         </div>
       </section>
 
@@ -862,5 +952,128 @@ export function OverviewScreen({
         </article>
       </section>
     </main>
+  );
+}
+
+// ---------------------------------------------------------------- the live ticket
+
+function LiveTicket({ live, loans, lang, amount, onPick, onOpen }: {
+  live: LiveHero;
+  loans: LoanRequestView[];
+  lang: UiLang;
+  amount: number;
+  onPick: (id: string) => void;
+  onOpen: (view: "backing" | "safety" | "repayment" | "history") => void;
+}) {
+  const bn = lang === "bn";
+  const t = (en: string, bnText: string) => (bn ? bnText : en);
+  const r = live.r;
+  const legend: LegendItem[] = live.segments.map((g, i) => ({ label: `${g.name} ${pct(g.bps / 100, lang, 0)}`, color: SEGMENT_COLORS[i % SEGMENT_COLORS.length] }));
+  const covered = live.locked ? r.clearing!.covered_bps : null;
+  const rows: BarRow[] = live.segments.length
+    ? [{
+        id: "live-backers",
+        label: live.locked ? t("Backers", "জামিনদার") : t("Bids", "দর"),
+        totalValueFormatted: covered === null ? t("so far", "এ পর্যন্ত") : pct(covered / 100, lang, 0),
+        segments: live.segments.map((g, i) => ({
+          id: g.id,
+          label: g.name,
+          sharePct: g.bps / 100,
+          formattedValue: `${g.bdt === null ? "" : `${taka(g.bdt, lang, 2)} · `}${pct(g.bps / 100, lang)} @ ${pct(g.rateBps / 100, lang)}`,
+          color: SEGMENT_COLORS[i % SEGMENT_COLORS.length],
+          pattern: live.locked ? ("solid" as const) : ("hatch" as const),
+          hatchColor: SEGMENT_COLORS[i % SEGMENT_COLORS.length],
+          description: live.locked
+            ? t(`Chosen by the clearing: ${pct(g.bps / 100, lang)} of the loan at ${pct(g.rateBps / 100, lang)}.`, `ক্লিয়ারিংয়ে বাছাই: ঋণের ${pct(g.bps / 100, lang)}, ${pct(g.rateBps / 100, lang)} রেটে।`)
+            : t("Latest bid; the clearing decides at the round's end.", "সর্বশেষ দর; রাউন্ড শেষে ক্লিয়ারিং ঠিক করবে।"),
+        })),
+      }]
+    : [{
+        id: "live-empty", label: t("Backers", "জামিনদার"), totalValueFormatted: "0%",
+        segments: [{ id: "none", label: t("No bids yet", "এখনো দর নেই"), sharePct: 100, formattedValue: t("Waiting for bids", "দরের অপেক্ষা"),
+          color: "var(--kf-line)", pattern: "hatch" as const, hatchColor: "var(--kf-mute)", description: t("Neighbours bid once they accept the invite.", "আমন্ত্রণ গ্রহণের পর প্রতিবেশীরা দর দেবেন।") }],
+      }];
+  const paidOut = PAID_OUT.has(r.status);
+
+  return (
+    <aside className="kf-ledger-ticket" aria-label={t("Your neighbour loan", "আপনার প্রতিবেশী ঋণ")} data-testid="hero-live-ticket" data-status={r.status}>
+      <article className="kf-loan kf-m-lift">
+        <div className="kf-loan__vault">
+          <div className="kf-loan__top">
+            <span className="kf-v2-chip kf-m-live" data-tone={live.tone}>{bn ? live.status.bn : live.status.en}</span>
+            {loans.length > 1 && (
+              <div className="kf-vault-switch" role="group" aria-label={t("Choose a loan", "ঋণ বাছুন")}>
+                {loans.map((l) => (
+                  <button key={l.id} type="button" aria-pressed={l.id === r.id} className={l.id === r.id ? "is-active" : ""} onClick={() => onPick(l.id)}>
+                    {l.role === "BORROWER" ? t("Mine", "আমার") : l.borrower.shopName.split(/\s+/)[0]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="text-[13px] font-medium opacity-80 kf-num">
+            {t("Live", "লাইভ")} · {live.who} · {r.purpose} · {r.supplierId} ·{" "}
+            {new Date(r.createdAt).toLocaleDateString(bn ? "bn-BD" : "en-GB", { day: "numeric", month: "short" })}
+          </div>
+
+          <div className="kf-loan__head-grid">
+            <div>
+              <div className="kf-loan__amount kf-num">{taka(amount, lang, 2)}</div>
+              <p className="kf-loan__lede">
+                {live.locked || live.signed
+                  ? t(`${r.tenorDays}-day stock loan · ${live.signed} of ${live.parties} signed`, `${r.tenorDays} দিনের স্টক ঋণ · ${live.parties} জনের ${live.signed} জন সই করেছেন`)
+                  : t(`${r.tenorDays}-day stock loan · ${live.joined} of ${r.members.length} neighbours joined · round ${r.round}`,
+                    `${r.tenorDays} দিনের স্টক ঋণ · ${r.members.length} জনের ${live.joined} জন যোগ দিয়েছেন · রাউন্ড ${r.round}`)}
+              </p>
+            </div>
+            <div className="kf-loan__signmark">
+              <SigningMark variant="seal" signed={live.signed} total={live.parties} size={78} label={`${live.signed} of ${live.parties} signed`} />
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-1">
+          <StackedBarChart
+            title={t("Co-signer backing", "প্রতিবেশী জামিন ভাগ")}
+            subtitle={covered !== null
+              ? t(`${pct(covered / 100, lang, 0)} covered (${taka(r.amountBdt, lang, 2)})`, `${pct(covered / 100, lang, 0)} সুরক্ষিত (${taka(r.amountBdt, lang, 2)})`)
+              : t("Bids so far — provisional until the round closes", "এ পর্যন্ত দর — রাউন্ড শেষ না হওয়া পর্যন্ত অস্থায়ী")}
+            legend={legend}
+            rows={rows}
+            labelWidth={62}
+            compact={true}
+          />
+        </div>
+
+        <div className="kf-loan__stub">
+          <div className="kf-row">
+            <span>{t("Cash-flow ratio", "নগদ আয় অনুপাত")}</span>
+            <span className="kf-num text-[var(--kf-good)]">{r.rateDscr === null ? "—" : times(r.rateDscr, lang)}</span>
+          </div>
+          <div className="kf-row">
+            <span>{r.clearedRateBps === null ? t("Rate limit (rate engine)", "রেটের সীমা (রেট ইঞ্জিন)") : t("Cleared rate · limit", "চূড়ান্ত রেট · সীমা")}</span>
+            <span className="kf-num">
+              {r.clearedRateBps === null ? pct(r.totalRateBps / 100, lang) : `${pct(r.clearedRateBps / 100, lang)} · ${pct(r.totalRateBps / 100, lang)}`}
+            </span>
+          </div>
+          {live.locked && (
+            <div className="kf-row">
+              <span>{t("Fees to backers", "জামিনদারদের আয়")}</span>
+              <span className="kf-num">{taka(r.clearing!.borrower_interest_bdt, lang, 2)}</span>
+            </div>
+          )}
+          <div className="kf-row">
+            <span>{paidOut ? t("Paid directly to supplier (test ledger)", "সরাসরি পাইকারকে প্রদান (টেস্ট লেজার)") : t("To the supplier, after the safety checks", "নিরাপত্তা যাচাইয়ের পর পাইকারকে")}</span>
+            <span className={`kf-num ${paidOut ? "text-[var(--kf-good)]" : ""}`}>{paidOut ? taka(r.amountBdt, lang, 2) : t("Not paid yet", "এখনো নয়")}</span>
+          </div>
+
+          <button type="button" className="kf-ticket-cta kf-btn--go kf-btn--shine kf-btn--ripple mt-2" onClick={() => onOpen(live.cta.view)} data-testid="hero-live-cta">
+            <span>{bn ? live.cta.bn : live.cta.en}</span>
+            <Icon name="arrowRight" size={16} />
+          </button>
+        </div>
+      </article>
+    </aside>
   );
 }

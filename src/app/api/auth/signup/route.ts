@@ -5,15 +5,9 @@ import {
   isAuthConfigured,
 } from "@/lib/auth-context";
 import { Prisma } from "@prisma/client";
-import { createHash } from "crypto";
 import { prisma } from "@/lib/prisma";
-import {
-  checkDocument,
-  DOCUMENT_KINDS,
-  validateShopProfile,
-  type ShopProfileInput,
-  type UploadedDocument,
-} from "@/lib/shop-onboarding";
+import type { ShopProfileInput, UploadedDocument } from "@/lib/shop-onboarding";
+import { checkNewShop, NEW_SHOP_STATUS, readShopForm, shopCreateData } from "@/lib/shop-create";
 
 // Org name derived from the email local-part, e.g. "rahim.store" -> "Rahim Store".
 function orgNameFromEmail(email: string): string {
@@ -28,21 +22,10 @@ function orgNameFromEmail(email: string): string {
 
 /** Multipart (shop onboarding with documents) or JSON (invited team members). */
 async function readSignupBody(request: NextRequest) {
-  const fields: Record<string, unknown> = {};
-  const files: Partial<Record<string, Uint8Array>> = {};
   if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
-    const form = await request.formData().catch(() => null);
-    form?.forEach((value, key) => {
-      if (typeof value === "string") fields[key] = value;
-    });
-    for (const kind of DOCUMENT_KINDS) {
-      const file = form?.get(kind);
-      if (file && typeof file !== "string") files[kind] = new Uint8Array(await file.arrayBuffer());
-    }
-  } else {
-    Object.assign(fields, await request.json().catch(() => ({})));
+    return readShopForm(await request.formData().catch(() => null));
   }
-  return { fields, files };
+  return { fields: (await request.json().catch(() => ({}))) as Record<string, unknown>, files: {} };
 }
 
 export async function POST(request: NextRequest) {
@@ -71,22 +54,14 @@ export async function POST(request: NextRequest) {
     select: { id: true },
   });
   let shop: ShopProfileInput | null = null;
-  const documents: UploadedDocument[] = [];
+  let documents: UploadedDocument[] = [];
   if (!pendingInvite) {
-    const { input, errors } = validateShopProfile(body);
-    for (const kind of DOCUMENT_KINDS) {
-      const checked = checkDocument(files[kind] ?? new Uint8Array());
-      if ("error" in checked) errors[kind] = checked.error;
-      else documents.push({ kind, bytes: files[kind]!, mimeType: checked.mimeType });
+    // Checked (incl. NID uniqueness) before the auth user exists so a duplicate never leaves an orphan identity.
+    const checked = await checkNewShop(body, files);
+    if ("errors" in checked) {
+      return NextResponse.json({ error: "invalid_shop_profile", fields: checked.errors }, { status: 400 });
     }
-    if (Object.keys(errors).length > 0) {
-      return NextResponse.json({ error: "invalid_shop_profile", fields: errors }, { status: 400 });
-    }
-    // Checked before the auth user exists so a duplicate never leaves an orphan identity.
-    if (await prisma.shopProfile.findUnique({ where: { nidNumber: input.nidNumber }, select: { id: true } })) {
-      return NextResponse.json({ error: "invalid_shop_profile", fields: { nidNumber: "nid_in_use" } }, { status: 400 });
-    }
-    shop = input;
+    ({ shop, documents } = checked);
   }
 
   const supabase = createAuthServerClient();
@@ -114,15 +89,30 @@ export async function POST(request: NextRequest) {
   // holds the session (session == null, user != null). Idempotent on re-run
   // via the auth_user_id unique constraint; also adopts (links) a pre-existing
   // same-email row from the Part 3 seed that has no auth identity yet.
-  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+  const outcome = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const existing = await tx.user.findFirst({
       where: { OR: [{ authUserId: uid }, { email }] },
     });
     if (existing) {
+      // Supabase answers a sign-up for an already-registered email with a stand-in user (different id) and no
+      // error. That person must log in and add the shop from there; never attach a shop to an account unproven.
+      if (existing.authUserId && existing.authUserId !== uid) return "email_taken" as const;
       if (!existing.authUserId) {
         await tx.user.update({ where: { id: existing.id }, data: { authUserId: uid } });
       }
-      return;
+      // Re-run of an unconfirmed sign-up, or a seeded row adopted above: keep the shop instead of dropping it.
+      if (shop && existing.role === "OWNER") {
+        const taken = await tx.shopProfile.findFirst({
+          where: { OR: [{ organizationId: existing.organizationId }, { userId: existing.id }] },
+          select: { id: true },
+        });
+        if (!taken) {
+          await tx.shopProfile.create({
+            data: { ...shopCreateData(shop, documents), organizationId: existing.organizationId, userId: existing.id },
+          });
+        }
+      }
+      return "ok" as const;
     }
     // Pending-invite reconciliation: a fresh signup via a team invite lands
     // directly in the inviting organization with the invited role — otherwise
@@ -142,7 +132,7 @@ export async function POST(request: NextRequest) {
         data: { organizationId: invite.organizationId, email, authUserId: uid, role: invite.role },
       });
       await tx.invite.update({ where: { id: invite.id }, data: { acceptedAt: new Date() } });
-      return;
+      return "ok" as const;
     }
     const org = await tx.organization.create({ data: { name: shop?.shopName ?? orgNameFromEmail(email) } });
     const user = await tx.user.create({
@@ -150,28 +140,16 @@ export async function POST(request: NextRequest) {
     });
     if (shop) {
       await tx.shopProfile.create({
-        data: {
-          ...shop,
-          dateOfBirth: new Date(`${shop.dateOfBirth}T00:00:00Z`),
-          organizationId: org.id,
-          userId: user.id,
-          documents: {
-            create: documents.map((d) => ({
-              kind: d.kind,
-              mimeType: d.mimeType,
-              sizeBytes: d.bytes.length,
-              sha256: createHash("sha256").update(d.bytes).digest("hex"),
-              data: Buffer.from(d.bytes),
-            })),
-          },
-        },
+        data: { ...shopCreateData(shop, documents), organizationId: org.id, userId: user.id },
       });
     }
+    return "ok" as const;
   });
+  if (outcome === "email_taken") return NextResponse.json({ error: "email_taken" }, { status: 409 });
 
   return NextResponse.json({
     ok: true,
     has_session: Boolean(data.session),
-    shop_status: shop ? "PENDING_REVIEW" : null,
+    shop_status: shop ? NEW_SHOP_STATUS : null,
   });
 }

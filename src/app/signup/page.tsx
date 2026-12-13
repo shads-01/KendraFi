@@ -85,27 +85,33 @@ export default function SignupPage() {
   const [invited, setInvited] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Signed in already, but the account has no shop (made before shop onboarding): register only the shop.
+  const [completing, setCompleting] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setNext(sanitizeRedirect(params.get("next"), window.location.origin));
     setInvited(Boolean(params.get("invite_token")));
+    fetch("/api/shop/profile", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => setCompleting(Boolean(body) && body.shop === null))
+      .catch(() => undefined);
   }, []);
 
   async function handleSignup(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    setNotice(null);
     setFieldErrors({});
     try {
       // Invited members join an existing shop (JSON); new owners send the shop profile and documents.
       const form = new FormData(e.currentTarget);
-      const res = invited
+      const res = completing
+        ? await fetch("/api/shop/profile", { method: "POST", body: form })
+        : invited
         ? await fetch("/api/auth/signup", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -118,17 +124,23 @@ export default function SignupPage() {
           setFieldErrors(data.fields);
           setError("Please fix the highlighted fields · চিহ্নিত ঘরগুলো ঠিক করুন");
         } else {
-          setError(data.error || "Signup failed");
+          setError(
+            data.error === "forbidden"
+              ? "Only the account owner can register the shop · শুধু মালিক দোকান নিবন্ধন করতে পারেন"
+              : data.error === "email_taken"
+                ? "This email already has an account. Log in, then use “Add your shop”. · এই ইমেইলে আগেই অ্যাকাউন্ট আছে। লগ ইন করে “দোকান যোগ করুন” দিন।"
+              : data.error === "shop_exists"
+                ? "This account already has a shop · এই অ্যাকাউন্টে আগেই দোকান আছে"
+                : data.error || "Signup failed",
+          );
         }
         return;
       }
-      const pending = data.shop_status === "PENDING_REVIEW"
-        ? " Your shop documents are under review; you can borrow once they are approved. · আপনার ডকুমেন্ট যাচাই চলছে।"
-        : "";
-      if (data.has_session) {
+      if (completing || data.has_session) {
         router.push(next);
       } else {
-        setNotice(`Account created. Check your inbox to confirm your email, then log in.${pending}`);
+        // Only while the Supabase project still asks for email confirmation (no session yet).
+        router.push("/login");
       }
     } finally {
       setBusy(false);
@@ -142,10 +154,12 @@ export default function SignupPage() {
           <SigningMark variant="seal" signed={4} size={42} label="KendraFi seal mark" />
           <div>
             <h1 className="text-xl font-extrabold font-display text-[var(--kf-ink)]">
-              Create your KendraFi account
+              {completing ? "Register your shop · দোকান নিবন্ধন" : "Create your KendraFi account"}
             </h1>
             <p className="text-xs text-[var(--kf-mute)]">
-              {invited
+              {completing
+                ? "Your account has no shop yet. Add it to request money. · টাকার অনুরোধ করতে দোকান যোগ করুন"
+                : invited
                 ? "Join your team's shop with the invited email."
                 : "Register your shop to borrow with your neighbours' backing. · দোকান নিবন্ধন করুন"}
             </p>
@@ -159,6 +173,7 @@ export default function SignupPage() {
         )}
 
         <form onSubmit={handleSignup} className="space-y-4 mt-2 pb-4">
+          {!completing && (<>
           <div>
             <label htmlFor="email" className="block text-xs font-bold text-[var(--kf-mute)] mb-1.5">
               Email <span className="font-normal">· ইমেইল</span>
@@ -190,6 +205,7 @@ export default function SignupPage() {
               className="w-full min-h-[44px] rounded-[10px] border border-[var(--kf-line)] bg-[var(--kf-surface-2)] px-3 py-2 text-sm text-[var(--kf-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--kf-peer)]"
             />
           </div>
+          </>)}
           {!invited && (
             <>
               <Section title="Owner" bn="মালিক">
@@ -251,26 +267,21 @@ export default function SignupPage() {
               {error}
             </p>
           )}
-          {notice && (
-            <p role="status" className="text-xs font-semibold text-[var(--kf-good)]">
-              {notice}
-            </p>
-          )}
           <button
             type="submit"
             disabled={busy}
             data-variant="accent"
             className="kf-btn-paper w-full disabled:opacity-50"
           >
-            {busy ? "Creating account… · তৈরি হচ্ছে…" : invited ? "Sign up" : "Register shop · দোকান নিবন্ধন করুন"}
+            {busy ? "Creating account… · তৈরি হচ্ছে…" : completing ? "Register shop · দোকান নিবন্ধন করুন" : invited ? "Sign up" : "Register shop · দোকান নিবন্ধন করুন"}
           </button>
         </form>
 
-        <div className="kf-loan__stub text-center">
+        {!completing && <div className="kf-loan__stub text-center">
           <a href="/login" className="text-xs font-semibold text-[var(--kf-peer)] hover:underline">
             Already have an account? Log in
           </a>
-        </div>
+        </div>}
       </article>
     </main>
   );

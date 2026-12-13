@@ -42,9 +42,21 @@ export async function POST(req: NextRequest) {
       select: { extraction: true },
     });
     if (!invoice) return NextResponse.json({ error: "INVOICE_NOT_FOUND" }, { status: 404 });
+    const documents = fields.documentIds.length
+      ? await prisma.requestDocument.findMany({
+          where: { id: { in: fields.documentIds }, profileId: shop.id },
+          select: { fileName: true },
+        })
+      : [];
+    if (documents.length !== fields.documentIds.length) return NextResponse.json({ error: "DOCUMENT_NOT_FOUND" }, { status: 404 });
     const statement = await latestStatement(shop.id, shop.organizationId);
     if (!statement) return NextResponse.json({ error: "SALES_HISTORY_REQUIRED" }, { status: 409 });
-    const text = composeRequestText(shop.shopName, fields, invoice.extraction as Parameters<typeof composeRequestText>[2]);
+    const text = composeRequestText(
+      shop.shopName,
+      fields,
+      invoice.extraction as Parameters<typeof composeRequestText>[2],
+      documents.map((d) => d.fileName),
+    );
     return quote(
       {
         custom_text: text,

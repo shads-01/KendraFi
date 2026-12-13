@@ -47,7 +47,9 @@ test("Scenario A renders locked CNP negotiation, settlement and signers from moc
   await showPage(page, "Peer backing");
   await page.getByRole("tab", { name: /Bidding log/i }).click();
   const evidence = page.getByTestId("execution-evidence-panel");
-  await expect(evidence.getByText(/R3 · AGT-01 · QUORUM_LOCKED/)).toBeVisible();
+  // The log groups messages by round; the message type is the badge's title.
+  const round3 = evidence.getByRole("region", { name: "Round 3" });
+  await expect(round3.getByTestId("bid-message").filter({ hasText: "AGT-01" }).locator('[title="QUORUM_LOCKED"]')).toBeVisible();
   await expect(evidence.getByText("18,184.93").first()).toBeVisible();
 
   // Co-signer drawer renders the fixture's four signer proofs.

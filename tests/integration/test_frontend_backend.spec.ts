@@ -4,62 +4,44 @@
 // live AA-worker gateway cannot reach its worker, so chain submission really fails.
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { asNewVisitor } from "../e2e/visitor";
-import { quoteAndSign } from "../e2e/consent";
-import { openApp, showPage } from "../e2e/nav";
-
-const CUSTOM_25K_15D = "মেঘনা রাইস থেকে ২৫,০০০ টাকার চাল ১৫ দিনের জন্য নেব";
+import { launchScenario, showPage } from "../e2e/nav";
 
 const isExecute = (r: Response) => r.url().endsWith("/api/kendra/execute") && r.request().method() === "POST";
 
 async function openWorkspace(page: Page): Promise<Response> {
   await asNewVisitor(page);
-  await openApp(page);
   const firstRun = page.waitForResponse(isExecute, { timeout: 45_000 });
-  await page.getByRole("button", { name: /01\s*Rice Restock/i }).click();
+  await launchScenario(page); // a real Scenario A run first
   return firstRun; // the canonical Scenario A request
-}
-
-async function submitRealCustom25k15d(page: Page): Promise<Response> {
-  await page.getByLabel("Custom Bangla or English loan request").fill(CUSTOM_25K_15D);
-  const response = page.waitForResponse(
-    (r) => isExecute(r) && (r.request().postData() ?? "").includes("CUSTOM_LIVE"),
-    { timeout: 45_000 },
-  );
-  await quoteAndSign(page, () => page.getByRole("button", { name: /Evaluate Live/i }).click());
-  return response;
 }
 
 const bdt = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-test("real custom execution renders only its actual evidence", async ({ page }) => {
-  await openWorkspace(page);
-  const response = await submitRealCustom25k15d(page);
+// A shop's own request needs a real signed-in, approved shop, which this no-mock project has no account for;
+// its BFF path is unit-tested (tests/part4) and its browser flow is covered with mocks (tests/e2e/shop-request).
+test("a real guided execution renders only its actual evidence", async ({ page }) => {
+  const response = await openWorkspace(page);
   expect(response.ok()).toBeTruthy();
   const body = await response.json();
   expect(body.status).toBe("ACTIVE");
-  expect(body.principal_bdt).toBe(25000);
   expect(body.tx_result.tx_mode).toBe("OFFLINE_SIMULATION");
   expect(body.risk_report.status).toBe("VERIFIED");
   expect(body.gross_repayment_bdt).toBe(body.risk_report.gross_repayment_bdt);
 
   await showPage(page, "Safety & payment");
   await expect(page.getByTestId("scenario-status")).toHaveAttribute("data-state", "ACTIVE");
-  await expect(page.getByText("25,000").first()).toBeVisible();
   await expect(page.getByText(bdt(body.gross_repayment_bdt)).first()).toBeVisible();
   await expect(page.getByText("[OFFLINE SIMULATION]").first()).toBeVisible();
   await expect(page.getByText(/INV-FIXTURE|SIM-FIXTURE/)).toHaveCount(0);
   await showPage(page, "Repayment");
-  await expect(page.getByLabel(/of 15 daily installments recorded/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByLabel(/of \d+ daily installments recorded/)).toBeVisible({ timeout: 20_000 });
   await showPage(page, "Peer backing");
   await page.getByRole("tab", { name: /Bidding log/i }).click();
-  const evidence = page.getByTestId("execution-evidence-panel");
-  await expect(evidence).toBeVisible();
-  await expect(evidence.getByText("45,462.33")).toHaveCount(0);
+  await expect(page.getByTestId("execution-evidence-panel")).toBeVisible();
 });
 
 test("reload rehydrates the facility from the server ledger without re-executing", async ({ page }) => {
-  await openWorkspace(page);
-  const body = await (await submitRealCustom25k15d(page)).json();
+  const body = await (await openWorkspace(page)).json();
   await showPage(page, "Safety & payment");
   await expect(page.getByTestId("scenario-status")).toHaveAttribute("data-state", "ACTIVE");
 
@@ -76,18 +58,18 @@ test("reload rehydrates the facility from the server ledger without re-executing
   await showPage(page, "Safety & payment");
   await expect(page.getByTestId("scenario-status")).toHaveAttribute("data-state", "ACTIVE", { timeout: 30_000 });
   await showPage(page, "Repayment");
-  await expect(page.getByLabel(/of 15 daily installments recorded/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByLabel(/of \d+ daily installments recorded/)).toBeVisible({ timeout: 20_000 });
   expect(ledgerReads.some((u) => u.includes(encodeURIComponent(body.facility_id)))).toBeTruthy();
-  expect(executes.filter((p) => p.includes("CUSTOM_LIVE"))).toEqual([]);
+  expect(executes).toEqual([]);
 });
 
 test("evidence-driven holds render their own durable state and no deal artifacts", async ({ page }) => {
-  await openWorkspace(page);
+  await asNewVisitor(page);
   const wash = page.waitForResponse(
     (r) => isExecute(r) && (r.request().postData() ?? "").includes("SCENARIO_C_SYBIL_WASH"),
     { timeout: 45_000 },
   );
-  await page.getByRole("group", { name: "Select protocol scenario" }).getByRole("button", { name: /Wash-Ring Hold/ }).click();
+  await launchScenario(page, "Held");
   const body = await (await wash).json();
   expect(body.status).toBe("SYBIL_WASH_COLLUSION_HOLD");
   expect(body.risk_report.status).toBe("SYBIL_WASH_COLLUSION_HOLD");

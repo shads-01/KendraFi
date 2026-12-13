@@ -399,7 +399,7 @@ describe("signup reconciles pending invites (Fix A)", () => {
     });
     expect(org.name).toBe("Late Joiner Store"); // the onboarded shop name
     const profile = await prisma.shopProfile.findUniqueOrThrow({ where: { organizationId: org.id }, include: { documents: true } });
-    expect(profile.status).toBe("PENDING_REVIEW");
+    expect(profile.status).toBe("APPROVED");
     expect(profile.documents).toHaveLength(3);
     const invite = await prisma.invite.findUniqueOrThrow({ where: { token: "stale-signup-token" } });
     expect(invite.acceptedAt).toBeNull();

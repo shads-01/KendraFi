@@ -6,6 +6,8 @@ import {
 } from "@/lib/auth-context";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import type { ShopProfileInput, UploadedDocument } from "@/lib/shop-onboarding";
+import { checkNewShop, NEW_SHOP_STATUS, readShopForm, shopCreateData } from "@/lib/shop-create";
 
 // Org name derived from the email local-part, e.g. "rahim.store" -> "Rahim Store".
 function orgNameFromEmail(email: string): string {
@@ -18,10 +20,18 @@ function orgNameFromEmail(email: string): string {
   return name || "My Organization";
 }
 
+/** Multipart (shop onboarding with documents) or JSON (invited team members). */
+async function readSignupBody(request: NextRequest) {
+  if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
+    return readShopForm(await request.formData().catch(() => null));
+  }
+  return { fields: (await request.json().catch(() => ({}))) as Record<string, unknown>, files: {} };
+}
+
 export async function POST(request: NextRequest) {
   if (!isAuthConfigured()) return authNotConfiguredResponse();
 
-  const body = await request.json().catch(() => ({}));
+  const { fields: body, files } = await readSignupBody(request);
   const { email: rawEmail, password } = body as { email?: unknown; password?: unknown };
   if (
     typeof rawEmail !== "string" ||
@@ -37,6 +47,22 @@ export async function POST(request: NextRequest) {
   // Supabase lowercases auth.users emails — normalize here so DB provisioning
   // and invite matching can never diverge on case.
   const email = rawEmail.toLowerCase();
+
+  // Invited team members join an existing shop; everyone else onboards a new shop with KYB documents.
+  const pendingInvite = await prisma.invite.findFirst({
+    where: { email: { equals: email, mode: "insensitive" }, acceptedAt: null, expiresAt: { gt: new Date() } },
+    select: { id: true },
+  });
+  let shop: ShopProfileInput | null = null;
+  let documents: UploadedDocument[] = [];
+  if (!pendingInvite) {
+    // Checked (incl. NID uniqueness) before the auth user exists so a duplicate never leaves an orphan identity.
+    const checked = await checkNewShop(body, files);
+    if ("errors" in checked) {
+      return NextResponse.json({ error: "invalid_shop_profile", fields: checked.errors }, { status: 400 });
+    }
+    ({ shop, documents } = checked);
+  }
 
   const supabase = createAuthServerClient();
   const { data, error } = await supabase.auth.signUp({
@@ -63,15 +89,30 @@ export async function POST(request: NextRequest) {
   // holds the session (session == null, user != null). Idempotent on re-run
   // via the auth_user_id unique constraint; also adopts (links) a pre-existing
   // same-email row from the Part 3 seed that has no auth identity yet.
-  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+  const outcome = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const existing = await tx.user.findFirst({
       where: { OR: [{ authUserId: uid }, { email }] },
     });
     if (existing) {
+      // Supabase answers a sign-up for an already-registered email with a stand-in user (different id) and no
+      // error. That person must log in and add the shop from there; never attach a shop to an account unproven.
+      if (existing.authUserId && existing.authUserId !== uid) return "email_taken" as const;
       if (!existing.authUserId) {
         await tx.user.update({ where: { id: existing.id }, data: { authUserId: uid } });
       }
-      return;
+      // Re-run of an unconfirmed sign-up, or a seeded row adopted above: keep the shop instead of dropping it.
+      if (shop && existing.role === "OWNER") {
+        const taken = await tx.shopProfile.findFirst({
+          where: { OR: [{ organizationId: existing.organizationId }, { userId: existing.id }] },
+          select: { id: true },
+        });
+        if (!taken) {
+          await tx.shopProfile.create({
+            data: { ...shopCreateData(shop, documents), organizationId: existing.organizationId, userId: existing.id },
+          });
+        }
+      }
+      return "ok" as const;
     }
     // Pending-invite reconciliation: a fresh signup via a team invite lands
     // directly in the inviting organization with the invited role — otherwise
@@ -91,13 +132,24 @@ export async function POST(request: NextRequest) {
         data: { organizationId: invite.organizationId, email, authUserId: uid, role: invite.role },
       });
       await tx.invite.update({ where: { id: invite.id }, data: { acceptedAt: new Date() } });
-      return;
+      return "ok" as const;
     }
-    const org = await tx.organization.create({ data: { name: orgNameFromEmail(email) } });
-    await tx.user.create({
-      data: { organizationId: org.id, email, authUserId: uid, role: "OWNER" },
+    const org = await tx.organization.create({ data: { name: shop?.shopName ?? orgNameFromEmail(email) } });
+    const user = await tx.user.create({
+      data: { organizationId: org.id, email, authUserId: uid, role: "OWNER", name: shop?.fullName },
     });
+    if (shop) {
+      await tx.shopProfile.create({
+        data: { ...shopCreateData(shop, documents), organizationId: org.id, userId: user.id },
+      });
+    }
+    return "ok" as const;
   });
+  if (outcome === "email_taken") return NextResponse.json({ error: "email_taken" }, { status: 409 });
 
-  return NextResponse.json({ ok: true, has_session: Boolean(data.session) });
+  return NextResponse.json({
+    ok: true,
+    has_session: Boolean(data.session),
+    shop_status: shop ? NEW_SHOP_STATUS : null,
+  });
 }

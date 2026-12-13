@@ -1,0 +1,158 @@
+{
+  "version": "rate-table/1.2",
+  "applies_to": "Human peer-bidding loan requests only (ADR-0008). The guided demo and the AI-agent CNP keep contract pack v1.1 (12.50% APR, 1.00% peer yield, 40% cap).",
+  "rate_meaning": "Flat interest for the whole tenor, in basis points of the principal (not annualised). Each guarantor earns their own bid rate on their own share; the borrower pays the share-weighted average of the accepted bids.",
+  "dscr_bands": [
+    {
+      "band": "A",
+      "min_dscr": 2.0,
+      "base_rate_bps": 400
+    },
+    {
+      "band": "B",
+      "min_dscr": 1.6,
+      "base_rate_bps": 500
+    },
+    {
+      "band": "C",
+      "min_dscr": 1.25,
+      "base_rate_bps": 650
+    }
+  ],
+  "dscr_floor": 1.25,
+  "cv_bands": [
+    {
+      "band": "LOW",
+      "max_cv": 0.25,
+      "add_bps": 0
+    },
+    {
+      "band": "MEDIUM",
+      "max_cv": 0.4,
+      "add_bps": 100
+    },
+    {
+      "band": "HIGH",
+      "max_cv": 0.55,
+      "add_bps": 200
+    }
+  ],
+  "cv_ceiling": 0.55,
+  "tenor_bands": [
+    {
+      "max_days": 30,
+      "add_bps": 0
+    },
+    {
+      "max_days": 60,
+      "add_bps": 50
+    },
+    {
+      "max_days": 90,
+      "add_bps": 100
+    }
+  ],
+  "bidding": {
+    "single_guarantor_cap_bps": 6000,
+    "min_share_bps": 500,
+    "max_bid_rate_bps": 2000,
+    "min_guarantors": 2,
+    "max_guarantors": 4,
+    "max_rounds": 3,
+    "round_hours": 24,
+    "invite_hours": 72,
+    "consent_hours": 48
+  },
+  "final_round": {
+    "mode": "FAIR_SPLIT",
+    "meaning": "If the last round still does not fit, the engine settles it instead of ending with no deal. Short cover: every offered share grows pro rata to 100%, none above the single-guarantor cap. Over the rate: one rate ceiling c (highest whole bps with sum(share * min(rate, c)) <= total rate); bids at or under c keep their own rate, bids above are paid c. Every party still signs the settled terms. No deal only when too few shops bid to reach 100% under the cap."
+  },
+  "settlement": {
+    "grace_days": 3,
+    "grace_source": "interface-v1.json graceDays canonical 3 (ordinary grace before default)",
+    "installments": "equal daily, paisa half-up, last absorbs rounding (risk_engine.installment_schedule)",
+    "payout_mode": "SANDBOX_LEDGER",
+    "payout_meaning": "ADR-0008 Option A: the supplier payout and every repayment are rows in KendraFi's own test ledger. No real money moves and nothing is sent on-chain."
+  },
+  "default": {
+    "fine_bps": 200,
+    "fine_base": "outstanding_bdt",
+    "meaning": "When a loan defaults (unpaid after the due date + grace), each accepted guarantor's guarantee is called for their share of the unpaid principal (at_risk_bdt), debited from their KendraFi wallet up to its balance. The borrower is fined fine_bps of everything still owed, debited up to their balance; the fine collected goes to the guarantors in proportion to what they were called for. Anything a wallet cannot cover is recorded as a shortfall. Test ledger only (ADR-0008 Option A)."
+  },
+  "worked_example": {
+    "amount_bdt": 10000,
+    "tenor_days": 30,
+    "total_rate_bps": 500,
+    "bids": [
+      {
+        "guarantor": "X",
+        "share_bps": 6000,
+        "rate_bps": 350
+      },
+      {
+        "guarantor": "Y",
+        "share_bps": 2500,
+        "rate_bps": 600
+      },
+      {
+        "guarantor": "Z",
+        "share_bps": 1500,
+        "rate_bps": 800
+      }
+    ],
+    "expected": {
+      "status": "LOCKED",
+      "covered_bps": 10000,
+      "weighted_rate_bps": 480,
+      "fees_bdt": [
+        210.0,
+        150.0,
+        120.0
+      ],
+      "borrower_interest_bdt": 480.0
+    }
+  },
+  "wallet": {
+    "mode": "SANDBOX_LEDGER",
+    "meaning": "Each shop's KendraFi wallet is a test ledger: bKash, Nagad, Rocket and Upay top-ups and cash-outs are simulated, no real money moves. A neighbour loan lands in the borrower's wallet and is paid straight on to the invoice supplier; repayments are taken from the wallet; each backer's fee is paid into their wallet when the loan is repaid.",
+    "channels": [
+      "BKASH",
+      "NAGAD",
+      "ROCKET",
+      "UPAY"
+    ],
+    "min_tx_bdt": 10,
+    "max_tx_bdt": 50000
+  },
+  "grameen": {
+    "status": "PROPOSED: new constants for ADR-0009, pending the integration coordinator's sign-off",
+    "groups": {
+      "min_members_to_activate": 3,
+      "max_members": 5,
+      "max_groups_per_centre": 8,
+      "invite_hours": 72,
+      "meaning": "A standing group of neighbour shops in one community, with a chair (Grameen: 5 members). It becomes ACTIVE with 3 members for the pilot. Groups of a community form its Kendra (centre), which meets weekly. A borrower in an ACTIVE group picks guarantors from that group."
+    },
+    "savings": {
+      "weekly_min_bdt": 50,
+      "max_deposit_bdt": 10000,
+      "group_fund_share_bps": 2000,
+      "meaning": "Members of an ACTIVE group save every week from their wallet. Each deposit is split: group_fund_share_bps goes to the group fund, the rest to the member's personal savings. Personal savings can be withdrawn unless the member has a loan being repaid. The chair can use the group fund to pay a member's arrears; the member owes that advance back to the fund."
+    },
+    "cycles": {
+      "first_ceiling_bdt": 50000,
+      "on_time_step_bps": 15000,
+      "late_step_bps": 10000,
+      "max_ceiling_bdt": 500000,
+      "meaning": "Progressive lending. The first loan may be up to first_ceiling_bdt. Each loan repaid by its due date multiplies the ceiling by on_time_step_bps / 10000; one repaid late (including after a reschedule) by late_step_bps / 10000. A default resets the ceiling to the first one and blocks new loans."
+    },
+    "reschedule": {
+      "max_per_loan": 1,
+      "min_extra_days": 7,
+      "max_extra_days": 60,
+      "vote_hours": 48,
+      "approve_rule": "ALL_GUARANTORS",
+      "meaning": "Flexible loan (Grameen II). A borrower who cannot keep up asks, before default, for more days. Every accepted guarantor votes; all must approve. On approval the same amount owed is spread over the longer tenor (no extra fee) and grace moves with it. While a vote is open the loan is not defaulted."
+    }
+  }
+}

@@ -314,6 +314,13 @@ function parseLedger(field: string, value: unknown): FacilityLedger {
     principal_bdt: optionalNumber("principal_bdt"),
     repayment_progress_pct: optionalNumber("repayment_progress_pct"),
     yield_distributed_bdt: optionalNumber("yield_distributed_bdt"),
+    schedule: isRecord(value.schedule)
+      ? {
+          next_due_bdt: requireNumber(`${field}.schedule.next_due_bdt`, value.schedule.next_due_bdt),
+          next_due_at:
+            typeof value.schedule.next_due_at === "number" ? value.schedule.next_due_at : null,
+        }
+      : undefined,
   };
 }
 
@@ -466,9 +473,42 @@ export interface LiveChainReceipt {
   perceptionSource?: string;
   /** Block reason when the run was stopped; absent when nothing was intercepted. */
   interceptReason?: string;
+  /** The server's block code for a stopped run (result-level `error`, e.g. TIER2_INSUFFICIENT_DSCR). */
+  blockReason?: string;
   mdrFeeBdt?: number;
   error?: string;
   repayReceipt?: RepayReceipt;
+}
+
+const toLiveCnpMessage = (msg: CNPWallMessage): LiveCnpMessage => ({
+  round: msg.round_num,
+  senderAgent: msg.sender_agent,
+  messageType: msg.message_type,
+  proposedAlpha: msg.proposed_alpha,
+  proposedYieldAprBps: msg.proposed_yield_apr_bps,
+  expectedCashUtilityBdt: msg.expected_cash_utility_bdt,
+  detail: msg.detail,
+});
+
+const toLivePeerVote = (vote: PeerAgentVote): LivePeerVote => ({
+  agentId: vote.agent_id,
+  alphaStar: vote.alpha_star,
+  stakeBdt: vote.stake_bdt,
+  expectedCashUtilityBdt: vote.utility?.expected_cash_utility_bdt ?? null,
+  decision: vote.decision,
+  abstentionReason: vote.abstention_reason,
+  authorizedSubsidyBdt: vote.authorized_subsidy_bdt,
+  cashYieldBdt: vote.utility?.cash_yield_bdt ?? null,
+  expectedLossBdt: vote.utility?.expected_loss_bdt ?? null,
+  volatilityCostBdt: vote.utility?.volatility_cost_bdt ?? null,
+});
+
+/** A stored bidding log (GET /api/kendra/negotiations/:id), checked against the same v1.1 contract as a live run. */
+export function parseNegotiationLog(cnpLog: unknown, peerVotes: unknown): { cnpLog: LiveCnpMessage[]; peerVotes: LivePeerVote[] } {
+  return {
+    cnpLog: asArray("cnp_negotiation_log", cnpLog).map((m, i) => toLiveCnpMessage(parseCnpMessage(`cnp_negotiation_log[${i}]`, m))),
+    peerVotes: asArray("peer_votes", peerVotes).map((v, i) => toLivePeerVote(parsePeerVote(`peer_votes[${i}]`, v))),
+  };
 }
 
 export function toLiveChainReceipt(result: EscrowExecutionResult): LiveChainReceipt {
@@ -485,27 +525,8 @@ export function toLiveChainReceipt(result: EscrowExecutionResult): LiveChainRece
     dscr: result.risk_report?.dscr ?? null,
     riskReport: result.risk_report,
     zkProof: result.zk_proof,
-    cnpLog: result.cnp_negotiation_log.map((msg) => ({
-      round: msg.round_num,
-      senderAgent: msg.sender_agent,
-      messageType: msg.message_type,
-      proposedAlpha: msg.proposed_alpha,
-      proposedYieldAprBps: msg.proposed_yield_apr_bps,
-      expectedCashUtilityBdt: msg.expected_cash_utility_bdt,
-      detail: msg.detail,
-    })),
-    peerVotes: result.peer_votes.map((vote) => ({
-      agentId: vote.agent_id,
-      alphaStar: vote.alpha_star,
-      stakeBdt: vote.stake_bdt,
-      expectedCashUtilityBdt: vote.utility?.expected_cash_utility_bdt ?? null,
-      decision: vote.decision,
-      abstentionReason: vote.abstention_reason,
-      authorizedSubsidyBdt: vote.authorized_subsidy_bdt,
-      cashYieldBdt: vote.utility?.cash_yield_bdt ?? null,
-      expectedLossBdt: vote.utility?.expected_loss_bdt ?? null,
-      volatilityCostBdt: vote.utility?.volatility_cost_bdt ?? null,
-    })),
+    cnpLog: result.cnp_negotiation_log.map(toLiveCnpMessage),
+    peerVotes: result.peer_votes.map(toLivePeerVote),
     signers: (tx?.signer_proofs ?? []).map((proof) => ({
       agentId: proof.agent_id,
       name: proof.name,
@@ -542,3 +563,29 @@ export const hasVerifiedProof = (receipt: LiveChainReceipt | undefined): boolean
       receipt.zkProof.bit_range_proofs.length > 0 &&
       receipt.zkProof.dscr_verified_ge_125,
   );
+
+/** A receipt that carries no execution evidence, only the error that explains why. */
+export const withoutEvidence = (message: string): LiveChainReceipt => ({
+  facilityId: "",
+  status: "INSUFFICIENT_EVIDENCE",
+  fsmTrace: [],
+  principalBdt: 0,
+  grossRepaymentBdt: 0,
+  netSupplierPayoutBdt: 0,
+  capitalStackBdt: 0,
+  dscr: null,
+  riskReport: null,
+  zkProof: null,
+  cnpLog: [],
+  peerVotes: [],
+  signers: [],
+  txMode: NOT_PRODUCED,
+  txStatus: NOT_PRODUCED,
+  txHash: null,
+  explorerUrl: null,
+  simulationId: null,
+  chainError: message,
+  ledger: null,
+  interceptLogs: [],
+  error: message,
+});

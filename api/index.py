@@ -14,10 +14,14 @@ Exposes zero-trust authenticated REST endpoints for the KendraFi cooperative syn
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -26,9 +30,14 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
+from api.core.risk_engine import (clear_bids, compute_request_rate, group_fund_cover, loan_ceiling,
+                                  peer_default_settlement, peer_exposure, peer_repayment_plan,
+                                  savings_deposit_split)
 from api.core.schemas import (
+    BorrowerStatement,
     minor_to_bdt,
     ExecuteScenarioRequest,
+    QuoteRequest,
     RepaymentSweepRequest,
     DefaultSweepRequest,
     ReconcileRequest,
@@ -44,6 +53,7 @@ from api.core.mfs_security import (
 )
 from api.core.persistence import (
     FacilityNotFoundError,
+    FacilityValidationError,
     PersistenceError,
     process_mfs_payment_atomic,
     create_or_update_appeal,
@@ -60,8 +70,11 @@ from api.core.zerotrust_guard import (
     get_supabase_client,
     is_production_runtime,
 )
-from api.agents.chain_gateway import select_chain_gateway
-from api.core.syndicate_fsm import SyndicateFSMRunner
+from api.agents.chain_gateway import OfflineSimulationGateway, select_chain_gateway
+from api.core.attestations import issue_sandbox_weather_attestation
+from api.core.quote import QuoteError, build_quote, facility_id_for, verify_quote
+from api.core.perception_sandbox import InvoiceReaderError, _gemini_key, known_suppliers, read_invoice_document
+from api.core.syndicate_fsm import SyndicateFSMRunner, facility_matures_at
 from api.core.rate_limit import rate_limit
 from api.core.logging_mw import StructuredLoggingMiddleware
 
@@ -158,6 +171,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(
         status_code=status.HTTP_400_BAD_REQUEST,
         content={"error": {"code": status.HTTP_400_BAD_REQUEST, "message": str(exc)}},
+    )
+
+
+@app.exception_handler(QuoteError)
+async def quote_exception_handler(request: Request, exc: QuoteError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.status_code, "reason": exc.code, "message": str(exc)}},
     )
 
 
@@ -307,6 +328,261 @@ async def liveness_probe():
     return {"status": "live"}
 
 
+@app.post("/api/kendra/quote", dependencies=[Depends(rate_limit("quote", limit=30, per_seconds=60))])
+async def quote_request(
+    payload: QuoteRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Terms the owner sees before consenting (useImplement.md §5.3.3). Nothing is created or signed."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    statement = payload.borrower_statement.model_dump() if payload.borrower_statement else None
+    return build_quote(payload.custom_text, payload.borrower_agent_id, payload.supplier_id,
+                       payload.amount_bdt, payload.tenor_days, statement=statement)
+
+
+class RateQuoteRequest(BaseModel):
+    """ADR-0008: the total rate a human-bid request's bids must fit under, from the shop's own statement."""
+    borrower_statement: BorrowerStatement
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    tenor_days: int = Field(..., ge=7, le=90)
+    supplier_id: str = Field(..., pattern=r"^[A-Z0-9-]{2,64}$")
+
+
+class HumanBid(BaseModel):
+    bid_id: str = Field(..., min_length=1, max_length=64)
+    guarantor_id: str = Field(..., min_length=1, max_length=64)
+    share_bps: int = Field(..., ge=0, le=10000)
+    rate_bps: int = Field(..., ge=0, le=10000)
+    placed_at: float = Field(..., ge=0)
+
+
+class ClearBidsRequest(BaseModel):
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    total_rate_bps: int = Field(..., ge=0, le=10000)
+    round: int = Field(..., ge=1, le=10)
+    bids: List[HumanBid] = Field(default_factory=list, max_length=8)
+
+
+@app.post("/api/kendra/rate-quote", dependencies=[Depends(rate_limit("rate_quote", limit=30, per_seconds=60))])
+async def rate_quote(
+    payload: RateQuoteRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Rule-based total rate (rate-table v1.2) with its reasons. Nothing is stored here."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return compute_request_rate(payload.borrower_statement.model_dump(), payload.amount_bdt, payload.tenor_days,
+                                payload.supplier_id)
+
+
+@app.post("/api/kendra/clear-bids", dependencies=[Depends(rate_limit("clear_bids", limit=120, per_seconds=60))])
+async def clear_human_bids(
+    payload: ClearBidsRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Clear one round of neighbour bids. Pure function: the BFF stores the outcome."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return clear_bids(payload.amount_bdt, payload.total_rate_bps, [b.model_dump() for b in payload.bids],
+                          payload.round)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "BID_INVALID", "message": str(exc)}})
+
+
+class AcceptedShare(BaseModel):
+    guarantor_id: str = Field(..., min_length=1, max_length=64)
+    accepted_share_bps: int = Field(..., ge=1, le=10000)
+    fee_bdt: float = Field(..., ge=0, le=500000.0)
+
+
+class PeerRepaymentPlanRequest(BaseModel):
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    tenor_days: int = Field(..., ge=7, le=90)
+    accepted: List[AcceptedShare] = Field(..., min_length=1, max_length=8)
+    paid_bdt: float = Field(0.0, ge=0, le=1_000_000.0)
+    start_ts: Optional[float] = Field(None, ge=0)
+    now_ts: Optional[float] = Field(None, ge=0)
+    payment_bdt: Optional[float] = Field(None, gt=0, le=1_000_000.0)
+
+
+class ExposureItem(BaseModel):
+    loan_request_id: str = Field(..., min_length=1, max_length=64)
+    stage: str = Field(..., pattern=r"^[A-Z_]{2,24}$")
+    stake_bdt: float = Field(0.0, ge=0, le=500000.0)
+    at_risk_bdt: float = Field(0.0, ge=0, le=500000.0)
+    fee_bdt: float = Field(0.0, ge=0, le=500000.0)
+    fee_earned_bdt: float = Field(0.0, ge=0, le=500000.0)
+
+
+class PeerExposureRequest(BaseModel):
+    items: List[ExposureItem] = Field(default_factory=list, max_length=200)
+    statement: Optional[BorrowerStatement] = None
+
+
+@app.post("/api/kendra/peer-repayment-plan", dependencies=[Depends(rate_limit("peer_plan", limit=240, per_seconds=60))])
+async def peer_repayment_plan_endpoint(
+    payload: PeerRepaymentPlanRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Repayment split, fees earned, money at risk and default preview for an agreed neighbour loan (ADR-0008)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return peer_repayment_plan(payload.amount_bdt, [a.model_dump() for a in payload.accepted], payload.tenor_days,
+                                   payload.paid_bdt, payload.start_ts, payload.now_ts,
+                                   payment_bdt=payload.payment_bdt)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "PLAN_INVALID", "message": str(exc)}})
+
+
+class PeerDefaultRequest(BaseModel):
+    amount_bdt: float = Field(..., ge=1000.0, le=500000.0)
+    tenor_days: int = Field(..., ge=7, le=90)
+    accepted: List[AcceptedShare] = Field(..., min_length=1, max_length=8)
+    paid_bdt: float = Field(0.0, ge=0, le=1_000_000.0)
+    guarantor_balances_bdt: Dict[str, float] = Field(default_factory=dict, max_length=8)
+    borrower_balance_bdt: float = Field(0.0, ge=0, le=100_000_000.0)
+
+
+@app.post("/api/kendra/peer-default", dependencies=[Depends(rate_limit("peer_default", limit=60, per_seconds=60))])
+async def peer_default_endpoint(
+    payload: PeerDefaultRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Guarantee call and borrower fine for a defaulted neighbour loan (rate table ``default``, ADR-0008)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if any(v < 0 for v in payload.guarantor_balances_bdt.values()):
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "DEFAULT_INVALID", "message": "balances must not be negative"}})
+    try:
+        return peer_default_settlement(payload.amount_bdt, [a.model_dump() for a in payload.accepted], payload.tenor_days,
+                                       payload.paid_bdt, payload.guarantor_balances_bdt, payload.borrower_balance_bdt)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "DEFAULT_INVALID", "message": str(exc)}})
+
+
+class SavingsSplitRequest(BaseModel):
+    amount_bdt: float = Field(..., gt=0, le=1_000_000.0)
+
+
+class LoanCeilingRequest(BaseModel):
+    outcomes: List[str] = Field(default_factory=list, max_length=500)
+
+
+class GroupFundCoverRequest(BaseModel):
+    arrears_bdt: float = Field(..., gt=0, le=1_000_000.0)
+    fund_balance_bdt: float = Field(..., ge=0, le=100_000_000.0)
+
+
+def _grameen_error(reason: str, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": reason, "message": str(exc)}})
+
+
+@app.post("/api/kendra/savings-split", dependencies=[Depends(rate_limit("savings_split", limit=120, per_seconds=60))])
+async def savings_split_endpoint(
+    payload: SavingsSplitRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Split one weekly savings deposit into personal savings and the group fund (ADR-0009)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return savings_deposit_split(payload.amount_bdt)
+    except ValueError as exc:
+        return _grameen_error("SAVINGS_INVALID", exc)
+
+
+@app.post("/api/kendra/loan-ceiling", dependencies=[Depends(rate_limit("loan_ceiling", limit=240, per_seconds=60))])
+async def loan_ceiling_endpoint(
+    payload: LoanCeilingRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Progressive lending: the next loan ceiling from the shop's past loan outcomes (ADR-0009)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return loan_ceiling(payload.outcomes)
+    except ValueError as exc:
+        return _grameen_error("CEILING_INVALID", exc)
+
+
+@app.post("/api/kendra/group-fund-cover", dependencies=[Depends(rate_limit("fund_cover", limit=60, per_seconds=60))])
+async def group_fund_cover_endpoint(
+    payload: GroupFundCoverRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """How much of a member's arrears the group fund pays now (ADR-0009)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return group_fund_cover(payload.arrears_bdt, payload.fund_balance_bdt)
+    except ValueError as exc:
+        return _grameen_error("COVER_INVALID", exc)
+
+
+@app.post("/api/kendra/peer-exposure", dependencies=[Depends(rate_limit("peer_exposure", limit=60, per_seconds=60))])
+async def peer_exposure_endpoint(
+    payload: PeerExposureRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Totals of one shop's guarantee stakes, money at risk and fees (figures are engine outputs)."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        return peer_exposure([i.model_dump() for i in payload.items],
+                             payload.statement.model_dump() if payload.statement else None)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "EXPOSURE_INVALID", "message": str(exc)}})
+
+
+class InvoiceReadRequest(BaseModel):
+    mime_type: str = Field(..., max_length=40)
+    data_base64: str = Field(..., min_length=8, max_length=5_600_000)
+
+
+@app.post("/api/kendra/invoice/read", dependencies=[Depends(rate_limit("invoice_read", limit=12, per_seconds=60))])
+async def read_invoice(
+    payload: InvoiceReadRequest,
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """Tier-0 invoice reading (Gemini vision): untrusted fields for the owner to confirm. Nothing is stored here."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    try:
+        data = base64.b64decode(payload.data_base64, validate=True)
+    except (binascii.Error, ValueError):
+        return JSONResponse(status_code=400, content={"error": {"code": 400, "reason": "INVOICE_DATA_INVALID"}})
+    try:
+        fields = await asyncio.to_thread(read_invoice_document, payload.mime_type, data)
+    except InvoiceReaderError as exc:
+        return JSONResponse(status_code=exc.status_code,
+                            content={"error": {"code": exc.status_code, "reason": exc.code, "message": str(exc)}})
+    return {**fields, "known_suppliers": known_suppliers()}
+
+
+@app.get("/api/kendra/suppliers", dependencies=[Depends(rate_limit("state", limit=60, per_seconds=60))])
+async def list_suppliers(
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """KYB-whitelisted suppliers a loan can pay, and whether the AI invoice reader is configured."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    return {"suppliers": known_suppliers(), "invoice_reader": "GEMINI_2_5_FLASH" if _gemini_key() else "UNAVAILABLE"}
+
+
 @app.post("/api/kendra/execute", dependencies=[Depends(rate_limit("execute", limit=10, per_seconds=60))])
 async def execute_scenario(
     payload: ExecuteScenarioRequest,
@@ -319,6 +595,18 @@ async def execute_scenario(
     or CUSTOM_LIVE unseen Bangla/English invoice inputs.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    if payload.quote is not None or payload.quote_hash is not None:
+        # Owner consent: execute exactly the quoted terms, once.
+        statement = payload.borrower_statement.model_dump() if payload.borrower_statement else None
+        inputs = verify_quote(payload.quote or {}, payload.quote_hash or "", statement=statement)
+        facility_id = facility_id_for(payload.quote_hash or "")
+        # shortcut: check-then-run can race for one quote_hash; add a unique insert when quotes go multi-instance.
+        if get_facility_ledger(facility_id) is not None:
+            raise QuoteError("QUOTE_ALREADY_USED", f"facility {facility_id} already exists for this quote")
+        result = runner.run_scenario("CUSTOM_LIVE",
+                                     custom_payload={"is_custom_live": True, **inputs, "borrower_statement": statement},
+                                     facility_id=facility_id)
+        return {**result, "consent": {"quote_hash": payload.quote_hash, "consented_at": int(time.time())}}
     custom_payload = None
     if payload.scenario == "CUSTOM_LIVE" or payload.custom_text or payload.amount_bdt is not None:
         custom_payload = {
@@ -329,6 +617,7 @@ async def execute_scenario(
             "supplier_id": payload.supplier_id,
             "amount_bdt": payload.amount_bdt,
             "tenor_days": payload.tenor_days,
+            "borrower_statement": payload.borrower_statement.model_dump() if payload.borrower_statement else None,
         }
     result = runner.run_scenario(payload.scenario, custom_payload=custom_payload)
     return result
@@ -433,7 +722,8 @@ async def get_credit_ledger(
         row = get_facility_ledger(facility_id)
         if row is None:
             raise FacilityNotFoundError(f"FACILITY_NOT_FOUND: Facility '{facility_id}' does not exist.")
-        return {"facility": row, "appeals": list_appeals(facility_id=facility_id)}
+        matures_at = facility_matures_at(row) if row.get("tenor_days") else None
+        return {"facility": {**row, "matures_at": matures_at}, "appeals": list_appeals(facility_id=facility_id)}
     return {"facilities": list_facility_ledgers(limit=25), "appeals": list_appeals(limit=25)}
 
 
@@ -553,12 +843,42 @@ async def execute_flash_bailout(
     The signed weather attestation is verified off-chain before the relayer call. Collateral stays locked.
     """
     await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    attestation = payload.weather_attestation
+    source = "CALLER_SUPPLIED"
+    if attestation is None and payload.use_sandbox_attestor:
+        attestation = issue_sandbox_weather_attestation(payload.facility_id)
+        source = "SANDBOX_TEST_ISSUER"
+        if attestation is None:
+            raise FacilityValidationError(
+                "SANDBOX_ATTESTOR_DISABLED_IN_PRODUCTION: no production weather oracle exists yet.",
+                code="SANDBOX_ATTESTOR_DISABLED_IN_PRODUCTION",
+            )
     result = runner.run_monsoon_grace(
         facility_id=payload.facility_id,
-        weather_attestation=payload.weather_attestation,
+        weather_attestation=attestation,
         reason=payload.trigger_reason,
     )
-    return result
+    return {**result, "attestation_source": source}
+
+
+@app.get("/api/kendra/environment", dependencies=[Depends(rate_limit("state", limit=60, per_seconds=60))])
+async def get_environment(
+    request: Request,
+    x_zerotrust_signature: Optional[str] = Header(None, alias="X-ZeroTrust-Signature"),
+    x_zerotrust_timestamp: Optional[str] = Header(None, alias="X-ZeroTrust-Timestamp"),
+):
+    """What this deployment really is, so every screen can label its evidence (useImplement.md §5.13).
+    Names and modes only: never a key, URL secret or address that is not public."""
+    await authenticate_zerotrust_request(request, x_zerotrust_signature, x_zerotrust_timestamp)
+    offline = isinstance(runner.chain_gateway, OfflineSimulationGateway)
+    production = is_production_runtime()
+    return {
+        "production": production,
+        "chain_mode": "OFFLINE_SIMULATION" if offline else "AA_WORKER",
+        "mfs_mode": "MFS_SANDBOX" if mfs_provider.simulated else "MFS_LIVE",
+        "weather_attestor": "NONE" if production else "SANDBOX_TEST_ISSUER",
+        "perception": "GEMINI" if os.getenv("GEMINI_API_KEY", "").strip() else "RULE_BASED_BANGLA_PARSER",
+    }
 
 
 @app.get("/api/kendra/state", dependencies=[Depends(rate_limit("state", limit=60, per_seconds=60))])
@@ -582,7 +902,7 @@ async def get_system_state(
         ],
         "agent_mandates": [
             {"agent_id": p.agent_id, "max_alpha_bps": p.max_alpha_bps, "min_yield_apr_bps": p.min_yield_apr_bps,
-             "max_cv": p.max_cv}
+             "max_cv": p.max_cv, "account_address": p.account_address, "observed_cv": p.observed_cv}
             for p in runner.policies.values()
         ],
         "macro_parameters": {

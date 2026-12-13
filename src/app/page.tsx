@@ -1,12 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BacktestScreen } from "@/components/BacktestScreen";
 import { CommandCenterScreen } from "@/components/CommandCenterScreen";
-import { Icon } from "@/components/Icons";
+import { Icon, type IconName } from "@/components/Icons";
+import { HistoryScreen } from "@/components/HistoryScreen";
+import { GuaranteesScreen } from "@/components/GuaranteesScreen";
+import { DefaultsScreen } from "@/components/DefaultsScreen";
+import { KendraScreen } from "@/components/KendraScreen";
+import { BiddingHistoryScreen } from "@/components/BiddingHistoryScreen";
 import { OverviewScreen } from "@/components/OverviewScreen";
+import { BacktestScreen } from "@/components/BacktestScreen";
+import { AccountMenu, NotificationBell, type AppNotification } from "@/components/AccountMenu";
 import {
-  SCENARIOS,
   type CustomLoanPayload,
   type LiveAppealResult,
   type LiveChainReceipt,
@@ -14,23 +19,69 @@ import {
   type ScenarioId,
   type UiLang,
   type ViewId,
+  type WorkspacePage,
+  WORKSPACE_PAGES,
 } from "@/data/kendraData";
 import {
-  NOT_PRODUCED,
   parseExecutionResult,
   toLiveChainReceipt,
+  withoutEvidence,
 } from "@/lib/execution-result";
+import {
+  intentFields,
+  parseNetworkState,
+  parseQuote,
+  type SignedQuote,
+  type NetworkState,
+} from "@/lib/receipt-view";
+import { chainModeLabel, statusText } from "@/components/ScenarioStatus";
 import { DURABLE_STATES, type DurableState, type FacilityLedger } from "@/types";
-import AuthNav from "@/components/AuthNav";
+import { getAuthBrowserClient } from "@/lib/supabase-auth-browser";
 import { SigningMark } from "@/components/SigningMark";
 import SmoothScroll from "@/components/SmoothScroll";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 const VIEW_INDEX: Record<ViewId, number> = {
-  overview: 0,
-  command: 1,
-  backtest: 2,
+  dashboard: 0,
+  workspace: 1,
+  request: 1,
+  backing: 2,
+  safety: 3,
+  repayment: 4,
+  guarantees: 5,
+  kendra: 6,
+  defaults: 7,
+  bids: 8,
+  history: 9,
+  risk: 10,
 };
+
+type NavPage = { id: ViewId; icon: IconName; en: string; bn: string };
+
+/** Signed-out navigation, as before sign-in existed: overview, the whole workspace on one page, the risk study. */
+const GUEST_PAGES: NavPage[] = [
+  { id: "dashboard", icon: "grid", en: "Overview", bn: "সংক্ষেপ" },
+  { id: "workspace", icon: "bolt", en: "Workspace", bn: "ওয়ার্কস্পেস" },
+  { id: "risk", icon: "chart", en: "Risk Study", bn: "ঝুঁকি সমীক্ষা" },
+];
+
+/** Signed-in navigation: one page per loan-journey step, plus history. */
+const PAGES: NavPage[] = [
+  { id: "dashboard", icon: "grid", en: "Dashboard", bn: "ড্যাশবোর্ড" },
+  { id: "request", icon: "taka", en: "Request money", bn: "টাকা চাই" },
+  { id: "backing", icon: "users", en: "Peer backing", bn: "জামিন" },
+  { id: "safety", icon: "shield", en: "Safety & payment", bn: "নিরাপত্তা ও পেমেন্ট" },
+  { id: "repayment", icon: "calendar", en: "Repayment", bn: "কিস্তি" },
+  { id: "guarantees", icon: "rings", en: "Guarantees", bn: "জামিনের অনুরোধ" },
+  { id: "kendra", icon: "hub", en: "Kendra", bn: "কেন্দ্র" },
+  { id: "defaults", icon: "alert", en: "Defaults", bn: "খেলাপি" },
+  { id: "bids", icon: "receipt", en: "Bidding history", bn: "দর কষাকষি" },
+  { id: "history", icon: "ledger", en: "History", bn: "ইতিহাস" },
+];
+const HISTORY_KEY = "kendrafi:facility-history";
+const isWorkspacePage = (v: ViewId): v is WorkspacePage | "workspace" =>
+  v === "workspace" || (WORKSPACE_PAGES as readonly string[]).includes(v);
+const NOTIFICATIONS_KEY = "kendrafi:notifications";
 
 // Remembers only the facility id + request mode so a reload can re-read the
 // server ledger. No evidence fields are cached client-side.
@@ -41,7 +92,6 @@ interface LastFacility {
   isCustom: boolean;
   customText?: string;
   borrowerAgentId?: string;
-  view?: ViewId;
 }
 
 /**
@@ -49,31 +99,6 @@ interface LastFacility {
  * (network failure or an unparsable payload). It records the error and claims
  * no chain, proof, or approval state.
  */
-const withoutEvidence = (message: string): LiveChainReceipt => ({
-  facilityId: "",
-  status: "INSUFFICIENT_EVIDENCE",
-  fsmTrace: [],
-  principalBdt: 0,
-  grossRepaymentBdt: 0,
-  netSupplierPayoutBdt: 0,
-  capitalStackBdt: 0,
-  dscr: null,
-  riskReport: null,
-  zkProof: null,
-  cnpLog: [],
-  peerVotes: [],
-  signers: [],
-  txMode: NOT_PRODUCED,
-  txStatus: NOT_PRODUCED,
-  txHash: null,
-  explorerUrl: null,
-  simulationId: null,
-  chainError: message,
-  ledger: null,
-  interceptLogs: [],
-  error: message,
-});
-
 const asDurableState = (value: unknown): DurableState | null =>
   typeof value === "string" && (DURABLE_STATES as readonly string[]).includes(value)
     ? (value as DurableState)
@@ -92,7 +117,15 @@ const fromLedger = (facilityId: string, ledger: FacilityLedger): LiveChainReceip
 });
 
 export default function HomePage() {
-  const [view, setView] = useState<ViewId>("overview");
+  const [view, setView] = useState<ViewId>("dashboard");
+  const [signedIn, setSignedIn] = useState(false);
+  // Guarantee requests waiting for this shop's answer; re-read on every page change so the nav count stays current.
+  const [guaranteesWaiting, setGuaranteesWaiting] = useState(0);
+  // ADR-0008: the neighbour-bid request open on Peer backing, and how many need this shop's bid or signature.
+  const [activeLoanRequestId, setActiveLoanRequestId] = useState<string | null>(null);
+  const [biddingWaiting, setBiddingWaiting] = useState(0);
+  // Signed out, every journey step lives on the one Workspace page.
+  const stepView = (v: ViewId): ViewId => (!signedIn && isWorkspacePage(v) ? "workspace" : v);
   const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
   const [scenario, setScenario] = useState<ScenarioId>("valid");
   const [lang, setLang] = useState<UiLang>("bn");
@@ -107,22 +140,31 @@ export default function HomePage() {
   const [customReceipt, setCustomReceipt] = useState<LiveChainReceipt | undefined>(undefined);
   const [isCustomActive, setIsCustomActive] = useState<boolean>(false);
   const [appealsByFacility, setAppealsByFacility] = useState<Record<string, LiveAppealResult>>({});
-  const timersRef = useRef<number[]>([]);
+  const [shopStatus, setShopStatus] = useState<string | null>(null);
+  const [ownShop, setOwnShop] = useState<{ shopName: string; community: string; shopAddress: string } | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [network, setNetwork] = useState<NetworkState>(() => parseNetworkState(null));
+  const [pendingQuote, setPendingQuote] = useState<{ input: CustomLoanPayload; signed: SignedQuote } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
-
-  const clearTimers = () => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-  };
-
-  useEffect(() => {
-    return () => clearTimers();
-  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  // Network parameters (APR, MDR, agent mandates) come from the server, never from constants.
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/kendra/state")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setNetwork(parseNetworkState(data));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleLanguageChange = (next: UiLang) => {
     if (next === lang) return;
@@ -190,13 +232,116 @@ export default function HomePage() {
       if (appeal) {
         setAppealsByFacility((prev) => ({ ...prev, [saved.facilityId]: appeal }));
       }
-      if (saved.view) setView(saved.view);
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Every toast is also kept in the notification inbox (this browser), newest first.
+  // shortcut: notifications are client-side; move to a server inbox when guarantors need cross-device alerts.
+  useEffect(() => {
+    try {
+      setNotifications(JSON.parse(window.localStorage.getItem(NOTIFICATIONS_KEY) ?? "[]") as AppNotification[]);
+    } catch {
+      // Corrupt or unavailable storage: start with an empty inbox.
+    }
+  }, []);
+  const pushNotification = (text: string) =>
+    setNotifications((prev) => {
+      const next = [{ id: `${Date.now()}-${prev.length}`, text, at: Date.now(), read: false }, ...prev].slice(0, 50);
+      try {
+        window.localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(next));
+      } catch {
+        // Storage can be unavailable (private mode); the inbox still works for this visit.
+      }
+      return next;
+    });
+  // Server inbox (e.g. "your guarantee was called"): read for a signed-in shop, polled, merged with the local toasts.
+  const [serverNotes, setServerNotes] = useState<{ id: string; titleEn: string; titleBn: string; bodyEn: string; bodyBn: string; read: boolean; at: string }[]>([]);
+  useEffect(() => {
+    if (!ownShop) return setServerNotes([]);
+    const pull = () =>
+      fetch("/api/notifications", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (j?.items) setServerNotes(j.items); }).catch(() => undefined);
+    void pull();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void pull(); }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [ownShop]);
+  const inbox: AppNotification[] = [
+    ...serverNotes.map((n) => ({
+      id: `srv-${n.id}`,
+      text: lang === "bn" ? `${n.titleBn} — ${n.bodyBn}` : `${n.titleEn} — ${n.bodyEn}`,
+      at: Date.parse(n.at),
+      read: n.read,
+    })),
+    ...notifications,
+  ].sort((a, b) => b.at - a.at);
+  const markNotificationsRead = () => {
+    if (serverNotes.some((n) => !n.read)) {
+      setServerNotes((prev) => prev.map((n) => ({ ...n, read: true })));
+      void fetch("/api/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "read_all" }) }).catch(() => undefined);
+    }
+    setNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, read: true }));
+      try {
+        window.localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(next));
+      } catch {
+        // see pushNotification
+      }
+      return next;
+    });
+  };
+  useEffect(() => {
+    if (toast) pushNotification(toast);
+  }, [toast]);
+
+  // A signed-in shop owner's verification status gates borrowing (see src/lib/shop-gate.ts).
+  useEffect(() => {
+    getAuthBrowserClient()
+      .auth.getSession()
+      .then(({ data }) => {
+        if (!data.session) return;
+        setSignedIn(true);
+        setView((v) => (v === "workspace" ? "request" : v));
+        fetch("/api/shop/profile")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((body) => {
+            const status = body?.shop?.status ?? null;
+            setShopStatus(status);
+            if (body?.shop?.shopName) setOwnShop({ shopName: body.shop.shopName, community: body.shop.community, shopAddress: body.shop.shopAddress ?? "" });
+            if (status === "PENDING_REVIEW") pushNotification("Your shop documents are under review · দোকান যাচাই চলছে");
+            if (status === "REJECTED") pushNotification("Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি");
+          })
+          .catch(() => setShopStatus(null));
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let cancelled = false;
+    fetch("/api/guarantees", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b: { received?: { status: string }[] } | null) => {
+        if (!cancelled) setGuaranteesWaiting(b?.received?.filter((g) => g.status === "PENDING").length ?? 0);
+      })
+      .catch(() => undefined);
+    // Requests where this shop's bid or signature is needed (also re-read every minute while bidding runs).
+    const readBidding = () =>
+      fetch("/api/loan-requests", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b: { requests?: { needsMyBid: boolean; needsMyConsent: boolean }[] } | null) => {
+          if (!cancelled) setBiddingWaiting(b?.requests?.filter((x) => x.needsMyBid || x.needsMyConsent).length ?? 0);
+        })
+        .catch(() => undefined);
+    void readBidding();
+    const timer = window.setInterval(readBidding, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [signedIn, view]);
 
   const persistFacility = (receipt: LiveChainReceipt, isCustom: boolean) => {
     if (!receipt.facilityId) return;
@@ -205,16 +350,20 @@ export default function HomePage() {
       isCustom,
       customText: receipt.customText,
       borrowerAgentId: receipt.borrowerAgentId,
-      view: "command",
     };
     try {
       window.localStorage.setItem(LAST_FACILITY_KEY, JSON.stringify(payload));
+      // shortcut: history is the facilities run from this browser; list them per org server-side once facilities carry an org id.
+      const past = JSON.parse(window.localStorage.getItem(HISTORY_KEY) ?? "[]") as string[];
+      const next = [receipt.facilityId, ...past.filter((id) => id !== receipt.facilityId)].slice(0, 30);
+      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
     } catch {
       // Storage can be unavailable (private mode); the session still works.
     }
   };
 
-  const handleNavigate = (next: ViewId) => {
+  const handleNavigate = (target: ViewId) => {
+    const next = stepView(target);
     if (next !== view) {
       const dir = VIEW_INDEX[next] >= VIEW_INDEX[view] ? "forward" : "backward";
       setNavDirection(dir);
@@ -230,17 +379,14 @@ export default function HomePage() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     }
-    if (next === "command" && !liveReceipts[scenario] && executionStep === 0) {
-      void runChoreographedScenario(scenario);
-    }
   };
 
   const runChoreographedScenario = async (target: ScenarioId) => {
-    clearTimers();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++requestSeqRef.current;
+    setPendingQuote(null);
     setIsCustomActive(false);
     setScenario(target);
     if (target !== "valid") {
@@ -249,9 +395,9 @@ export default function HomePage() {
       setRepaidSweep(false);
     }
     setIsSweeping(false);
-    if (view !== "command") {
-      setNavDirection(VIEW_INDEX.command >= VIEW_INDEX[view] ? "forward" : "backward");
-      setView("command");
+    if (!isWorkspacePage(view)) {
+      setNavDirection("forward");
+      setView(stepView("request"));
     }
     setMobileMenuOpen(false);
 
@@ -261,24 +407,8 @@ export default function HomePage() {
       wash: "SCENARIO_C_SYBIL_WASH",
     };
 
-    // Start stage progression cleanly while waiting for backend + Base Sepolia RPC
+    // Busy flag only: the rail shows real stages once the server's evidence lands.
     setExecutionStep(1);
-    const maxStage = target === "blocked" ? 2 : 4;
-    for (let step = 2; step <= maxStage; step += 1) {
-      const id = window.setTimeout(
-        () => {
-          if (seq !== requestSeqRef.current) return;
-          setExecutionStep((prev) => (prev > 0 ? step : prev));
-        },
-        (step - 1) * 320,
-      );
-      timersRef.current.push(id);
-    }
-
-    const minAnimDelay = new Promise<void>((resolve) => {
-      const id = window.setTimeout(resolve, maxStage * 320 + 120);
-      timersRef.current.push(id);
-    });
 
     let receipt: LiveChainReceipt | null = null;
     try {
@@ -297,7 +427,7 @@ export default function HomePage() {
         receipt = withoutEvidence(errMsg);
       } else {
         try {
-          receipt = toLiveChainReceipt(parseExecutionResult(data));
+          receipt = { ...toLiveChainReceipt(parseExecutionResult(data)), ...intentFields(data) };
         } catch (error) {
           receipt = withoutEvidence(
             error instanceof Error ? error.message : "Unreadable execution result",
@@ -311,7 +441,6 @@ export default function HomePage() {
       );
     }
 
-    await minAnimDelay;
     if (seq !== requestSeqRef.current) return;
     if (receipt) {
       const finalized = receipt;
@@ -322,14 +451,84 @@ export default function HomePage() {
           ? `No execution evidence: ${finalized.error ?? "unreadable response"}`
           : finalized.error
             ? `Execution failed: ${finalized.error}`
-            : SCENARIOS[target].outcomeHeadline,
+            : `${finalized.facilityId}: ${statusText(finalized, lang)}`,
       );
     }
     setExecutionStep(0);
   };
 
-  const runCustomLiveRequest = async (input: CustomLoanPayload) => {
-    clearTimers();
+  /**
+   * Step 1: ask for a quote. A clean quote waits for the owner's hold-to-sign; a held request is
+   * recorded through /execute (it stops before negotiation and commits no money) so it can be appealed.
+   */
+  const requestQuote = async (input: CustomLoanPayload) => {
+    if (executionStep > 0) return;
+    setPendingQuote(null);
+    setExecutionStep(1);
+    let data: unknown = null;
+    let ok = false;
+    try {
+      const res = await fetch("/api/kendra/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          input.invoiceId
+            ? { invoice_id: input.invoiceId, supplier_id: input.supplierId, amount_bdt: input.amountBdt,
+                tenor_days: input.tenorDays, ...(input.note ? { note: input.note } : {}),
+                ...(input.documentIds?.length ? { document_ids: input.documentIds } : {}) }
+            : { custom_text: input.customText, borrower_agent_id: input.borrowerAgentId },
+        ),
+      });
+      ok = res.ok;
+      data = await res.json().catch(() => null);
+      // A shop's request text is composed on the server from its invoice; a held request is recorded with it.
+      const composed = (data as { request_text?: unknown } | null)?.request_text;
+      if (typeof composed === "string") input = { ...input, customText: composed };
+    } catch {
+      ok = false;
+    }
+    setExecutionStep(0);
+    const signed = ok ? parseQuote(data) : null;
+    if (signed) {
+      setPendingQuote({ input, signed });
+      setView(stepView("request")); // the quote card lives with the request
+      return;
+    }
+    if (!ok) {
+      const err = (data as { error?: unknown } | null)?.error;
+      setToast(
+        err === "SHOP_VERIFICATION_PENDING"
+          ? "Your shop is still under review · দোকান যাচাই চলছে"
+          : err === "SHOP_VERIFICATION_REJECTED"
+            ? "Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি"
+            : err === "SALES_HISTORY_REQUIRED"
+              ? "Add your sales history first · আগে বিক্রির হিসাব দিন"
+              : err === "INVOICE_NOT_FOUND"
+                ? "Upload the invoice again · রসিদ আবার দিন"
+                : err === "DOCUMENT_NOT_FOUND"
+                  ? "Upload your documents again · ডকুমেন্ট আবার দিন"
+                  : `Quote failed: ${typeof err === "string" ? err : "no response"}`,
+      );
+      return;
+    }
+    await runCustomLiveRequest(input);
+  };
+
+  /** Step 2: the owner held to sign — execute exactly the quoted terms. */
+  const consentToQuote = async () => {
+    const pending = pendingQuote;
+    if (!pending) return;
+    setPendingQuote(null);
+    await runCustomLiveRequest(pending.input, {
+      quote: pending.signed.quote,
+      quote_hash: pending.signed.quoteHash,
+    });
+  };
+
+  const runCustomLiveRequest = async (
+    input: CustomLoanPayload,
+    consent?: { quote: Record<string, unknown>; quote_hash: string },
+  ) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -337,38 +536,23 @@ export default function HomePage() {
     setIsCustomActive(true);
     setRepaidSweep(false);
     setIsSweeping(false);
-    if (view !== "command") {
-      setNavDirection(VIEW_INDEX.command >= VIEW_INDEX[view] ? "forward" : "backward");
-      setView("command");
+    if (!isWorkspacePage(view)) {
+      setNavDirection("forward");
+      setView(stepView("request"));
     }
     setMobileMenuOpen(false);
 
     setExecutionStep(1);
-    for (let step = 2; step <= 4; step += 1) {
-      const id = window.setTimeout(
-        () => {
-          if (seq !== requestSeqRef.current) return;
-          setExecutionStep((prev) => (prev > 0 ? step : prev));
-        },
-        (step - 1) * 280,
-      );
-      timersRef.current.push(id);
-    }
-
-    const minAnimDelay = new Promise<void>((resolve) => {
-      const id = window.setTimeout(resolve, 4 * 280 + 100);
-      timersRef.current.push(id);
-    });
 
     let receipt: LiveChainReceipt;
     try {
       const res = await fetch("/api/kendra/execute", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(consent ? { scenario: "CUSTOM_LIVE", ...consent } : {
           scenario: "CUSTOM_LIVE",
           custom_text: input.customText,
-          borrower_agent_id: input.borrowerAgentId || "AGT-01",
+          borrower_agent_id: input.borrowerAgentId,
           ...(input.supplierId ? { supplier_id: input.supplierId } : {}),
           ...(typeof input.amountBdt === "number" && input.amountBdt > 0
             ? { amount_bdt: input.amountBdt }
@@ -387,19 +571,14 @@ export default function HomePage() {
           `HTTP ${res.status} calling /api/kendra/execute`;
         receipt = { ...withoutEvidence(errMsg), isCustomLive: true, customText: input.customText };
       } else {
-        const intent = (data.extracted_intent || {}) as Record<string, unknown>;
         try {
+          const fields = intentFields(data);
           receipt = {
             ...toLiveChainReceipt(parseExecutionResult(data)),
+            ...fields,
             isCustomLive: true,
             customText: input.customText,
-            borrowerAgentId: input.borrowerAgentId || "AGT-01",
-            supplierName:
-              typeof intent.supplier_id === "string" ? intent.supplier_id : undefined,
-            rawOcrText:
-              typeof intent.raw_ocr_text === "string" ? intent.raw_ocr_text : input.customText,
-            perceptionSource:
-              typeof data.perception_source === "string" ? data.perception_source : undefined,
+            borrowerAgentId: fields.borrowerAgentId ?? input.borrowerAgentId,
           };
         } catch (error) {
           receipt = {
@@ -422,7 +601,6 @@ export default function HomePage() {
       };
     }
 
-    await minAnimDelay;
     if (seq !== requestSeqRef.current) return;
     setCustomReceipt(receipt);
     persistFacility(receipt, true);
@@ -469,87 +647,22 @@ export default function HomePage() {
     }
   };
 
-  const handleRunRepaySweep = async () => {
-    if (isSweeping || executionStep > 0) return;
-    const activeTarget = isCustomActive ? customReceipt : liveReceipts[scenario];
-    const facilityId = activeTarget?.facilityId;
-    if (!facilityId) {
-      setToast("No facility to repay — run an execution first");
-      return;
-    }
-    setIsSweeping(true);
-    const amountBdt = activeTarget?.grossRepaymentBdt ?? 0;
-
-    try {
-      const res = await fetch("/api/kendra/repay", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ facility_id: facilityId, amount_bdt: amountBdt }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data) {
-        const errMsg =
-          data?.error?.message ||
-          (typeof data?.error === "string" ? data.error : null) ||
-          `Repayment failed (HTTP ${res.status})`;
-        setToast(errMsg);
-      } else {
-        const tx = (data.onchain_tx || {}) as Record<string, unknown>;
-        const txErr =
-          typeof tx.error === "string"
-            ? tx.error
-            : tx.status === "FAILED"
-              ? "On-chain repayment failed"
-              : undefined;
-        const yieldTotal =
-          typeof data.peer_yield_distribution?.total_yield_distributed_bdtc === "number"
-            ? data.peer_yield_distribution.total_yield_distributed_bdtc
-            : undefined;
-        if (txErr) {
-          setToast(`Repayment on-chain error: ${txErr}`);
-          return;
-        }
-        const ledger = await loadLedger(facilityId);
-        const durable = ledger ? asDurableState(ledger.status) : null;
-        patchReceiptByFacility(facilityId, {
-          repayReceipt: {
-            txMode: (tx.tx_mode as string) || "OFFLINE_SIMULATION",
-            txHash: (tx.tx_hash as string | null) ?? null,
-            blockNumber: typeof tx.block_number === "number" ? tx.block_number : 0,
-            gasUsed: typeof tx.gas_used === "number" ? tx.gas_used : undefined,
-            explorerUrl: (tx.explorer_url as string | null) ?? null,
-            badge: typeof tx.badge === "string" ? tx.badge : undefined,
-            totalYieldBdt: yieldTotal,
-          },
-          ...(ledger ? { ledger } : {}),
-          ...(durable ? { status: durable } : {}),
-        });
-        setRepaidSweep(true);
-        setToast(
-          durable === "REPAID"
-            ? `Repayment complete for ${facilityId} — ledger confirmed by the server`
-            : `Repayment submitted for ${facilityId} — awaiting ledger confirmation`,
-        );
-      }
-    } catch (err) {
-      setToast(err instanceof Error ? err.message : "Network error calling repayment endpoint");
-    } finally {
-      setIsSweeping(false);
-    }
-  };
-
   const handleRecordMfsInstallment = async (
     provider: "BKASH" | "NAGAD" | "ROCKET",
     amountBdt: number,
   ) => {
     if (isSweeping || executionStep > 0) return;
-    setIsSweeping(true);
     const activeTarget = isCustomActive ? customReceipt : liveReceipts[scenario];
     const facilityId = activeTarget?.facilityId;
-    if (!facilityId) {
+    const borrowerAgentId =
+      activeTarget?.borrowerAgentId ??
+      activeTarget?.ledger?.borrower_agent_id ??
+      activeTarget?.riskReport?.borrower_id;
+    if (!facilityId || !borrowerAgentId) {
       setToast("No facility to service — run an execution first");
       return;
     }
+    setIsSweeping(true);
     const txRef = `${provider}-${Date.now().toString(36).toUpperCase()}`;
 
     try {
@@ -560,13 +673,8 @@ export default function HomePage() {
           provider,
           provider_tx_id: txRef,
           facility_id: facilityId,
-          borrower_agent_id:
-            activeTarget?.borrowerAgentId ??
-            activeTarget?.ledger?.borrower_agent_id ??
-            activeTarget?.riskReport?.borrower_id ??
-            "AGT-01",
+          borrower_agent_id: borrowerAgentId,
           amount_bdt: amountBdt,
-          msisdn_masked: "017XX-XXX890",
         }),
       });
       const data = await res.json().catch(() => null);
@@ -593,6 +701,42 @@ export default function HomePage() {
       }
     } catch (err) {
       setToast(err instanceof Error ? err.message : "Network error sending MFS installment");
+    } finally {
+      setIsSweeping(false);
+    }
+  };
+
+  /** Reconcile ("check again"), monsoon grace or default sweep on the active facility. */
+  const handleFacilityAction = async (action: "reconcile" | "grace" | "default") => {
+    if (isSweeping || executionStep > 0) return;
+    const facilityId = (isCustomActive ? customReceipt : liveReceipts[scenario])?.facilityId;
+    if (!facilityId) {
+      setToast("No facility yet — run a request first");
+      return;
+    }
+    setIsSweeping(true);
+    try {
+      const res = await fetch(`/api/kendra/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ facility_id: facilityId }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      if (!res.ok) {
+        const msg = typeof data?.error === "string" ? data.error : `HTTP ${res.status}`;
+        setToast(
+          res.status === 401
+            ? "Sign in to act on a facility"
+            : `${action === "grace" ? "Monsoon grace" : action === "default" ? "Default sweep" : "Check"} refused: ${msg}`,
+        );
+        return;
+      }
+      const ledger = await loadLedger(facilityId);
+      const durable = ledger ? asDurableState(ledger.status) : null;
+      if (ledger) patchReceiptByFacility(facilityId, { ledger, ...(durable ? { status: durable } : {}) });
+      setToast(`${facilityId}: ${ledger?.status ?? "updated"}`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Network error");
     } finally {
       setIsSweeping(false);
     }
@@ -652,7 +796,7 @@ export default function HomePage() {
   const handleEndorseAppeal = async (payload: {
     appealId: string;
     facilityId: string;
-    guarantorAgentId: "AGT-04" | "AGT-02" | "AGT-03";
+    guarantorAgentId: string;
     decision?: "ENDORSE" | "REJECT";
   }) => {
     try {
@@ -692,21 +836,24 @@ export default function HomePage() {
     }
   };
 
-  const currentScenario = SCENARIOS[scenario];
+  const activeReceipt = isCustomActive ? customReceipt : liveReceipts[scenario];
+  const activeTone = !activeReceipt
+    ? "neutral"
+    : ["ACTIVE", "REPAID", "OFFCHAIN_PAID"].includes(activeReceipt.status) &&
+        activeReceipt.txMode !== "ONCHAIN_ERROR"
+      ? "valid"
+      : "danger";
   const headerStatusLabel =
-    executionStep === 1
-      ? "1 · Reading request"
-      : executionStep === 2
-        ? "2 · Checking cash flow"
-        : executionStep === 3
-          ? "3 · Confirming backers"
-          : executionStep === 4
-            ? "4 · Paying supplier"
-            : scenario === "valid"
-              ? "Approved · 4 of 5 signed"
-              : scenario === "blocked"
-                ? "Blocked · Unregistered seller"
-                : "Held · circular transfers";
+    executionStep > 0
+      ? lang === "bn"
+        ? "যাচাই চলছে…"
+        : "Running checks…"
+      : activeReceipt
+        ? statusText(activeReceipt, lang)
+        : lang === "bn"
+          ? "কোনো অনুরোধ চালানো হয়নি"
+          : "No request run yet";
+  const activeMode = activeReceipt?.txMode;
 
   return (
     <div className="kf-shell" data-lang-switching={langSwitching ? "true" : "false"}>
@@ -724,11 +871,11 @@ export default function HomePage() {
               <Icon name="menu" size={18} />
             </button>
 
-            <button type="button" className="kf-brand" onClick={() => handleNavigate("overview")}>
+            <button type="button" className="kf-brand" onClick={() => handleNavigate("dashboard")}>
               <span className="kf-brand-mark" aria-hidden="true">
                 <SigningMark
                   variant="seal"
-                  signed={scenario === "blocked" ? 0 : 4}
+                  signed={activeReceipt?.signers.length ?? 0}
                   size={28}
                   label="KendraFi Seal Mark"
                 />
@@ -760,35 +907,28 @@ export default function HomePage() {
               </button>
             </div>
 
-            <button
-              type="button"
-              aria-current={view === "overview" ? "page" : undefined}
-              className={`kf-nav-tab ${view === "overview" ? "is-active" : ""}`}
-              onClick={() => handleNavigate("overview")}
-            >
-              <Icon name="grid" size={16} />
-              <span>{lang === "bn" ? "সারসংক্ষেপ" : "Overview"}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-current={view === "command" ? "page" : undefined}
-              className={`kf-nav-tab ${view === "command" ? "is-active" : ""}`}
-              onClick={() => handleNavigate("command")}
-            >
-              <Icon name="command" size={16} />
-              <span>{lang === "bn" ? "ওয়ার্কস্পেস" : "Workspace"}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-current={view === "backtest" ? "page" : undefined}
-              className={`kf-nav-tab ${view === "backtest" ? "is-active" : ""}`}
-              onClick={() => handleNavigate("backtest")}
-            >
-              <Icon name="chart" size={16} />
-              <span>{lang === "bn" ? "ঝুঁকি সমীক্ষা" : "Risk Study"}</span>
-            </button>
+            {(signedIn ? PAGES : GUEST_PAGES).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                aria-current={view === p.id ? "page" : undefined}
+                className={`kf-nav-tab ${view === p.id ? "is-active" : ""}`}
+                onClick={() => handleNavigate(p.id)}
+              >
+                <Icon name={p.icon} size={16} />
+                <span>{lang === "bn" ? p.bn : p.en}</span>
+                {p.id === "backing" && biddingWaiting > 0 && (
+                  <span className="kf-nav-count kf-tabular" aria-label={`${biddingWaiting} need your bid or signature`}>
+                    {biddingWaiting}
+                  </span>
+                )}
+                {p.id === "guarantees" && guaranteesWaiting > 0 && (
+                  <span className="kf-nav-count kf-tabular" aria-label={`${guaranteesWaiting} waiting for your answer`}>
+                    {guaranteesWaiting}
+                  </span>
+                )}
+              </button>
+            ))}
           </nav>
 
           {/* Live Protocol Status Cluster */}
@@ -816,55 +956,18 @@ export default function HomePage() {
 
             <button
               type="button"
-              className={`kf-fsm-pill is-${currentScenario.tone} ${executionStep > 0 ? "is-running" : ""
+              className={`kf-fsm-pill is-${activeTone} ${executionStep > 0 ? "is-running" : ""
                 }`}
-              onClick={() => handleNavigate("command")}
-              title="Open loan workspace"
+              onClick={() => handleNavigate("safety")}
+              title="Open safety & payment"
             >
-              <span className={`kf-dot kf-dot--${currentScenario.tone}`} />
+              <span className={`kf-dot kf-dot--${activeTone}`} />
               <span className="kf-fsm-single kf-tabular">{headerStatusLabel}</span>
             </button>
 
-            {view !== "command" ? (
-              <button
-                type="button"
-                className="kf-header-cta"
-                onClick={() => runChoreographedScenario(scenario)}
-              >
-                <Icon name="bolt" size={14} />
-                <span>
-                  {lang === "bn" ? (
-                    <>
-                      খুলুন <em className="kf-btn-word">ওয়ার্কস্পেস</em>
-                    </>
-                  ) : (
-                    <>
-                      Open <em className="kf-btn-word">Workspace</em>
-                    </>
-                  )}
-                </span>
-              </button>
-            ) : (() => {
-              const activeMode = isCustomActive
-                ? customReceipt?.txMode
-                : liveReceipts[scenario]?.txMode;
-              const isLiveRpc = activeMode === "LIVE_RPC_BROADCAST";
-              return (
-                <span className="kf-net-badge">
-                  <span className={`kf-dot ${isLiveRpc ? "kf-dot--valid" : "kf-dot--warn"}`} />
-                  <span>
-                    {isLiveRpc
-                      ? "LIVE TESTNET"
-                      : lang === "bn"
-                        ? "অফলাইন সিমুলেশন"
-                        : "Offline Simulation"}
-                  </span>
-                </span>
-              );
-            })()}
-
             {/* Subtle, aligned account status */}
-            <AuthNav />
+            <NotificationBell items={inbox} lang={lang} onOpen={markNotificationsRead} />
+            <AccountMenu lang={lang} />
           </div>
         </div>
       </header>
@@ -880,36 +983,101 @@ export default function HomePage() {
 
       {/* Active View with Directional Slide & Fade */}
       <div key={view} className={`kf-view-container kf-view-slide-${navDirection}`}>
-        {view === "overview" && (
+        {view === "dashboard" && (
           <OverviewScreen
             onNavigate={handleNavigate}
             onLaunchScenario={runChoreographedScenario}
             lang={lang}
+            signedIn={!!ownShop}
+            onOpenLoan={(id, page) => {
+              setActiveLoanRequestId(id);
+              handleNavigate(page);
+            }}
           />
         )}
 
-        {view === "command" && (
+        {view === "risk" && <BacktestScreen onNavigate={handleNavigate} lang={lang} />}
+
+        {view === "history" && (
+          <HistoryScreen
+            lang={lang}
+            onOpenLoan={(id, page) => {
+              setActiveLoanRequestId(id);
+              handleNavigate(page);
+            }}
+          />
+        )}
+        {view === "guarantees" && (
+          <GuaranteesScreen
+            lang={lang}
+            onRequestMoney={() => handleNavigate("request")}
+            onOpenBidding={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("backing");
+            }}
+          />
+        )}
+        {view === "kendra" && <KendraScreen lang={lang} />}
+        {view === "defaults" && (
+          <DefaultsScreen
+            lang={lang}
+            onOpenLoan={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("repayment");
+            }}
+          />
+        )}
+        {view === "bids" && (
+          <BiddingHistoryScreen
+            lang={lang}
+            onRequestMoney={() => handleNavigate("request")}
+            onOpenBidding={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("backing");
+            }}
+            onOpenSettlement={(id, page) => {
+              setActiveLoanRequestId(id);
+              handleNavigate(page);
+            }}
+          />
+        )}
+
+        {isWorkspacePage(view) && (
           <CommandCenterScreen
+            page={view}
+            onNavigatePage={handleNavigate}
+            activeLoanRequestId={activeLoanRequestId}
+            onSelectLoanRequest={setActiveLoanRequestId}
+            onLoanRequestCreated={(id) => {
+              setActiveLoanRequestId(id);
+              handleNavigate("backing");
+            }}
             scenario={scenario}
             lang={lang}
             executionStep={executionStep}
             repaidSweep={repaidSweep}
             isSweeping={isSweeping}
-            liveReceipt={liveReceipts[scenario]}
+            // A signed-in shop sees only its own requests, never the guided demo scenarios.
+            liveReceipt={ownShop ? undefined : liveReceipts[scenario]}
             customReceipt={customReceipt}
-            isCustomActive={isCustomActive}
+            isCustomActive={ownShop ? true : isCustomActive}
+            ownShop={ownShop}
+            signedIn={signedIn}
             appealsByFacility={appealsByFacility}
-            onSelectScenario={runChoreographedScenario}
+            network={network}
+            shopStatus={shopStatus}
+            onFacilityAction={handleFacilityAction}
             onReplayScenario={() => runChoreographedScenario(scenario)}
-            onRunRepaySweep={handleRunRepaySweep}
-            onRunCustomRequest={runCustomLiveRequest}
+            onRunCustomRequest={requestQuote}
+            pendingQuote={pendingQuote?.signed ?? null}
+            onConsentQuote={consentToQuote}
+            onDiscardQuote={() => setPendingQuote(null)}
             onRecordMfsInstallment={handleRecordMfsInstallment}
             onSubmitAppeal={handleSubmitAppeal}
             onEndorseAppeal={handleEndorseAppeal}
           />
         )}
 
-        {view === "backtest" && <BacktestScreen onNavigate={handleNavigate} lang={lang} />}
       </div>
 
       {/* Minimal Sovereign Footer */}
@@ -925,12 +1093,15 @@ export default function HomePage() {
             </span>
           </span>
           <span className="kf-tabular">
-            {(isCustomActive ? customReceipt?.txMode : liveReceipts[scenario]?.txMode) ===
-              "LIVE_RPC_BROADCAST"
-              ? "12.50% APR · 1.68× cash-flow ratio · Base Sepolia Live"
-              : lang === "bn"
-                ? "১২.৫০% APR · ১.৬৮× ক্যাশ-ফ্লো অনুপাত · PyEVM সিমুলেশন"
-                : "12.50% APR · 1.68× cash-flow ratio · PyEVM Offline Simulation"}
+            {[
+              network.aprPct !== null ? `${network.aprPct.toFixed(2)}% APR` : null,
+              typeof activeReceipt?.dscr === "number"
+                ? `${activeReceipt.dscr.toFixed(2)}× ${lang === "bn" ? "ক্যাশ-ফ্লো অনুপাত" : "cash-flow ratio"}`
+                : null,
+              activeMode ? chainModeLabel(activeMode) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </div>
       </footer>

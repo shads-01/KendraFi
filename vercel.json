@@ -12,5 +12,11 @@
       "maxDuration": 60,
       "memory": 1024
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/close-rounds",
+      "schedule": "0 3 * * *"
+    }
+  ]
 }

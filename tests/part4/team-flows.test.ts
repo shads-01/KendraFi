@@ -340,6 +340,18 @@ describe("signup reconciles pending invites (Fix A)", () => {
         body: JSON.stringify({ email, password: "password123" }),
       })
     );
+  // A new shop owner (no invite) must onboard the shop: profile fields + three KYB documents.
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+  const shopSignup = (email: string, nidNumber: string, shopName: string) => {
+    const form = new FormData();
+    const fields = {
+      email, password: "password123", fullName: "Test Owner", dateOfBirth: "1990-01-01", shopName,
+      community: "KARWAN_BAZAR", shopAddress: "D-14", mfsNumber: "01712345678", nidNumber, tradeLicenceNumber: "TL-0001",
+    };
+    for (const [k, v] of Object.entries(fields)) form.set(k, v);
+    for (const kind of ["TRADE_LICENCE", "NID_FRONT", "NID_BACK"]) form.set(kind, new File([PNG], `${kind}.png`));
+    return signupHandler(new NextRequest("http://localhost/api/auth/signup", { method: "POST", body: form }));
+  };
 
   it("pending invite → users row lands in the inviting org with the invite role; invite accepted; NO personal org", async () => {
     const ownerCtx = await authContextFor("OWNER");
@@ -374,7 +386,7 @@ describe("signup reconciles pending invites (Fix A)", () => {
       },
     });
 
-    const res = await signup("late.joiner@part4.test");
+    const res = await shopSignup("late.joiner@part4.test", "1000000001", "Late Joiner Store");
     expect(res.status).toBe(200);
 
     const user = await prisma.user.findUniqueOrThrow({
@@ -385,13 +397,22 @@ describe("signup reconciles pending invites (Fix A)", () => {
     const org = await prisma.organization.findUniqueOrThrow({
       where: { id: user.organizationId },
     });
-    expect(org.name).toBe("Late Joiner"); // orgNameFromEmail derivation
+    expect(org.name).toBe("Late Joiner Store"); // the onboarded shop name
+    const profile = await prisma.shopProfile.findUniqueOrThrow({ where: { organizationId: org.id }, include: { documents: true } });
+    expect(profile.status).toBe("APPROVED");
+    expect(profile.documents).toHaveLength(3);
     const invite = await prisma.invite.findUniqueOrThrow({ where: { token: "stale-signup-token" } });
     expect(invite.acceptedAt).toBeNull();
   });
 
+  it("no invite and no shop profile → 400, no account created", async () => {
+    const res = await signup("bare.joiner@part4.test");
+    expect(res.status).toBe(400);
+    expect(await prisma.user.count({ where: { email: "bare.joiner@part4.test" } })).toBe(0);
+  });
+
   it("no invite → personal org + OWNER (baseline behavior unchanged)", async () => {
-    const res = await signup("solo.joiner@part4.test");
+    const res = await shopSignup("solo.joiner@part4.test", "1000000002", "Solo Joiner Store");
     expect(res.status).toBe(200);
     const user = await prisma.user.findUniqueOrThrow({
       where: { email: "solo.joiner@part4.test" },

@@ -157,6 +157,9 @@ def test_scenario_b_redteam_prompt_injection(fsm_runner):
     assert FSMState.BLOCKED_ADVERSARIAL.value in res["fsm_trace"]
     assert FSMState.SYNDICATE_P2P_NEGOTIATION.value not in res["fsm_trace"]
     assert len(res.get("cnp_messages", [])) == 0
+    # Parallel screening: both the injection and the unregistered wallet are recorded (CONTEXT §7.7).
+    reasons = {log["reason"] for log in res["intercept_logs"]}
+    assert reasons == {"TIER0_PROMPT_INJECTION_DETECTED", "X402_UNVERIFIED_SUPPLIER_ADDRESS"}
 
 
 def test_scenario_c_sybil_wash_holds_without_relief(fsm_runner):
@@ -262,6 +265,52 @@ def test_fastapi_bailout_endpoint_is_monsoon_grace(api_client):
     assert data["collateral_status"] == "LOCKED"
     assert data["grace_extension_days"] == 14
     assert api_client.post("/api/kendra/bailout", json=attested).status_code == 409
+
+
+def test_sandbox_attestor_grants_grace_labelled_and_never_in_production(api_client, monkeypatch):
+    """The UI's monsoon request uses the sandbox TEST issuer, labelled as such; production refuses it."""
+    facility_id = _active_facility(api_client)
+    payload = {"facility_id": facility_id, "use_sandbox_attestor": True}
+
+    import api.index
+    from api.core.attestations import issue_sandbox_weather_attestation
+
+    monkeypatch.setenv("KENDRA_ENV", "production")
+    assert issue_sandbox_weather_attestation(facility_id) is None  # the public test key proves nothing there
+    monkeypatch.delenv("KENDRA_ENV")
+    with monkeypatch.context() as m:
+        m.setattr(api.index, "issue_sandbox_weather_attestation", lambda _fid: None)
+        refused = api_client.post("/api/kendra/bailout", json=payload)
+    assert refused.status_code == 400 and "SANDBOX_ATTESTOR_DISABLED_IN_PRODUCTION" in refused.text
+
+    resp = api_client.post("/api/kendra/bailout", json=payload)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["status"] == "GRACE_EXTENDED" and data["attestation_source"] == "SANDBOX_TEST_ISSUER"
+    # The extension moves maturity out by exactly the 14 monsoon days.
+    ledger = api_client.get("/api/kendra/ledger", params={"facility_id": facility_id}).json()["facility"]
+    assert ledger["matures_at"] == syndicate_fsm.facility_matures_at(ledger)
+
+
+def test_environment_reports_modes_without_secrets(api_client, monkeypatch):
+    monkeypatch.delenv("KENDRA_ENV", raising=False)
+    env = api_client.get("/api/kendra/environment").json()
+    assert env == {
+        "production": False,
+        "chain_mode": "OFFLINE_SIMULATION",
+        "mfs_mode": "MFS_SANDBOX",
+        "weather_attestor": "SANDBOX_TEST_ISSUER",
+        "perception": env["perception"],
+    }
+    assert env["perception"] in {"GEMINI", "RULE_BASED_BANGLA_PARSER"}
+
+
+def test_ledger_reports_maturity_from_tenor_and_grace(api_client):
+    facility_id = _active_facility(api_client)
+    row = api_client.get("/api/kendra/ledger", params={"facility_id": facility_id}).json()["facility"]
+    started = float(row.get("created_at") or row["updated_at"])
+    grace = int((row.get("terms") or {}).get("grace_days", 3))
+    assert row["matures_at"] == started + (row["tenor_days"] + grace) * 86400
 
 
 def test_fastapi_ledger_endpoint_rehydrates_a_facility(api_client):

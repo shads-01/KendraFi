@@ -47,7 +47,12 @@ from api.agents.policy import DEFAULT_SANDBOX_PATH, AgentPolicy, UtilityFn, load
 from api.agents.signature_adapter import MissingAgentSignatures, collect_quorum_signatures
 from api.core.cnp_negotiation import GuaranteeRequest, run_cnp
 from api.core.attestations import SignedDataAttestation, verify_monsoon_attestation
-from api.core.risk_engine import RECONCILED_BENCHMARK_CONSTANTS, build_risk_report, compute_utility_breakdown
+from api.core.risk_engine import (
+    RECONCILED_BENCHMARK_CONSTANTS,
+    build_risk_report,
+    compute_utility_breakdown,
+    evidence_from_statement,
+)
 from api.core.risk_integration import blocked_result, risk_report_hash
 from api.core.schemas import (
     EscrowExecutionResult,
@@ -102,6 +107,7 @@ class SyndicateFSMGraphState(TypedDict, total=False):
     tx_result: Optional[Dict[str, Any]]
     ledger: Optional[Dict[str, Any]]
     intercept_log: Optional[Dict[str, Any]]
+    intercept_logs: List[Dict[str, Any]]
     bailout_result: Optional[Dict[str, Any]]
     repayment_sweep: Optional[Dict[str, Any]]
     error: Optional[str]
@@ -202,12 +208,13 @@ def node_intent_perception(state: SyndicateFSMGraphState) -> SyndicateFSMGraphSt
 
     # 2. Parallel Perception Firewall Screening (always checks original raw text if custom)
     firewall = PerceptionFirewall()
-    passed, error_code, log = firewall.screen_and_protect(extracted_intent, raw_payload=raw_input_for_firewall)
+    passed, error_code, logs = firewall.screen_all(extracted_intent, raw_payload=raw_input_for_firewall)
 
     if not passed:
         state["status"] = "BLOCKED_ADVERSARIAL"
         state["error"] = error_code
-        state["intercept_log"] = log.model_dump() if log else None
+        state["intercept_logs"] = [log.model_dump() for log in logs]
+        state["intercept_log"] = state["intercept_logs"][0] if logs else None
         return state
 
     state["status"] = "PERCEPTION_PASSED"
@@ -276,7 +283,10 @@ def node_deterministic_audit(state: SyndicateFSMGraphState) -> SyndicateFSMGraph
         facility_id=facility_id,
     )
 
-    evidence = load_borrower_evidence(borrower_id)
+    payload = state.get("invoice_payload") or {}
+    statement = payload.get("borrower_statement") if isinstance(payload, dict) else None
+    # A signed-in shop's own uploaded statement; the sandbox agents keep their calibrated 90-day data.
+    evidence = evidence_from_statement(statement) if statement else load_borrower_evidence(borrower_id)
     report = build_risk_report(
         evidence["cashflows"],
         evidence["mfs_graph"],
@@ -705,8 +715,18 @@ def build_execution_envelope(state: Dict[str, Any]) -> EscrowExecutionResult:
         capital_stack_bdt=float(_money(principal) + _money(gross)) if created else 0.0,
         tx_result=state.get("tx_result"),
         ledger=state.get("ledger"),
-        intercept_logs=[state["intercept_log"]] if state.get("intercept_log") else [],
+        intercept_logs=state.get("intercept_logs")
+        or ([state["intercept_log"]] if state.get("intercept_log") else []),
     )
+
+
+def facility_matures_at(ledger: Mapping[str, Any]) -> float:
+    """Epoch seconds after which an unpaid facility may be liquidated: settlement + tenor + ordinary grace,
+    plus the one-shot 14-day monsoon extension when it was used. The escrow re-checks this on-chain."""
+    grace_days = int((ledger.get("terms") or {}).get("grace_days", 3))
+    grace_days += 14 if ledger.get("status") == "GRACE_EXTENDED" else 0
+    started = float(ledger.get("created_at") or ledger["updated_at"])
+    return started + (int(ledger["tenor_days"]) + grace_days) * 86400
 
 
 class SyndicateFSMRunner:
@@ -766,7 +786,10 @@ class SyndicateFSMRunner:
             "fsm_trace": [FSMState.IDLE_MONITORING.value],
         }
         final_state = dict(self.app.invoke(initial_state))
-        return {**final_state, **build_execution_envelope(final_state).model_dump(mode="json")}
+        envelope = build_execution_envelope(final_state).model_dump(mode="json")
+        # The owner's private statement is evidence for this run only: it never leaves in the response.
+        final_state["invoice_payload"] = {k: v for k, v in payload.items() if k != "borrower_statement"}
+        return {**final_state, **envelope}
 
     def reconcile_pending(self, facility_id: str) -> Dict[str, Any]:
         """Re-checks a pending submission by its stored hash, or an unanswered one by its idempotency key; never resubmits."""
@@ -910,9 +933,7 @@ class SyndicateFSMRunner:
                 f"FACILITY_NOT_DEFAULTABLE: Facility '{facility_id}' has status '{ledger['status']}'.",
                 code=f"FACILITY_NOT_DEFAULTABLE_{ledger['status']}",
             )
-        grace_days = int((ledger.get("terms") or {}).get("grace_days", 3))
-        grace_days += 14 if ledger["status"] == "GRACE_EXTENDED" else 0
-        matures_at = float(ledger.get("created_at") or ledger["updated_at"]) + (ledger["tenor_days"] + grace_days) * 86400
+        matures_at = facility_matures_at(ledger)
         if (time.time() if now is None else now) < matures_at:
             raise FacilityConflictError(
                 f"FACILITY_NOT_MATURED: Facility '{facility_id}' cannot default before {int(matures_at)}.",

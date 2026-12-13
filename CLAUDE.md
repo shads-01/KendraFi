@@ -93,6 +93,14 @@ See `/docs/decisions/` for the ADR log of decisions and why they were made.
 
 ## Current phase
 
+Grameen features (ADR-0009, approved 2026-12-13) on `feat/grameen-features`: groups with a chair, the Kendra centre and
+weekly meetings, savings + group fund, loan ceiling by cycle, flexible-loan reschedule. Rules: `rate-table-v1.2.json →
+grameen`, all PROPOSED until the integration coordinator signs off. Test ledger only.
+
+Human peer bidding (ADR-0008, Option A, approved 2026-12-12) is built on `feat/user-page-real`: shops bid share and
+rate, the engine clears, everyone signs, Step 3 runs ten gates and pays the supplier in the **test ledger**, Step 4
+records repayments with the engine's split. Nothing of it settles on-chain. Rules: `docs/superpowers/contracts/rate-table-v1.2.json`.
+
 Bounded-autonomy protocol build (ADR-0006, approved 2026-12-08). **Final deadline: 2026-12-26** (Congress Day;
 the Nov 20 preliminary round is done). Five leads execute in parallel worktrees/PRs with exclusive file
 ownership per `docs/superpowers/plans/2026-12-08-kendrafi-master-roadmap.md`, coordinated by contract pack v1.1.

@@ -7,18 +7,20 @@ import {
   type LiveChainReceipt,
 } from "../lib/execution-result";
 import type { UiLang } from "../data/kendraData";
+import { BiddingLog } from "./BiddingLog";
 
 interface ExecutionEvidencePanelProps {
   receipt?: LiveChainReceipt;
   lang?: UiLang;
   variant: "cnp" | "zk" | "signatures" | "all";
+  /** Display name for a seat in the bidding log. */
+  nameFor?: (agentId: string) => string;
 }
 
 const NOT_PRODUCED_EN = "NOT PRODUCED for this execution";
 const NOT_PRODUCED_BN = "এই অনুরোধে তৈরি হয়নি";
 
 const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
-const bdt = (value: number) => `৳${value.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
 
 export function EmptyEvidence({ lang, detail }: { lang: UiLang; detail?: string }) {
   return (
@@ -35,7 +37,7 @@ export function EmptyEvidence({ lang, detail }: { lang: UiLang; detail?: string 
  * Renders only evidence that the active execution actually produced.
  * An empty field is shown as NOT_PRODUCED — never as sample data.
  */
-export function ExecutionEvidencePanel({ receipt, lang = "en", variant }: ExecutionEvidencePanelProps) {
+export function ExecutionEvidencePanel({ receipt, lang = "en", variant, nameFor }: ExecutionEvidencePanelProps) {
   const isBn = lang === "bn";
   const negotiationProduced = hasNegotiationEvidence(receipt);
   const proofProduced = hasVerifiedProof(receipt);
@@ -59,62 +61,13 @@ export function ExecutionEvidencePanel({ receipt, lang = "en", variant }: Execut
           </div>
 
           {negotiationProduced && receipt ? (
-            <>
-              <div className="kf-cnp-feed">
-                {receipt.cnpLog.map((msg, index) => (
-                  <div key={`${msg.round}-${msg.senderAgent}-${index}`} className="kf-cnp-item">
-                    <div className="kf-cnp-item-top">
-                      <span className="kf-mono-id">
-                        R{msg.round} · {msg.senderAgent} · {msg.messageType}
-                      </span>
-                      <span className="kf-tabular kf-cnp-share">{pct(msg.proposedAlpha)}</span>
-                    </div>
-                    <p>{msg.detail}</p>
-                    <p className="kf-cnp-meta kf-tabular">
-                      {msg.proposedYieldAprBps} bps ·{" "}
-                      {isBn ? "প্রত্যাশিত ক্যাশ ইউটিলিটি" : "expected cash utility"} {bdt(msg.expectedCashUtilityBdt)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              <table className="kf-table" aria-label={isBn ? "গ্যারান্টর ভোট" : "Guarantor votes"}>
-                <thead>
-                  <tr>
-                    <th scope="col">{isBn ? "এজেন্ট" : "Agent"}</th>
-                    <th scope="col">{isBn ? "ভাগ" : "Share"}</th>
-                    <th scope="col">{isBn ? "জামানত" : "Stake"}</th>
-                    <th scope="col">{isBn ? "নিট ক্যাশ" : "Cash utility"}</th>
-                    <th scope="col">{isBn ? "সিদ্ধান্ত" : "Decision"}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {receipt.peerVotes.map((vote) => (
-                    <tr key={vote.agentId}>
-                      <td>{vote.agentId}</td>
-                      <td className="kf-tabular">{pct(vote.alphaStar)}</td>
-                      <td className="kf-tabular">{bdt(vote.stakeBdt)}</td>
-                      <td className="kf-tabular">
-                        {vote.expectedCashUtilityBdt === null ? (
-                          NOT_PRODUCED
-                        ) : (
-                          <>
-                            {bdt(vote.expectedCashUtilityBdt)}
-                            {vote.authorizedSubsidyBdt > 0
-                              ? ` (+${bdt(vote.authorizedSubsidyBdt)} ${isBn ? "ওনার ভর্তুকি" : "owner subsidy"})`
-                              : ""}
-                          </>
-                        )}
-                      </td>
-                      <td>
-                        {vote.decision}
-                        {vote.abstentionReason ? <span className="kf-meta-label"> · {vote.abstentionReason}</span> : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
+            <BiddingLog
+              cnpLog={receipt.cnpLog}
+              peerVotes={receipt.peerVotes}
+              lang={lang}
+              nameFor={nameFor}
+              facilityId={receipt.facilityId || "run"}
+            />
           ) : (
             <EmptyEvidence
               lang={lang}

@@ -223,7 +223,7 @@ export function BacktestScreen({ onNavigate, lang = "en" }: BacktestScreenProps)
         <button
           type="button"
           className="kf-btn kf-btn--primary"
-          onClick={() => onNavigate("command")}
+          onClick={() => onNavigate("request")}
         >
           <Icon name="bolt" size={16} />
           <span>

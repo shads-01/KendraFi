@@ -8,9 +8,11 @@ Computes exact ACT/365 DSCR, Ghatak assortative proportional Besley-Coate stakin
 economically grounded continuation value delta*V_j, and circular wash-trading entropy.
 """
 
+import hashlib
 import json
 import math
 import os
+import time
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -58,6 +60,32 @@ CENT = Decimal("0.01")
 def money(x: Any) -> Decimal:
     """BDT rounded half-up to the paisa, matching the frozen utility reference."""
     return Decimal(str(x)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def installment_schedule(gross_bdt: Any, tenor_days: int, start_ts: Optional[float], paid_bdt: Any) -> Dict[str, Any]:
+    """Equal daily installments to the paisa; the last absorbs rounding so the rows sum to gross exactly."""
+    gross, paid, n = money(gross_bdt), money(paid_bdt), int(tenor_days or 0)
+    if gross <= 0 or n <= 0:
+        return {"rows": [], "next_due_bdt": 0.0, "next_due_at": None}
+    base = money(gross / n)
+    rows: List[Dict[str, Any]] = []
+    cum = Decimal("0")
+    next_due: Optional[Dict[str, Any]] = None
+    for k in range(1, n + 1):
+        amount = base if k < n else gross - base * (n - 1)
+        cum += amount
+        due_at = float(start_ts) + k * 86400 if start_ts else None
+        status = "PAID" if paid >= cum else ("DUE" if next_due is None else "UPCOMING")
+        row = {"n": k, "amount_bdt": float(amount), "due_at": due_at, "status": status}
+        if status == "DUE":
+            row["outstanding_bdt"] = float(min(amount, cum - paid))
+            next_due = row
+        rows.append(row)
+    return {
+        "rows": rows,
+        "next_due_bdt": next_due["outstanding_bdt"] if next_due else 0.0,
+        "next_due_at": next_due["due_at"] if next_due else None,
+    }
 
 
 def compute_utility_breakdown(
@@ -927,3 +955,508 @@ def build_risk_report(
         model_version=RISK_MODEL_VERSION,
         evidence_timestamp=evidence_ts,
     )
+
+
+# ---------------------------------------------------------------------------
+# Owner-uploaded MFS statement -> risk evidence (signed-in shops; the sandbox agents use dhaka_kendra_90d.json)
+# ---------------------------------------------------------------------------
+
+STATEMENT_MIN_DAYS = 30
+STATEMENT_MAX_DAYS = 180
+
+
+def evidence_from_statement(statement: Dict[str, Any]) -> Dict[str, Any]:
+    """Turn a shop's own MFS statement into the evidence build_risk_report reads.
+
+    ``statement`` = {shop_ref, c_sub_bdt, transfers: [{date: "YYYY-MM-DD", direction: "IN"|"OUT",
+    amount_bdt, counterparty_ref}]}. Every calendar day from the first to the last transfer becomes one
+    cash-flow row (a day with no transfers is a real zero, not a gap), and every transfer becomes an edge
+    of the borrower's transfer graph so wash attribution runs on the owner's real counterparties.
+    A statement shorter than STATEMENT_MIN_DAYS yields no evidence: build_risk_report then fails closed.
+    """
+    from datetime import date as _date
+
+    shop_ref = str(statement["shop_ref"])
+    rows = []
+    for i, t in enumerate(statement.get("transfers") or []):
+        day = _date.fromisoformat(str(t["date"]))
+        ts = int(datetime_utc_midnight(day)) + i  # keep each transfer's own order within its day
+        rows.append((day, str(t["direction"]), float(t["amount_bdt"]), str(t["counterparty_ref"]), ts))
+    if not rows:
+        return {"cashflows": [], "mfs_graph": [], "borrower_wallet": shop_ref, "c_sub": float(statement["c_sub_bdt"])}
+
+    first = min(r[0] for r in rows)
+    last = max(r[0] for r in rows)
+    span = (last - first).days + 1
+    if span < STATEMENT_MIN_DAYS or span > STATEMENT_MAX_DAYS:
+        return {"cashflows": [], "mfs_graph": [], "borrower_wallet": shop_ref, "c_sub": float(statement["c_sub_bdt"])}
+
+    inflow = np.zeros(span, dtype=np.float64)
+    outflow = np.zeros(span, dtype=np.float64)
+    graph: List[Dict[str, Any]] = []
+    for n, (day, direction, amount, counterparty, ts) in enumerate(rows):
+        idx = (day - first).days
+        incoming = direction == "IN"
+        (inflow if incoming else outflow)[idx] += amount
+        graph.append({
+            "tx_id": f"STMT-{n + 1:05d}",
+            "sender_hash": counterparty if incoming else shop_ref,
+            "receiver_hash": shop_ref if incoming else counterparty,
+            "amount_bdt": amount,
+            "timestamp_sec": ts,
+            "category": "MFS_STATEMENT",
+        })
+
+    start = int(datetime_utc_midnight(first))
+    cashflows = [
+        {
+            "day_index": d + 1,
+            "timestamp_sec": start + d * _SECONDS_PER_DAY,
+            "inflow_bdt": float(round(inflow[d], 2)),
+            "outflow_bdt": float(round(outflow[d], 2)),
+            "net_flow_bdt": float(round(inflow[d] - outflow[d], 2)),
+        }
+        for d in range(span)
+    ]
+    return {"cashflows": cashflows, "mfs_graph": graph, "borrower_wallet": shop_ref, "c_sub": float(statement["c_sub_bdt"])}
+
+
+def datetime_utc_midnight(day: Any) -> float:
+    from datetime import datetime, timezone
+
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+
+
+# ---------------------------------------------------------------------------
+# Human peer bidding (ADR-0008, contract pack rate-table-v1.2). Integer basis points throughout.
+# ---------------------------------------------------------------------------
+
+RATE_TABLE_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "docs", "superpowers", "contracts", "rate-table-v1.2.json",
+)
+FULL_COVER_BPS = 10000
+
+
+def load_rate_table(path: str = RATE_TABLE_PATH) -> Dict[str, Any]:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _daily_inflow_cv(cashflows: List[Dict[str, Any]]) -> Optional[float]:
+    inflow = np.array([float(c["inflow_bdt"]) for c in cashflows], dtype=np.float64)
+    if inflow.size < 2 or inflow.mean() <= 0:
+        return None
+    return float(inflow.std(ddof=1) / inflow.mean())
+
+
+def compute_request_rate(statement: Dict[str, Any], amount_bdt: float, tenor_days: int, supplier_id: str,
+                         table: Optional[Dict[str, Any]] = None, now: Optional[int] = None) -> Dict[str, Any]:
+    """The total flat rate (bps of principal, whole tenor) a human-bid request's bids must fit under.
+
+    Deterministic: the same statement, amount, tenor and table give the same result and inputs_hash.
+    Ineligible requests return ``eligible: False`` with the reasons and no rate."""
+    table = table or load_rate_table()
+    evidence = evidence_from_statement(statement)
+    report = build_risk_report(
+        evidence["cashflows"], evidence["mfs_graph"], [{"supplier_id": supplier_id, "amount_bdt": float(amount_bdt)}],
+        borrower_wallet=evidence["borrower_wallet"], principal_bdt=float(amount_bdt), tenor_days=int(tenor_days),
+        c_sub=evidence["c_sub"], now=now,
+    ) if evidence["cashflows"] else None
+    dscr = report.dscr if report is not None and report.status == "VERIFIED" else None
+    cv = _daily_inflow_cv(evidence["cashflows"]) if evidence["cashflows"] else None
+    inputs_hash = "0x" + hashlib.sha256(json.dumps(
+        {"data_root": report.data_root_hex if report else None, "amount_bdt": float(money(amount_bdt)),
+         "tenor_days": int(tenor_days), "supplier_id": supplier_id, "version": table["version"]}, sort_keys=True, separators=(",", ":"),
+    ).encode()).hexdigest()
+    base = {"version": table["version"], "inputs_hash": inputs_hash,
+            "dscr": None if dscr is None else round(dscr, 4), "cv": None if cv is None else round(cv, 4),
+            "risk_status": report.status if report else "INSUFFICIENT_EVIDENCE"}
+
+    reasons: List[str] = []
+    if dscr is None or cv is None:
+        return {**base, "eligible": False, "total_rate_bps": None, "band": None,
+                "reasons": ["Not enough sales history to read a cash-flow ratio (DSCR)."]}
+    if dscr < table["dscr_floor"]:
+        reasons.append(f"DSCR {dscr:.2f} is below the {table['dscr_floor']} floor.")
+    if cv > table["cv_ceiling"]:
+        reasons.append(f"Sales volatility {cv:.2f} is above the {table['cv_ceiling']} ceiling.")
+    tenor_band = next((t for t in table["tenor_bands"] if tenor_days <= t["max_days"]), None)
+    if tenor_band is None:
+        reasons.append(f"Tenor {tenor_days} days is longer than the table allows.")
+    if reasons:
+        return {**base, "eligible": False, "total_rate_bps": None, "band": None, "reasons": reasons}
+
+    dscr_band = next(b for b in table["dscr_bands"] if dscr >= b["min_dscr"])
+    cv_band = next(b for b in table["cv_bands"] if cv <= b["max_cv"])
+    total = int(dscr_band["base_rate_bps"]) + int(cv_band["add_bps"]) + int(tenor_band["add_bps"])
+    return {
+        **base, "eligible": True, "total_rate_bps": total, "band": f"{dscr_band['band']}/{cv_band['band']}",
+        "reasons": [
+            f"DSCR {dscr:.2f} → band {dscr_band['band']}: {dscr_band['base_rate_bps']} bps",
+            f"Sales volatility {cv:.2f} → {cv_band['band']}: +{cv_band['add_bps']} bps",
+            f"Tenor {tenor_days} days → +{tenor_band['add_bps']} bps",
+        ],
+    }
+
+
+def _fill_pro_rata(shares: List[int], cap: int, target: int = FULL_COVER_BPS) -> List[int]:
+    """Grow every offered share in proportion until they sum to ``target``, none above ``cap`` (water-fill).
+
+    Whole bps: floor each, then hand the leftover bps to the largest remainders (ties to the earlier index), so
+    the parts sum exactly to ``target``. The caller guarantees len(shares) * cap >= target."""
+    out: Dict[int, int] = {}
+    free = list(range(len(shares)))
+    left = target
+    while True:
+        total = sum(shares[i] for i in free)
+        capped = [i for i in free if shares[i] * left > cap * total]
+        if not capped:
+            break
+        for i in capped:
+            out[i] = cap
+            left -= cap
+        free = [i for i in free if i not in capped]
+    total = sum(shares[i] for i in free)
+    for i in free:
+        out[i] = shares[i] * left // total
+    rest = left - sum(out[i] for i in free)
+    for i in sorted(free, key=lambda i: (-(shares[i] * left % total), i))[:rest]:
+        out[i] += 1
+    return [out[i] for i in range(len(shares))]
+
+
+def _rate_ceiling(takes: List[int], rates: List[int], total_rate_bps: int) -> int:
+    """The highest whole-bps ceiling c where paying every bid min(rate, c) keeps the exact weighted rate <= the total
+    (exact, not floored, so the borrower's interest never exceeds total_rate_bps of the principal).
+
+    Bids at or under c keep their own rate; bids above it are paid c. Monotone in c, so a binary search finds it."""
+    def cost(c: int) -> int:
+        return sum(t * min(r, c) for t, r in zip(takes, rates))
+    lo, hi = 0, max(rates)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if cost(mid) <= total_rate_bps * FULL_COVER_BPS:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def clear_bids(amount_bdt: float, total_rate_bps: int, bids: List[Dict[str, Any]], round_num: int,
+               table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Clear one round of human bids (each member's latest bid: bid_id, guarantor_id, share_bps, rate_bps, placed_at).
+
+    Cheapest rate first, ties to the earliest bid, then the smaller share; the last accepted share is trimmed so
+    cover is exactly 100%. LOCKED when cover is 100% and the share-weighted rate <= total_rate_bps.
+
+    Final round (rate-table ``final_round`` = FAIR_SPLIT): if the bids still do not fit, the engine settles them
+    instead of ending with no deal. Short cover: every offered share grows pro rata to 100% (none above the single
+    cap). Over the rate: one rate ceiling is found; bids at or under it keep their rate, bids above are paid it.
+    Each entry's ``rate_bps`` is the rate paid and ``bid_rate_bps`` the rate bid. NO_DEAL only when fewer bidders
+    than 100% / cap exist. The weighted rate floors to a whole bps; each fee is BDT half-up to the paisa."""
+    table = table or load_rate_table()
+    rules = table["bidding"]
+    principal = money(amount_bdt)
+    for b in bids:
+        if not (rules["min_share_bps"] <= int(b["share_bps"]) <= rules["single_guarantor_cap_bps"]):
+            raise ValueError(f"share_bps out of range for {b['guarantor_id']}")
+        if not (0 <= int(b["rate_bps"]) <= rules["max_bid_rate_bps"]):
+            raise ValueError(f"rate_bps out of range for {b['guarantor_id']}")
+    if len({b["guarantor_id"] for b in bids}) != len(bids):
+        raise ValueError("one bid per guarantor")
+
+    final = round_num >= rules["max_rounds"] and table.get("final_round", {}).get("mode") == "FAIR_SPLIT"
+    cap = int(rules["single_guarantor_cap_bps"])
+    order = sorted(bids, key=lambda b: (int(b["rate_bps"]), float(b["placed_at"]), int(b["share_bps"])))
+    rates = [int(b["rate_bps"]) for b in order]
+    takes, remaining = [], FULL_COVER_BPS
+    for b in order:
+        take = min(int(b["share_bps"]), remaining)
+        remaining -= take
+        takes.append(take)
+    method, adjust = "BIDS", {}
+    if final and remaining > 0 and len(order) * cap >= FULL_COVER_BPS:
+        takes = _fill_pro_rata([int(b["share_bps"]) for b in order], cap)
+        method, adjust["shares_scaled_from_bps"] = "FAIR_SPLIT", FULL_COVER_BPS - remaining
+    covered = sum(takes)
+    ceiling = None
+    if covered == FULL_COVER_BPS and sum(t * r for t, r in zip(takes, rates)) // FULL_COVER_BPS > total_rate_bps:
+        ceiling = _rate_ceiling(takes, rates, int(total_rate_bps))
+        if final:
+            rates = [min(r, ceiling) for r in rates]
+            method, adjust["rate_ceiling_bps"] = "FAIR_SPLIT", ceiling
+
+    evaluated = []
+    for b, take, paid in zip(order, takes, rates):
+        evaluated.append({
+            "bid_id": b["bid_id"], "guarantor_id": b["guarantor_id"], "share_bps": int(b["share_bps"]),
+            "rate_bps": paid, "bid_rate_bps": int(b["rate_bps"]), "accepted_share_bps": take, "accepted": take > 0,
+            "amount_bdt": float(money(principal * Decimal(take) / FULL_COVER_BPS)),
+            "fee_bdt": float(money(principal * Decimal(take) * Decimal(paid) / (FULL_COVER_BPS * FULL_COVER_BPS))),
+        })
+    weighted = (sum(e["accepted_share_bps"] * e["rate_bps"] for e in evaluated) // covered) if covered else None
+    for e in evaluated:
+        e["weighted_contribution_bps"] = e["accepted_share_bps"] * e["rate_bps"] // FULL_COVER_BPS
+    interest = float(money(sum(Decimal(str(e["fee_bdt"])) for e in evaluated)))
+
+    if covered == FULL_COVER_BPS and weighted is not None and weighted <= total_rate_bps:
+        status, hint = "LOCKED", None
+    elif round_num >= rules["max_rounds"]:
+        status, hint = "NO_DEAL", None
+    elif covered < FULL_COVER_BPS:
+        status, hint = "DEFICIT", {"deficit_bps": FULL_COVER_BPS - covered}
+    else:
+        status, hint = "OVER_RATE", {"excess_rate_bps": int(weighted) - int(total_rate_bps), "ceiling_bps": ceiling}
+    return {
+        "status": status, "round": round_num, "covered_bps": covered, "weighted_rate_bps": weighted,
+        "total_rate_bps": int(total_rate_bps), "borrower_interest_bdt": interest, "amount_bdt": float(principal),
+        "bids": evaluated, "next_round_hint": hint, "method": method, "adjustment": adjust or None,
+        "version": table["version"],
+    }
+
+
+def _split_by_weights(total: Decimal, weights: List[int]) -> List[Decimal]:
+    """Split a BDT total by integer weights, paisa half-up; the last part absorbs rounding so parts sum exactly."""
+    wsum = sum(weights)
+    if not weights:
+        return []
+    if wsum <= 0:
+        return [Decimal("0.00") for _ in weights]
+    parts = [money(total * Decimal(w) / wsum) for w in weights[:-1]]
+    parts.append(total - sum(parts, Decimal("0.00")))
+    return parts
+
+
+def _principal_part(paid: Decimal, principal: Decimal, gross: Decimal) -> Decimal:
+    """How much of a payment repays principal: every taka paid is principal and interest in the gross ratio."""
+    if paid >= gross:
+        return principal
+    return money(paid * principal / gross)
+
+
+def peer_repayment_plan(amount_bdt: float, accepted: List[Dict[str, Any]], tenor_days: int, paid_bdt: float,
+                        start_ts: Optional[float] = None, now_ts: Optional[float] = None,
+                        table: Optional[Dict[str, Any]] = None, payment_bdt: Optional[float] = None) -> Dict[str, Any]:
+    """Repayment split, fees earned, stake at risk and default preview for an agreed neighbour-bid loan.
+
+    ``accepted`` = the clearing's accepted bids: [{guarantor_id, accepted_share_bps, fee_bdt}]. The borrower repays
+    principal + the sum of the guarantors' fees in equal daily instalments. Every payment is principal and interest
+    in the gross ratio; interest goes to each guarantor in proportion to their fee; principal still owed is what each
+    guarantor would carry, in proportion to their accepted share, if payments stopped now.
+    With ``payment_bdt`` the plan is after that payment, and ``payment`` says how it splits."""
+    table = table or load_rate_table()
+    grace_days = int(table["settlement"]["grace_days"])
+    if not accepted:
+        raise ValueError("no accepted guarantors")
+    if sum(int(a["accepted_share_bps"]) for a in accepted) != FULL_COVER_BPS:
+        raise ValueError("accepted shares must cover 100%")
+    principal = money(amount_bdt)
+    fees = [money(a["fee_bdt"]) for a in accepted]
+    if principal <= 0 or any(f < 0 for f in fees):
+        raise ValueError("amounts must be positive")
+    interest = sum(fees, Decimal("0.00"))
+    gross = principal + interest
+    paid_before = money(paid_bdt)
+    if paid_before < 0:
+        raise ValueError("paid_bdt must not be negative")
+    payment = None if payment_bdt is None else money(payment_bdt)
+    if payment is not None and payment <= 0:
+        raise ValueError("payment_bdt must be positive")
+    paid = paid_before + (payment or Decimal("0.00"))
+    if paid > gross:
+        raise ValueError("paid_bdt is more than the loan")
+    shares = [int(a["accepted_share_bps"]) for a in accepted]
+    fee_weights = [int(f * 100) for f in fees]
+    ids = [str(a["guarantor_id"]) for a in accepted]
+
+    schedule = installment_schedule(gross, tenor_days, start_ts, paid)
+    principal_repaid = _principal_part(paid, principal, gross)
+    interest_paid = paid - principal_repaid
+    principal_out = principal - principal_repaid
+    earned = _split_by_weights(interest_paid, fee_weights)
+    at_risk = _split_by_weights(principal_out, shares)
+    payment_split = None
+    if payment is not None:
+        pr_before = _principal_part(paid_before, principal, gross)
+        earned_before = _split_by_weights(paid_before - pr_before, fee_weights)
+        payment_split = {"amount_bdt": float(payment), "principal_bdt": float(principal_repaid - pr_before),
+                         "fees_bdt": [float(earned[i] - earned_before[i]) for i in range(len(ids))]}
+
+    base = money(schedule["rows"][0]["amount_bdt"]) if schedule["rows"] else Decimal("0.00")
+    base_principal = _principal_part(base, principal, gross)
+    base_fees = _split_by_weights(base - base_principal, fee_weights)
+
+    preview = []
+    cum = Decimal("0.00")
+    for k in range(0, len(schedule["rows"]) + 1):
+        if k:
+            cum += money(schedule["rows"][k - 1]["amount_bdt"])
+        out_k = principal - _principal_part(cum, principal, gross)
+        preview.append({"after_installments": k, "paid_bdt": float(cum), "principal_outstanding_bdt": float(out_k),
+                        "at_risk_bdt": [float(x) for x in _split_by_weights(out_k, shares)]})
+
+    now = float(now_ts) if now_ts is not None else time.time()
+    due_at = grace_ends_at = None
+    expected = Decimal("0.00")
+    if start_ts is not None:
+        due_at = float(start_ts) + int(tenor_days) * _SECONDS_PER_DAY
+        grace_ends_at = due_at + grace_days * _SECONDS_PER_DAY
+        for r in schedule["rows"]:
+            if r["due_at"] is not None and r["due_at"] <= now:
+                expected += money(r["amount_bdt"])
+    arrears = max(Decimal("0.00"), expected - paid)
+    if paid >= gross:
+        standing = "REPAID"
+    elif grace_ends_at is not None and now > grace_ends_at:
+        standing = "DEFAULT"
+    elif arrears > 0:
+        standing = "LATE"
+    else:
+        standing = "CURRENT"
+
+    return {
+        "version": table["version"],
+        "principal_bdt": float(principal), "interest_bdt": float(interest), "gross_bdt": float(gross),
+        "paid_bdt": float(paid), "outstanding_bdt": float(gross - paid),
+        "principal_repaid_bdt": float(principal_repaid), "interest_paid_bdt": float(interest_paid),
+        "principal_outstanding_bdt": float(principal_out),
+        "installment_count": len(schedule["rows"]),
+        "installment": {"amount_bdt": float(base), "principal_bdt": float(base_principal),
+                        "fees_bdt": [float(x) for x in base_fees]},
+        "guarantors": [
+            {"guarantor_id": ids[i], "accepted_share_bps": shares[i], "fee_bdt": float(fees[i]),
+             "fee_earned_bdt": float(earned[i]), "fee_pending_bdt": float(fees[i] - earned[i]),
+             "at_risk_bdt": float(at_risk[i])}
+            for i in range(len(ids))
+        ],
+        "schedule": schedule,
+        "default_preview": preview,
+        "standing": standing, "arrears_bdt": float(arrears), "expected_paid_bdt": float(expected),
+        "due_at": due_at, "grace_days": grace_days, "grace_ends_at": grace_ends_at,
+        "payment": payment_split,
+    }
+
+
+def peer_default_settlement(amount_bdt: float, accepted: List[Dict[str, Any]], tenor_days: int, paid_bdt: float,
+                            guarantor_balances_bdt: Dict[str, float], borrower_balance_bdt: float,
+                            table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """What happens to a defaulted neighbour loan (rate table ``default``).
+
+    Each guarantor's guarantee is called for their share of the unpaid principal (the plan's at_risk_bdt) and
+    collected from their wallet up to its balance. The borrower is fined ``fine_bps`` of everything still owed,
+    collected up to their balance; the collected fine goes to the guarantors by what they were called for (by
+    accepted share when nothing was called). Whatever a wallet cannot cover is a shortfall."""
+    table = table or load_rate_table()
+    fine_bps = int(table["default"]["fine_bps"])
+    plan = peer_repayment_plan(amount_bdt, accepted, tenor_days, paid_bdt, table=table)
+    outstanding = money(plan["outstanding_bdt"])
+    if outstanding <= 0:
+        raise ValueError("nothing is owed")
+    calls = []
+    for g in plan["guarantors"]:
+        called = money(g["at_risk_bdt"])
+        balance = money(guarantor_balances_bdt.get(g["guarantor_id"], 0))
+        collected = max(Decimal("0.00"), min(called, balance))
+        calls.append({"guarantor_id": g["guarantor_id"], "accepted_share_bps": g["accepted_share_bps"],
+                      "called_bdt": called, "collected_bdt": collected, "shortfall_bdt": called - collected,
+                      "fee_lost_bdt": money(g["fee_pending_bdt"])})
+    fine = money(outstanding * fine_bps / Decimal(FULL_COVER_BPS))
+    fine_collected = max(Decimal("0.00"), min(fine, money(borrower_balance_bdt)))
+    weights = [int(c["called_bdt"] * 100) for c in calls]
+    if sum(weights) == 0:
+        weights = [c["accepted_share_bps"] for c in calls]
+    fine_parts = _split_by_weights(fine_collected, weights)
+    return {
+        "version": table["version"],
+        "fine_bps": fine_bps,
+        "outstanding_bdt": float(outstanding),
+        "principal_outstanding_bdt": plan["principal_outstanding_bdt"],
+        "called_bdt": float(sum((c["called_bdt"] for c in calls), Decimal("0.00"))),
+        "collected_bdt": float(sum((c["collected_bdt"] for c in calls), Decimal("0.00"))),
+        "shortfall_bdt": float(sum((c["shortfall_bdt"] for c in calls), Decimal("0.00"))),
+        "fine": {"fine_bdt": float(fine), "collected_bdt": float(fine_collected), "unpaid_bdt": float(fine - fine_collected)},
+        "guarantors": [
+            {"guarantor_id": c["guarantor_id"], "accepted_share_bps": c["accepted_share_bps"],
+             "called_bdt": float(c["called_bdt"]), "collected_bdt": float(c["collected_bdt"]),
+             "shortfall_bdt": float(c["shortfall_bdt"]), "fee_lost_bdt": float(c["fee_lost_bdt"]),
+             "fine_share_bdt": float(fine_parts[i])}
+            for i, c in enumerate(calls)
+        ],
+    }
+
+
+def savings_deposit_split(amount_bdt: float, table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Grameen compulsory savings (rate table ``grameen.savings``): one weekly deposit, split into the member's
+    personal savings and the group fund. Paisa half-up; personal savings absorbs the rounding."""
+    table = table or load_rate_table()
+    rules = table["grameen"]["savings"]
+    amount = money(amount_bdt)
+    if amount < money(rules["weekly_min_bdt"]) or amount > money(rules["max_deposit_bdt"]):
+        raise ValueError("deposit outside the savings limits")
+    fund = money(amount * int(rules["group_fund_share_bps"]) / Decimal(FULL_COVER_BPS))
+    return {"version": table["version"], "amount_bdt": float(amount), "group_fund_bdt": float(fund),
+            "personal_bdt": float(amount - fund), "group_fund_share_bps": int(rules["group_fund_share_bps"])}
+
+
+def loan_ceiling(outcomes: List[str], table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Progressive lending (rate table ``grameen.cycles``). ``outcomes`` = the shop's closed neighbour loans, oldest
+    first, each ON_TIME, LATE or DEFAULTED. Returns the ceiling for the next loan and how it got there."""
+    table = table or load_rate_table()
+    rules = table["grameen"]["cycles"]
+    first, top = money(rules["first_ceiling_bdt"]), money(rules["max_ceiling_bdt"])
+    step = {"ON_TIME": int(rules["on_time_step_bps"]), "LATE": int(rules["late_step_bps"])}
+    ceiling, blocked, steps = first, False, []
+    for o in outcomes:
+        if o == "DEFAULTED":
+            ceiling, blocked = first, True
+        elif o in step:
+            ceiling = min(top, money(ceiling * step[o] / Decimal(FULL_COVER_BPS)))
+        else:
+            raise ValueError(f"unknown outcome {o}")
+        steps.append({"outcome": o, "ceiling_bdt": float(ceiling)})
+    nxt = min(top, money(ceiling * step["ON_TIME"] / Decimal(FULL_COVER_BPS)))
+    return {"version": table["version"], "cycle": len(outcomes) + 1, "ceiling_bdt": float(ceiling),
+            "next_if_on_time_bdt": float(nxt), "max_ceiling_bdt": float(top), "blocked": blocked, "steps": steps}
+
+
+def group_fund_cover(arrears_bdt: float, fund_balance_bdt: float) -> Dict[str, Any]:
+    """How much of a member's arrears the group fund can pay now: all of it, or what the fund holds."""
+    arrears, fund = money(arrears_bdt), money(fund_balance_bdt)
+    if arrears <= 0:
+        raise ValueError("no arrears to cover")
+    if fund < 0:
+        raise ValueError("fund balance must not be negative")
+    cover = min(arrears, fund)
+    return {"cover_bdt": float(cover), "uncovered_bdt": float(arrears - cover), "fund_after_bdt": float(fund - cover)}
+
+
+def peer_exposure(items: List[Dict[str, Any]], statement: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """One shop's guarantee exposure: stakes, money at risk and fees across its neighbour loans.
+
+    ``items`` = [{loan_request_id, stage, stake_bdt, at_risk_bdt, fee_bdt, fee_earned_bdt}], every figure already
+    an engine output. With the shop's own statement, at-risk is also set against its average 30-day inflow
+    (shown, never used as a limit)."""
+    stages: Dict[str, Dict[str, Decimal]] = {}
+    total = {"stake_bdt": Decimal("0.00"), "at_risk_bdt": Decimal("0.00"), "fee_bdt": Decimal("0.00"),
+             "fee_earned_bdt": Decimal("0.00")}
+    for it in items:
+        s = stages.setdefault(str(it["stage"]), {k: Decimal("0.00") for k in total} | {"count": Decimal(0)})
+        s["count"] += 1
+        for k in total:
+            v = money(it.get(k) or 0)
+            if v < 0:
+                raise ValueError(f"{k} must not be negative")
+            s[k] += v
+            total[k] += v
+    monthly = None
+    if statement:
+        flows = evidence_from_statement(statement)["cashflows"]
+        if flows:
+            monthly = money(float(np.mean([float(c["inflow_bdt"]) for c in flows])) * 30)
+    return {
+        "totals": {k: float(v) for k, v in total.items()},
+        "by_stage": {st: {k: (int(v) if k == "count" else float(v)) for k, v in vals.items()} for st, vals in stages.items()},
+        "avg_30d_inflow_bdt": None if monthly is None else float(monthly),
+        "at_risk_to_30d_inflow": None if not monthly else round(float(total["at_risk_bdt"] / monthly), 4),
+    }

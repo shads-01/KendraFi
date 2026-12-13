@@ -68,6 +68,13 @@ export function ScenarioStatus({ receipt, lang = "en", previewLabel }: ScenarioS
   );
 }
 
+/** Plain status text for a receipt (header pill, toasts). */
+export function statusText(receipt: LiveChainReceipt, lang: UiLang = "en"): string {
+  const known = LABELS[receipt.status];
+  if (!known) return receipt.status;
+  return lang === "bn" ? known.bn : known.en;
+}
+
 /** Chain-mode badge text; NOT_PRODUCED when the run produced no transaction result. */
 export function chainModeLabel(txMode: LiveChainReceipt["txMode"]): string {
   switch (txMode) {

@@ -1,8 +1,9 @@
-// Mandate, capital-stack, and simulation-scope truthfulness.
+// Mandate and capital-stack truthfulness. (The Risk Study page and its scope test were removed with the page.)
 // Backend mocked with the frozen v1.1 contract-pack fixtures only.
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { openWithScenarioA, showPage } from "./nav";
 
 const CANONICAL = JSON.parse(
   fs.readFileSync(
@@ -20,9 +21,8 @@ test("workspace shows the full capital stack and owner-mandate consent model", a
     });
   });
 
-  await page.goto("/");
-  await page.getByRole("button", { name: "EN", exact: true }).click();
-  await page.getByRole("button", { name: "Workspace", exact: true }).first().click();
+  await openWithScenarioA(page);
+  await showPage(page, "Safety & payment");
 
   // Full capital stack from the canonical fixture.
   const stack = page.getByTestId("capital-stack-card");
@@ -38,18 +38,4 @@ test("workspace shows the full capital stack and owner-mandate consent model", a
   await expect(mandate).toContainText("Human owner");
   await expect(mandate).toContainText("Agent");
   await expect(mandate).toContainText("not cash profit");
-});
-
-test("Risk Study is presented as a synthetic mechanism simulation, never an empirical backtest", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "EN", exact: true }).click();
-  await page.getByRole("button", { name: "Risk Study", exact: true }).click();
-
-  await expect(page.getByTestId("simulation-scope-note")).toBeVisible();
-  await expect(page.getByTestId("simulation-scope-note")).toContainText(
-    "Synthetic mechanism simulation",
-  );
-  await expect(page.getByText(/empirical backtest/)).toHaveCount(0);
 });

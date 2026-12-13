@@ -269,6 +269,21 @@ class EscrowExecutionResult(BaseModel):
     intercept_logs: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class StatementTransfer(BaseModel):
+    """One row of a shop owner's MFS statement (bKash/Nagad export), already validated by the BFF."""
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    direction: Literal["IN", "OUT"]
+    amount_bdt: float = Field(..., gt=0.0, le=10_000_000.0)
+    counterparty_ref: str = Field(..., min_length=4, max_length=80)
+
+
+class BorrowerStatement(BaseModel):
+    """A signed-in shop's own cash-flow evidence. Only the HMAC-authenticated BFF attaches it, from the database."""
+    shop_ref: str = Field(..., min_length=8, max_length=80)
+    c_sub_bdt: float = Field(..., ge=0.0, le=1_000_000.0, description="Owner's daily household cost (BDT/day)")
+    transfers: List[StatementTransfer] = Field(..., min_length=1, max_length=20000)
+
+
 class ExecuteScenarioRequest(BaseModel):
     """
     API payload for executing a multi-agent scenario or custom live Bangla/English restock request.
@@ -309,6 +324,21 @@ class ExecuteScenarioRequest(BaseModel):
         le=180,
         description="Optional repayment duration override in days",
     )
+    quote: Optional[Dict[str, Any]] = Field(
+        default=None, description="A quote from /api/kendra/quote that the owner consented to (hold-to-sign)")
+    quote_hash: Optional[str] = Field(
+        default=None, pattern=r"^0x[0-9a-f]{64}$", description="The server signature returned with that quote")
+    borrower_statement: Optional[BorrowerStatement] = None
+
+
+class QuoteRequest(BaseModel):
+    """Dry-run quote for a borrower request: Tier 0 + firewall + Tier 2 only (no CNP, no chain)."""
+    custom_text: str = Field(..., min_length=5, max_length=1500)
+    borrower_agent_id: str = Field(..., pattern=AGENT_ID_REGEX)
+    supplier_id: Optional[str] = Field(default=None, max_length=64)
+    amount_bdt: Optional[float] = Field(default=None, gt=0.0, le=500000.0)
+    tenor_days: Optional[int] = Field(default=None, ge=1, le=180)
+    borrower_statement: Optional[BorrowerStatement] = None
 
 
 class FlashBailoutRequest(BaseModel):
@@ -318,6 +348,11 @@ class FlashBailoutRequest(BaseModel):
     """
     facility_id: str = Field(..., min_length=4, description="Unique facility or invoice identifier")
     trigger_reason: str = Field(default="COVARIANT_MONSOON_SHOCK", max_length=120, description="Recorded reason")
+    use_sandbox_attestor: bool = Field(
+        default=False,
+        description="Non-production only: have the sandbox TEST issuer sign an attestation for this facility "
+                    "(labelled SANDBOX_TEST_ISSUER; not a rainfall reading). Ignored when weather_attestation is given.",
+    )
     weather_attestation: Optional[SignedDataAttestation] = Field(
         default=None, description="Signed weather attestation naming this facility; verified before any relayer call"
     )
@@ -352,7 +387,7 @@ class MFSWebhookRequest(BaseModel):
     facility_id: str = Field(..., min_length=4, description="Target KendraFi on-chain invoice/facility ID")
     borrower_agent_id: str = Field(default="AGT-01", pattern=AGENT_ID_REGEX)
     amount_bdt: float = Field(..., gt=0.0, le=500000.0)
-    msisdn_masked: str = Field(default="017XX-XXX890", max_length=32)
+    msisdn_masked: Optional[str] = Field(default=None, max_length=32, description="Masked wallet number from the linked MFS agreement; absent when none is linked")
 
 
 class MerchantAppealRequest(BaseModel):

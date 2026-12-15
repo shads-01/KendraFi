@@ -33,10 +33,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const ADMIN_IDLE_MS = 30 * 60_000;
 export const ADMIN_TOUCH_MS = 60_000;
 
-/** Production always requires AAL2; `ADMIN_REQUIRE_MFA=false` is honoured only in development/test. */
+/**
+ * Fail closed: AAL2 is required everywhere except development/test, where only an
+ * explicit `ADMIN_REQUIRE_MFA=false` opts out. Unset/staging NODE_ENV requires MFA.
+ */
 export function adminMfaRequired(): boolean {
-  if (process.env.NODE_ENV === "production") return true;
-  return process.env.ADMIN_REQUIRE_MFA === "true";
+  const env = process.env.NODE_ENV;
+  if (env === "development" || env === "test") return process.env.ADMIN_REQUIRE_MFA !== "false";
+  return true;
 }
 
 /** Decode (not verify) the cookie session's JWT payload. Only called after getUser() validated it. */
@@ -194,8 +198,9 @@ async function touchSession(supabase: Supa, sessionId: string, adminId: string):
  */
 export async function requireAdmin(
   action: AdminAction,
-  options: { allowAal1?: boolean } = {},
+  options: { allowAal1?: boolean; recordDenials?: boolean } = {},
 ): Promise<AdminContext> {
+  const recordDenials = options.recordDenials ?? true;
   const auth = await getAuthContext();
   if (!auth) throw new AdminError(401, "unauthenticated");
 
@@ -207,7 +212,7 @@ export async function requireAdmin(
     select: { id: true, role: true, disabledAt: true },
   });
   if (!grant || grant.disabledAt || !(ADMIN_ROLES as readonly string[]).includes(grant.role)) {
-    await recordDenied(auth, null, grant?.disabledAt ? "disabled" : "no_grant", action);
+    if (recordDenials) await recordDenied(auth, null, grant?.disabledAt ? "disabled" : "no_grant", action);
     throw new AdminError(404, "not_found");
   }
 
@@ -219,17 +224,20 @@ export async function requireAdmin(
   }
 
   if (!canAdmin(grant.role, action)) {
-    await recordDenied(auth, grant, "forbidden", action);
+    if (recordDenials) await recordDenied(auth, grant, "forbidden", action);
     throw new AdminError(403, "forbidden");
   }
 
   return { auth, adminId: grant.id, role: grant.role as AdminRole, sessionId };
 }
 
-/** Non-throwing variant for shells that only decide what to render. */
+/**
+ * Non-throwing variant for shells that only decide what to render. It never
+ * writes ADMIN_ACCESS_DENIED rows: probing is not an access attempt.
+ */
 export async function getAdminContext(action: AdminAction = "dashboard:read"): Promise<AdminContext | null> {
   try {
-    return await requireAdmin(action);
+    return await requireAdmin(action, { recordDenials: false });
   } catch (e) {
     if (e instanceof AdminError) return null;
     throw e;
@@ -246,9 +254,13 @@ function safeAdminPath(next: string): string {
  * Server-page guard: 401 → /login?next=…, non-admin → notFound(), AAL1 →
  * /admin/mfa, wrong role → overview with a denied flag. Never renders content.
  */
-export async function requireAdminPage(action: AdminAction, nextPath = "/admin"): Promise<AdminContext> {
+export async function requireAdminPage(
+  action: AdminAction,
+  nextPath = "/admin",
+  options: { allowAal1?: boolean } = {},
+): Promise<AdminContext> {
   try {
-    return await requireAdmin(action);
+    return await requireAdmin(action, { allowAal1: options.allowAal1 });
   } catch (e) {
     if (!(e instanceof AdminError)) throw e;
     if (e.status === 401) redirect(`/login?next=${encodeURIComponent(safeAdminPath(nextPath))}`);

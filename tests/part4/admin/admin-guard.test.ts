@@ -295,6 +295,55 @@ describe("requireAdmin — per-session idle", () => {
     expect(arg.where.lastSeenAt.lt).toBeInstanceOf(Date);
   });
 
+  it("a concurrent first touch (P2002 on upsert) is tolerated", async () => {
+    m.activityFindUnique.mockResolvedValue(null);
+    m.activityUpsert.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
+    const g = await load();
+    await expect(g.requireAdmin("shop:read")).resolves.toMatchObject({ sessionId: SESSION_A });
+  });
+
+  it("other upsert failures propagate", async () => {
+    m.activityFindUnique.mockResolvedValue(null);
+    m.activityUpsert.mockRejectedValue(new Error("db down"));
+    const g = await load();
+    await expect(g.requireAdmin("shop:read")).rejects.toThrow("db down");
+  });
+
+  it("the touch guard compares against exactly now − 60s", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date("2026-12-15T12:00:00.000Z");
+      vi.setSystemTime(now);
+      m.activityFindUnique.mockResolvedValue({ adminId: ADMIN_ID, lastSeenAt: new Date(now.getTime() - 60_000) });
+      const g = await load();
+      await g.requireAdmin("shop:read");
+      const arg = m.activityUpdateMany.mock.calls[0][0];
+      expect(arg.where.lastSeenAt.lt.getTime()).toBe(now.getTime() - 60_000);
+      expect(arg.data.lastSeenAt.getTime()).toBe(now.getTime());
+      m.activityUpdateMany.mockClear();
+      m.activityFindUnique.mockResolvedValue({ adminId: ADMIN_ID, lastSeenAt: new Date(now.getTime() - 59_999) });
+      await g.requireAdmin("shop:read");
+      expect(m.activityUpdateMany).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("exactly 30 minutes idle is still accepted; one millisecond more is idle", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date("2026-12-15T12:00:00.000Z");
+      vi.setSystemTime(now);
+      m.activityFindUnique.mockResolvedValue({ adminId: ADMIN_ID, lastSeenAt: new Date(now.getTime() - 30 * 60_000) });
+      const g = await load();
+      await expect(g.requireAdmin("shop:read")).resolves.toBeTruthy();
+      m.activityFindUnique.mockResolvedValue({ adminId: ADMIN_ID, lastSeenAt: new Date(now.getTime() - 30 * 60_000 - 1) });
+      await expectAdminError(g.requireAdmin("shop:read"), 401, "session_idle");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a session row owned by another admin grant → 401", async () => {
     m.activityFindUnique.mockResolvedValue({
       adminId: "77777777-7777-4777-8777-777777777777",
@@ -336,6 +385,15 @@ describe("getAdminContext", () => {
     m.grantFindUnique.mockResolvedValue(null);
     const g = await load();
     await expect(g.getAdminContext()).resolves.toBeNull();
+  });
+
+  it("never writes ADMIN_ACCESS_DENIED rows (probing is not an access attempt)", async () => {
+    m.grantFindUnique.mockResolvedValue(null);
+    const g = await load();
+    await g.getAdminContext();
+    m.grantFindUnique.mockResolvedValue({ id: ADMIN_ID, role: "REVIEWER", disabledAt: null });
+    await g.getAdminContext("ledger:read");
+    expect(m.auditCreate).not.toHaveBeenCalled();
   });
 
   it("returns the context for an active admin", async () => {

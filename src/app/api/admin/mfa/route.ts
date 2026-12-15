@@ -9,8 +9,11 @@ import {
 } from "@/lib/admin/guard";
 
 // Self-service TOTP enrollment/challenge/verify for an active admin at AAL1
-// (design §7 MFA). Every call goes through the cookie-bound Supabase client;
-// the TOTP secret and otpauth URI are never returned, persisted, or logged.
+// (design §7 MFA). Every call goes through the cookie-bound Supabase client.
+// The raw `secret`/`uri` fields are never returned as text, persisted, or
+// logged; the QR image necessarily encodes them for the authenticator app.
+// Only `verify` (a code guess) uses the 5/minute MFA bucket; enroll/challenge
+// use the ordinary mutation bucket so one typo cannot lock out enrollment.
 
 export const dynamic = "force-dynamic";
 
@@ -87,8 +90,6 @@ export async function POST(req: Request) {
     if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
       return fail(415, "unsupported_media_type", requestId);
     }
-    await adminRateLimit("mfa", admin.adminId);
-
     let raw: unknown;
     try {
       raw = await req.json();
@@ -97,12 +98,19 @@ export async function POST(req: Request) {
     }
     const input = parseInput(raw);
     if (!input) return fail(400, "invalid_input", requestId);
+    await adminRateLimit(input.action === "verify" ? "mfa" : "mutation", admin.adminId);
 
     const supabase = createAuthServerClient();
     if (input.action === "enroll") {
+      // Defense in depth: an AAL1 session must not add a factor beside a verified one.
+      const factors = await supabase.auth.mfa.listFactors();
+      if (factors.error) return fail(502, "mfa_unavailable", requestId);
+      if ((factors.data?.all ?? []).some((f) => f.status === "verified")) {
+        return fail(409, "mfa_already_enrolled", requestId);
+      }
       const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp" });
       if (error || !data || data.type !== "totp") return fail(400, "mfa_failed", requestId);
-      // Only the QR image leaves the server; `secret` and `uri` are dropped here.
+      // `secret` and `uri` are dropped; only the QR image leaves the server.
       return ok({ factorId: data.id, qrCode: data.totp.qr_code }, requestId);
     }
     if (input.action === "challenge") {

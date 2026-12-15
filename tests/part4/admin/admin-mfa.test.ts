@@ -128,7 +128,7 @@ beforeEach(() => {
   m.challenge.mockResolvedValue({ data: { id: CHALLENGE_ID, type: "totp", expires_at: 0 }, error: null });
   m.verify.mockResolvedValue({ data: { access_token: "new" }, error: null });
   m.listFactors.mockResolvedValue({
-    data: { all: [{ id: FACTOR_ID, factor_type: "totp", status: "verified", friendly_name: "phone" }], totp: [] },
+    data: { all: [{ id: FACTOR_ID, factor_type: "totp", status: "unverified", friendly_name: "phone" }], totp: [] },
     error: null,
   });
 });
@@ -146,6 +146,30 @@ describe("MFA gate on admin surfaces", () => {
     const g = await guard();
     const err = await g.requireAdmin("shop:read").catch((e) => e);
     expect(err).toMatchObject({ status: 403, code: "mfa_required" });
+  });
+
+  it("NODE_ENV unset or staging requires AAL2 even without the variable (fail closed)", async () => {
+    for (const env of ["", "staging"]) {
+      vi.stubEnv("NODE_ENV", env);
+      vi.stubEnv("ADMIN_REQUIRE_MFA", "false");
+      const g = await guard();
+      expect(await g.requireAdmin("shop:read").catch((e) => e)).toMatchObject({ status: 403, code: "mfa_required" });
+    }
+  });
+
+  it("development without an explicit opt-out requires AAL2", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("ADMIN_REQUIRE_MFA", "");
+    const g = await guard();
+    expect(await g.requireAdmin("shop:read").catch((e) => e)).toMatchObject({ code: "mfa_required" });
+  });
+
+  it("requireAdminPage with allowAal1 renders the MFA page at AAL1 instead of looping", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const g = await guard();
+    await expect(g.requireAdminPage("mfa:manage", "/admin/mfa", { allowAal1: true })).resolves.toMatchObject({
+      adminId: ADMIN_ID,
+    });
   });
 
   it("production ignores ADMIN_REQUIRE_MFA=false and requires AAL2", async () => {
@@ -212,7 +236,7 @@ describe("/api/admin/mfa", () => {
     expect(body).toEqual({
       currentLevel: "aal1",
       nextLevel: "aal2",
-      factors: [{ id: FACTOR_ID, type: "totp", status: "verified", name: "phone" }],
+      factors: [{ id: FACTOR_ID, type: "totp", status: "unverified", name: "phone" }],
     });
   });
 
@@ -236,6 +260,28 @@ describe("/api/admin/mfa", () => {
     await r.POST(post({ action: "enroll" }));
     expect(m.auditCreate).not.toHaveBeenCalled();
     for (const call of m.activityUpsert.mock.calls) expect(JSON.stringify(call)).not.toContain(TOTP_SECRET);
+  });
+
+  it("enroll is refused at AAL1 when a verified factor already exists", async () => {
+    m.listFactors.mockResolvedValue({
+      data: { all: [{ id: FACTOR_ID, factor_type: "totp", status: "verified", friendly_name: "phone" }], totp: [] },
+      error: null,
+    });
+    const r = await route();
+    const res = await r.POST(post({ action: "enroll" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("mfa_already_enrolled");
+    expect(m.enroll).not.toHaveBeenCalled();
+  });
+
+  it("enroll/challenge use the mutation bucket so a mistyped code cannot block enrollment", async () => {
+    const r = await route();
+    await r.POST(post({ action: "challenge", factorId: FACTOR_ID }));
+    expect(m.rpc).toHaveBeenCalledWith("check_rate_limit_atomic", {
+      p_scope_key: `admin:mutation:${ADMIN_ID}`,
+      p_limit: 30,
+      p_window_seconds: 60,
+    });
   });
 
   it("challenge returns the challenge id", async () => {
@@ -271,7 +317,7 @@ describe("/api/admin/mfa", () => {
     await expect(g.requireAdmin("shop:read")).resolves.toMatchObject({ adminId: ADMIN_ID });
   });
 
-  it("limits attempts to 5/minute per admin", async () => {
+  it("limits code attempts (verify) to 5/minute per admin", async () => {
     m.rpc.mockResolvedValue({ data: { allowed: false, count: 5, retry_after: 33 }, error: null });
     const r = await route();
     const res = await r.POST(post({ action: "verify", factorId: FACTOR_ID, challengeId: CHALLENGE_ID, code: "123456" }));

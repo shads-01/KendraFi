@@ -151,7 +151,9 @@ Repository migrations do not prove RLS/grant hardening for `organizations`, `use
 
 A platform admin uses a dedicated email/account, not a shop account. Each staff user has a public `users` row linked to `auth_user_id`, an operations-only `Organization` with no `ShopProfile`, and shop-team role `VIEWER` solely to satisfy the existing auth context. Platform authority comes only from `platform_admins`.
 
-A self-contained `scripts/admin-provision.mjs` uses existing `pg` and `@supabase/supabase-js` packages with `node --env-file=.env.local`; no TS runner or `server-only` import is added. It:
+A self-contained `scripts/admin-provision.mjs` uses existing `pg` and `@supabase/supabase-js` packages with `node --env-file=.env.local`; no TS runner or `server-only` import is added. It supports provision and disable, and both paths write auditable system rows because no admin UI exists in P0.
+
+Provisioning:
 
 1. Accepts email and platform role.
 2. Uses Supabase Admin to find or invite the Auth identity; never prints secrets or sets a known password.
@@ -159,6 +161,13 @@ A self-contained `scripts/admin-provision.mjs` uses existing `pg` and `@supabase
 4. Creates the operations organization, public user, and admin grant transactionally.
 5. Writes `ADMIN_BOOTSTRAP` audit evidence.
 6. Creates the first `SUPER_ADMIN` only when no active one exists. Later REVIEWER/SUPPORT/AUDITOR accounts require an active SUPER_ADMIN and are provisioned by the same script until the P2 UI exists. Additional SUPER_ADMIN creation is deferred to P2.
+
+Disable/offboarding:
+
+1. Accepts email, a 5–500 character reason, and sets `disabled_at` transactionally with an `ADMIN_DISABLE` audit row before global session revocation.
+2. Revokes Supabase sessions for the target's `authUserId`, never soft-deletes the public user.
+3. Refuses to disable the last active `SUPER_ADMIN` by default. An explicit documented emergency flag may override that refusal, records `meta.emergency = true`, and is intended only for break-glass use with the service-role operator's accountability.
+4. Re-provisioning the same email creates a new active grant with a new audit row; the old disabled row and its sessions remain historical.
 
 ### Auth context and errors
 
@@ -241,10 +250,12 @@ Existing APPROVED shops remain APPROVED at migration; there is no destructive ba
 Every upload, document review, final shop decision, suspension, and reinstatement locks the shop profile first. Document rows needed by the operation are then locked in fixed `DOCUMENT_KINDS` order.
 
 1. Upload locks the profile, upserts the current document, sets `reuploaded_at`, and applies the status policy in one transaction.
-2. Document review locks the profile/document, requires `PENDING_REVIEW` and the exact `expectedSha256`, then updates status/note/time and writes `DOC_REVIEW`. A hash mismatch returns `409 document_changed`.
-3. Final approval locks the profile and all three documents, rechecks kind, current hash, and `VERIFIED`, then performs the guarded shop update, notification, and audit. Approval records the three accepted hashes in safe audit metadata.
-4. Request changes requires at least one currently rejected document and lists only current rejected kinds in the notification.
-5. Streaming does not lock; it records `DOC_VIEW` before bytes are returned. The later review hash prevents stale viewing from becoming approval.
+2. Streaming does not lock; it records `DOC_VIEW` before bytes are returned. Safe metadata records document ID, kind, MIME type, size, and SHA-256 — never bytes or PII.
+3. Document review locks the profile/document, requires a matching `DOC_VIEW` by the same admin for the same document ID and SHA-256, requires `PENDING_REVIEW` and the exact `expectedSha256`, then updates status/note/time and writes `DOC_REVIEW`. Missing proof or a hash mismatch returns `409 document_changed`; possession of metadata alone is not enough to verify unseen bytes.
+4. Final approval locks the profile and all three documents, rechecks kind, current hash, `VERIFIED`, and that the approving admin has a matching current-hash `DOC_VIEW` for every required kind, then performs the guarded shop update, notification, and audit. Approval records the three accepted hashes in safe audit metadata. Different reviewers may not pool views; the final approver must have viewed all three.
+5. Request changes requires at least one currently rejected document and lists only current rejected kinds in the notification.
+
+Because profile and document rows are locked together, a document cannot be replaced between proof lookup and decision. If a re-upload raced before either lock, the operation observes the new hash and fails rather than approving stale bytes.
 
 This protocol prevents both “verified unseen bytes” and “approved while a document became pending.” Real concurrent PostgreSQL tests are mandatory.
 
@@ -257,11 +268,13 @@ Suspension blocks new commitments, not fulfillment of existing obligations.
 - New loan requests, manual bids, auto-bid rule changes, and automatic bid execution.
 - Guarantee acceptance and new signatures, including already-locked terms; an existing consent window may expire instead.
 - Group creation, new invitations, invitation acceptance, and administrative group actions.
+- Starting a flexible-loan reschedule or casting a reschedule vote. An already-open vote may expire and default under existing rules; suspension does not rewrite its history.
+- Creating a new group-fund arrears cover/advance when the borrower or acting chair is not APPROVED. Repaying an existing advance remains allowed.
 - Disbursement of an AGREED but not yet disbursed loan.
 
 ### Allowed while SUSPENDED
 
-- Ordinary borrower repayment and fund-advance repayment.
+- Ordinary borrower repayment and repayment of an existing fund advance.
 - Borrower cancellation of an existing pre-disbursement request and read-only views.
 - Savings withdrawal under existing rules.
 - Existing group membership and existing disbursed-loan history remain intact.
@@ -270,9 +283,10 @@ Suspension blocks new commitments, not fulfillment of existing obligations.
 
 - `saveBid()` locks/re-reads the request and shop, requiring BIDDING on the expected round and an APPROVED guarantor before superseding or inserting a bid.
 - `signTerms()` locks/re-reads request and shop before inserting consent, preserving existing party/terms checks.
+- Reschedule request/vote and `coverArrears()` lock/re-read the participant profiles they depend on and require APPROVED before creating the request, vote, or new advance.
 - Auto-bid execution filters on current APPROVED profiles and revalidates in its transaction.
 - Disbursement retains its external engine/gate fast path, then locks party profiles in deterministic ID order and rechecks every party is APPROVED inside the disbursement transaction before any wallet or status mutation.
-- Repayment remains free of an approved-status requirement.
+- Repayment and existing-advance repayment remain free of an approved-status requirement.
 
 AccountMenu, ProfileClient, and CommandCenterScreen receive distinct `SUSPENDED`, `REJECTED`, and `PENDING_REVIEW` copy; none falls back to “No shop profile” or generic verification pending incorrectly.
 
@@ -303,7 +317,7 @@ ADR-0010 explicitly allows read-only SQL sums/counts of stored reporting values.
 - Business mutations write changed fields, reason, actor, request metadata, and notifications in the same transaction. Audit failure rolls back the mutation.
 - `DOC_VIEW` and `PII_REVEAL` insert before content is returned; failure means no content.
 - Audit diffs never include document bytes, full PII, full card numbers, environment values, or access tokens.
-- Action codes for P0: `ADMIN_BOOTSTRAP`, `ADMIN_ACCESS_DENIED`, `DOC_VIEW`, `DOC_REVIEW`, `PII_REVEAL`, `KYB_CHANGES_REQUESTED`, `SHOP_APPROVE`, `SHOP_REJECT`, `SHOP_SUSPEND`, `SHOP_REINSTATE`.
+- Action codes for P0: `ADMIN_BOOTSTRAP`, `ADMIN_DISABLE`, `ADMIN_ACCESS_DENIED`, `DOC_VIEW`, `DOC_REVIEW`, `PII_REVEAL`, `KYB_CHANGES_REQUESTED`, `SHOP_APPROVE`, `SHOP_REJECT`, `SHOP_SUSPEND`, `SHOP_REINSTATE`.
 - The existing `scripts/review-shop.mjs` direct-document/decision workflow and its runbook references are retired at launch. It is not left as an unaudited bypass.
 - No `merchant_private_cashflows`, parsed sales transfers, unmasked exports, or raw env values are exposed.
 
@@ -343,8 +357,10 @@ Place migration/race tests under `tests/part4/admin-db/`; the Docker-backed `tes
 - Audit UPDATE/DELETE/TRUNCATE rejection and rollback after audit failure.
 - RLS/grants with real test roles.
 - Stale hash, concurrent re-upload/review, re-upload/approval, double decision, and legacy-backlog races.
+- Review/approval rejected without a matching current-hash `DOC_VIEW`, and accepted after one.
 - Suspended repayment allowed; request/bid/auto-bid/consent/group acceptance/disbursement blocked, including the transactional disbursement race.
-- Provision success, duplicate refusal, and bootstrap audit evidence.
+- Suspended/non-approved reschedule request or vote and fund-cover creation blocked; repayment of an existing advance remains allowed.
+- Provision/disable success, duplicate refusal, last-SUPER_ADMIN refusal, emergency override audit, and bootstrap audit evidence.
 
 ### Real browser E2E
 
@@ -398,4 +414,4 @@ The builder may choose ordinary implementation details that do not alter behavio
 
 ## 19. Approval requested
 
-Approval of this document confirms the chosen P0 scope and, specifically: dedicated staff accounts; per-session idle plus production MFA; metadata-only Evidence; no review claims; the re-upload and legacy-backlog policies; suspension of already-locked signatures; current-only KYB byte retention with hash audits; accurately named stored dashboard metrics; and the real Supabase/PostgreSQL verification gates.
+Approval of this document confirms the chosen P0 scope and, specifically: dedicated staff accounts; per-session idle plus production MFA; an audited disable/offboarding command with last-SUPER_ADMIN protection; metadata-only Evidence; no review claims; the re-upload and legacy-backlog policies; document review/approval only after matching current-hash views; suspension of already-locked signatures, reschedule creation/votes, and new fund-cover advances; current-only KYB byte retention with hash audits; accurately named stored dashboard metrics; and the real Supabase/PostgreSQL verification gates.

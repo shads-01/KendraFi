@@ -93,6 +93,13 @@ See `/docs/decisions/` for the ADR log of decisions and why they were made.
 
 ## Current phase
 
+Admin panel P0 (ADR-0010, design `docs/superpowers/specs/2026-12-15-admin-panel-p0-design.md`) on `feat/admin-panel`:
+KYB review (hash-bound, race-safe), scoped shop directory and detail, overview, audited suspension and reinstatement,
+audit viewer, MFA enrolment. New shops launch as `PENDING_REVIEW`; the direct-SQL `scripts/review-shop.mjs` is retired.
+Implementation complete; repository release is **not** done: the real-PostgreSQL suites, `test:auth`, `test:e2e`,
+`test:e2e:admin` (Task 12 needs `E2E_ADMIN_*` infrastructure) and `forge test` were not run in the last session.
+Test ledger only. Architecture: `architecture/13-admin.md`.
+
 Grameen features (ADR-0009, approved 2026-12-13) on `feat/grameen-features`: groups with a chair, the Kendra centre and
 weekly meetings, savings + group fund, loan ceiling by cycle, flexible-loan reschedule. Rules: `rate-table-v1.2.json →
 grameen`, all PROPOSED until the integration coordinator signs off. Test ledger only.

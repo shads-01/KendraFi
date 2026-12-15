@@ -9,6 +9,7 @@ import {
   parseGuaranteeRequest,
   toGuaranteeView,
 } from "@/lib/guarantees";
+import { shopBlockOf } from "@/lib/shop-status";
 
 // GET /api/guarantees — the caller's shop's guarantee requests: the ones it sent and the ones it was asked.
 export async function GET() {
@@ -37,7 +38,8 @@ export async function POST(req: NextRequest) {
 
     const shop = await callerShop(ctx);
     if (!shop) return NextResponse.json({ error: "no_shop_profile" }, { status: 404 });
-    if (shop.status !== "APPROVED") return NextResponse.json({ error: "SHOP_VERIFICATION_PENDING" }, { status: 403 });
+    const block = shopBlockOf(shop.status);
+    if (block) return NextResponse.json({ error: block.error }, { status: block.status });
     if (fields.guarantorIds.includes(shop.id)) return NextResponse.json({ error: "cannot_guarantee_self" }, { status: 400 });
 
     const guarantors = await prisma.shopProfile.findMany({

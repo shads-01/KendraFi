@@ -1,7 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { assertShopsApprovedInTx, commitmentFail } from "@/lib/shop-status";
+import { assertShopsApprovedInTx, commitmentFail, shopBlockOf } from "@/lib/shop-status";
 import { COMMUNITIES } from "@/lib/shop-onboarding";
 import { isUuid, paidOf, planFor } from "@/lib/loan-requests";
 import { post as walletPost, reference, WalletError } from "@/lib/wallet";
@@ -70,7 +70,8 @@ const shopName = async (id: string, db: Tx | typeof prisma = prisma) =>
 
 /** A shop starts a group as its chair and invites neighbours from its community. The centre is made on first use. */
 export async function createGroup(shop: Shop, name: string, memberIds: string[]): Promise<{ id: string } | Fail> {
-  if (shop.status !== "APPROVED") return { error: "SHOP_VERIFICATION_PENDING", status: 403 };
+  const block = shopBlockOf(shop.status);
+  if (block) return block;
   if (memberIds.includes(shop.id)) return { error: "invalid_members", status: 400 };
   if (await activeMembership(shop.id)) return { error: "already_in_group", status: 409 };
   try {

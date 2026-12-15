@@ -3,6 +3,7 @@ import { authzErrorResponse, requirePermission } from "@/lib/auth-context";
 import { callerShop } from "@/lib/guarantees";
 import { normalizeMfsNumber } from "@/lib/shop-onboarding";
 import { CHANNELS, parseMoney, post, reference, run, WalletError, type Channel } from "@/lib/wallet";
+import { shopBlockOf } from "@/lib/shop-status";
 
 export const KEY = /^[A-Za-z0-9-]{8,64}$/;
 
@@ -11,7 +12,8 @@ export async function moverShop() {
   const ctx = await requirePermission("wallet:move");
   const shop = await callerShop(ctx);
   if (!shop) return { fail: NextResponse.json({ error: "no_shop_profile" }, { status: 404 }) };
-  if (shop.status !== "APPROVED") return { fail: NextResponse.json({ error: "SHOP_VERIFICATION_PENDING" }, { status: 403 }) };
+  const block = shopBlockOf(shop.status);
+  if (block) return { fail: NextResponse.json({ error: block.error }, { status: block.status }) };
   return { shop };
 }
 

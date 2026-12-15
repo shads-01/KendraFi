@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import { composeRequestText, latestStatement, ownShop, parseLoanFields, SHOP_AGENT_SEAT } from "@/lib/shop-loan";
 import { prisma } from "@/lib/prisma";
+import { shopBlockOf } from "@/lib/shop-status";
 
 const AGENT_ID = /^AGT-\d{2}$/;
 
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
   const { ctx, shop } = await ownShop();
   if (ctx && shop) {
     if (shop.status !== "APPROVED") {
-      const error = shop.status === "REJECTED" ? "SHOP_VERIFICATION_REJECTED" : "SHOP_VERIFICATION_PENDING";
+      const error = shopBlockOf(shop.status)?.error ?? "SHOP_VERIFICATION_PENDING";
       return NextResponse.json({ error }, { status: 403 });
     }
     const fields = parseLoanFields(body);

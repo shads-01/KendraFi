@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ownShop } from "@/lib/shop-loan";
 import { prisma } from "@/lib/prisma";
 import { checkDocument } from "@/lib/shop-onboarding";
+import { shopBlockOf } from "@/lib/shop-status";
 
 const MAX_REQUEST_DOCUMENT_BYTES = 4 * 1024 * 1024;
 // shortcut: a flat daily cap stops one shop filling Postgres with blobs; move to a Storage bucket quota when bytes move there.
@@ -14,7 +15,8 @@ export async function POST(req: NextRequest) {
   const { ctx, shop } = await ownShop();
   if (!ctx) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   if (!shop) return NextResponse.json({ error: "no_shop_profile" }, { status: 404 });
-  if (shop.status !== "APPROVED") return NextResponse.json({ error: "SHOP_VERIFICATION_PENDING" }, { status: 403 });
+  const block = shopBlockOf(shop.status);
+  if (block) return NextResponse.json({ error: block.error }, { status: block.status });
 
   const form = await req.formData().catch(() => null);
   const file = form?.get("document");

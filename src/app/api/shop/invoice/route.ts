@@ -4,6 +4,7 @@ import { ownShop } from "@/lib/shop-loan";
 import { prisma } from "@/lib/prisma";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import { sniffMimeType } from "@/lib/shop-onboarding";
+import { shopBlockOf } from "@/lib/shop-status";
 
 const MAX_INVOICE_BYTES = 4 * 1024 * 1024;
 
@@ -29,7 +30,8 @@ export async function POST(req: NextRequest) {
   const { ctx, shop } = await ownShop();
   if (!ctx) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   if (!shop) return NextResponse.json({ error: "no_shop_profile" }, { status: 404 });
-  if (shop.status !== "APPROVED") return NextResponse.json({ error: "SHOP_VERIFICATION_PENDING" }, { status: 403 });
+  const block = shopBlockOf(shop.status);
+  if (block) return NextResponse.json({ error: block.error }, { status: block.status });
 
   const form = await req.formData().catch(() => null);
   const file = form?.get("invoice");

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import { latestStatement, ownShop, SHOP_AGENT_SEAT } from "@/lib/shop-loan";
 import { recordNegotiation } from "@/lib/negotiations";
+import { shopBlockOf } from "@/lib/shop-status";
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,7 +18,7 @@ export async function POST(req: NextRequest) {
     if (ctx && shop && shopRun) {
       // A signed-in shop's request is a real borrowing request: only an approved shop, only its own evidence.
       if (shop.status !== "APPROVED") {
-        const error = shop.status === "REJECTED" ? "SHOP_VERIFICATION_REJECTED" : "SHOP_VERIFICATION_PENDING";
+        const error = shopBlockOf(shop.status)?.error ?? "SHOP_VERIFICATION_PENDING";
         return NextResponse.json({ error }, { status: 403 });
       }
       const statement = await latestStatement(shop.id, shop.organizationId);

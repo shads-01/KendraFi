@@ -28,7 +28,7 @@ function bad(): never {
   throw new AdminError(400, "invalid_input");
 }
 
-async function lockTarget(tx: Tx, admin: AdminContext, profileId: string): Promise<LockedProfile> {
+export async function lockTarget(tx: Tx, admin: AdminContext, profileId: string): Promise<LockedProfile> {
   const profile = await lockProfile(tx, profileId);
   if (!profile) throw new AdminError(404, "not_found");
   // P0 forbids staff-owned shops; reject defensively anyway (design §8).

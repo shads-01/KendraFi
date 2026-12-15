@@ -49,6 +49,7 @@ const STATUS_TEXT: Record<string, { en: string; bn: string; tone: string }> = {
   PENDING_REVIEW: { en: "Verification pending", bn: "যাচাই চলছে", tone: "var(--kf-warn, #B7791F)" },
   APPROVED: { en: "Verified shop", bn: "যাচাইকৃত দোকান", tone: "var(--kf-good)" },
   REJECTED: { en: "Documents not accepted", bn: "ডকুমেন্ট গ্রহণ করা হয়নি", tone: "var(--kf-accent-ink)" },
+  SUSPENDED: { en: "Shop suspended", bn: "দোকান স্থগিত", tone: "var(--kf-accent-ink)" },
 };
 
 function initials(name: string | null | undefined, email: string) {

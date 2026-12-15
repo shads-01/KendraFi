@@ -78,6 +78,8 @@ const ERR: Record<string, { en: string; bn: string }> = {
   recipient_not_found: { en: "No verified shop has that wallet number or email.", bn: "এই ওয়ালেট নম্বর বা ইমেইলে কোনো যাচাইকৃত দোকান নেই।" },
   self_transfer: { en: "You cannot send money to your own wallet.", bn: "নিজের ওয়ালেটে টাকা পাঠানো যায় না।" },
   SHOP_VERIFICATION_PENDING: { en: "Your shop must be verified to move money.", bn: "টাকা লেনদেনের জন্য দোকান যাচাইকৃত হতে হবে।" },
+  SHOP_VERIFICATION_REJECTED: { en: "Your shop documents were not accepted. Money moves are closed.", bn: "দোকানের ডকুমেন্ট গ্রহণ করা হয়নি। টাকা লেনদেন বন্ধ।" },
+  SHOP_SUSPENDED: { en: "Your shop is suspended. New commitments are paused; repayments continue.", bn: "দোকান স্থগিত। নতুন দায় বন্ধ; কিস্তি পরিশোধ চলবে।" },
   forbidden: { en: "Your role cannot do this. Ask the shop owner.", bn: "আপনার ভূমিকায় এটি করা যায় না। দোকানের মালিককে বলুন।" },
   unauthenticated: { en: "Your session has ended — please sign in again.", bn: "আপনার সেশন শেষ হয়েছে — আবার সাইন ইন করুন।" },
   wrong_current_password: { en: "The current password is not right.", bn: "বর্তমান পাসওয়ার্ড সঠিক নয়।" },
@@ -694,6 +696,13 @@ export default function ProfileClient({ initialLang, initialTab, initialAction }
 
   return (
     <main className="kf-pf" lang={lang}>
+      {profile?.shop?.status === "SUSPENDED" ? (
+        <p className="kf-custom-note" role="status" data-testid="shop-suspended">
+          {lang === "bn"
+            ? "আপনার দোকান স্থগিত। নতুন ঋণের অনুরোধ, বিড ও স্বাক্ষর বন্ধ; কিস্তি পরিশোধ চলবে।"
+            : "Your shop is suspended. New loan requests, bids and signatures are paused; repayments continue."}
+        </p>
+      ) : null}
       <div className="kf-pf-bg" aria-hidden="true"><i /><i /><i /></div>
       <header className="kf-pf-top">
         <Link href="/" className="kf-pf-back"><Icon name="arrowRight" size={16} /><span>{t("Back to dashboard", "ড্যাশবোর্ডে ফিরুন")}</span></Link>

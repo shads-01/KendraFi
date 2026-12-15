@@ -501,6 +501,8 @@ export default function HomePage() {
           ? "Your shop is still under review · দোকান যাচাই চলছে"
           : err === "SHOP_VERIFICATION_REJECTED"
             ? "Your shop documents were not accepted · ডকুমেন্ট গ্রহণ করা হয়নি"
+            : err === "SHOP_SUSPENDED"
+              ? "Your shop is suspended · দোকান স্থগিত"
             : err === "SALES_HISTORY_REQUIRED"
               ? "Add your sales history first · আগে বিক্রির হিসাব দিন"
               : err === "INVOICE_NOT_FOUND"

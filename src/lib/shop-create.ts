@@ -9,9 +9,9 @@ import {
   type UploadedDocument,
 } from "@/lib/shop-onboarding";
 
-// shortcut: every new shop is approved on creation while there is no KYB reviewer; set to "PENDING_REVIEW"
-// (the column default) once documents are reviewed by a person again. The documents are still stored.
-export const NEW_SHOP_STATUS = "APPROVED";
+// Launch switch (admin panel P0): every new shop waits for a named reviewer in the admin KYB queue.
+// Nothing becomes APPROVED on creation; only an audited admin decision approves a shop.
+export const NEW_SHOP_STATUS = "PENDING_REVIEW";
 
 /** Shop fields + KYB files from a multipart form (the browser is the trust boundary). */
 export async function readShopForm(form: FormData | null) {

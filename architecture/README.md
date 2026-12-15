@@ -24,6 +24,7 @@ through a whole neighbour loan, open [simulation.html](simulation.html) in a bro
 | Wallet (account menu) | Wallet | [08-wallet](08-wallet.md) | `src/lib/wallet.ts`, `src/app/api/wallet/` |
 | Profile / Team | Profile, Team | [09-identity](09-identity.md) | `ProfileClient.tsx`, `src/lib/rbac.ts` |
 | Signed-out demo | Overview, Workspace, Risk Study | [10-ai-agent-demo](10-ai-agent-demo.md) | `CommandCenterScreen.tsx`, `api/core/` |
+| Admin panel (staff) | Operations console / অপারেশন কনসোল | [13-admin](13-admin.md) | `src/app/admin/`, `src/lib/admin/` |
 
 Data model for all of the above: [11-data-model](11-data-model.md).
 

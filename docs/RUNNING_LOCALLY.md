@@ -93,14 +93,20 @@ Open http://127.0.0.1:3000.
 
 New shop owners register at http://127.0.0.1:3000/signup with full name, date of birth, MFS number, NID number,
 shop name, community (Karwan Bazar for now), shop address/stall, trade licence number, the trade licence and
-both sides of the NID card. The shop stays **pending review** and cannot request a loan until an operator approves it:
+both sides of the NID card. The shop stays **pending review** and cannot request a loan until a reviewer approves it.
 
-```bash
-node --env-file=.env.local scripts/review-shop.mjs list
-node --env-file=.env.local scripts/review-shop.mjs docs owner@example.com ~/kyb-review   # look at the 3 files
-node --env-file=.env.local scripts/review-shop.mjs approve owner@example.com
-node --env-file=.env.local scripts/review-shop.mjs reject owner@example.com "NID photo unreadable"
-```
+Reviewers work in the admin panel at http://127.0.0.1:3000/admin (sign in with a platform admin account, see below):
+
+1. Open **KYB review**, pick a shop, and open each of the three documents. Opening a document is recorded in the
+   audit log; a verify or reject decision is bound to the exact copy you saw.
+2. Verify or reject each document with a note, then **Approve shop** once all three are verified (or **Request
+   re-upload** for rejected documents).
+3. Every decision, reveal and suspension is written to `admin_audit_log` with your reason.
+
+The old direct-SQL review script (`scripts/review-shop.mjs`) has been retired. There is no unaudited review path.
+
+**Legacy shops** approved before the review trail existed appear under **KYB review → Legacy backlog**. Confirm the
+review, or reject the shop, from that view.
 
 ### Platform admin accounts (admin panel P0)
 

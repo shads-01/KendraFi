@@ -89,6 +89,8 @@ const ERRORS: Record<string, [string, string]> = {
   too_many_pending: ["At most 4 open guarantee requests.", "একসাথে সর্বোচ্চ ৪টি খোলা অনুরোধ।"],
   invalid_message: ["Say what the money is for first.", "আগে লিখুন টাকা কী কাজে লাগবে।"],
   SHOP_VERIFICATION_PENDING: ["Your shop is still under review.", "আপনার দোকান যাচাই চলছে।"],
+  SHOP_VERIFICATION_REJECTED: ["Your shop documents were not accepted.", "আপনার দোকানের ডকুমেন্ট গ্রহণ করা হয়নি।"],
+  SHOP_SUSPENDED: ["Your shop is suspended. New loan requests are paused.", "আপনার দোকান স্থগিত। নতুন ঋণের অনুরোধ বন্ধ।"],
   ABOVE_LOAN_CEILING: ["This is above your loan ceiling for this cycle. Repay on time to raise it.", "এই চক্রে আপনার ঋণসীমার চেয়ে বেশি। সময়মতো শোধ করলে সীমা বাড়বে।"],
   LOAN_BLOCKED_AFTER_DEFAULT: ["New loans are blocked after a default.", "খেলাপি হওয়ার পর নতুন ঋণ বন্ধ।"],
   guarantor_not_in_group: ["You are in a group: pick guarantors from your group.", "আপনি একটি দলে আছেন: দলের সদস্যদের মধ্য থেকে জামিনদার বেছে নিন।"],

@@ -163,7 +163,7 @@ describe("POST /api/shop/profile (an existing account registers its shop)", () =
     const res = await shopForm({ organizationId: "someone-else", status: "REJECTED" });
     expect(res.status).toBe(201);
     const { data } = mocks.profileCreate.mock.calls[0][0];
-    expect(data).toMatchObject({ shopName: "Rahim Store", organizationId: "org-9", userId: "user-9", status: "APPROVED" });
+    expect(data).toMatchObject({ shopName: "Rahim Store", organizationId: "org-9", userId: "user-9", status: "PENDING_REVIEW" });
     expect(data.documents.create).toHaveLength(3);
   });
 });
@@ -191,7 +191,7 @@ describe("POST /api/auth/signup with a shop profile", () => {
     mocks.txUserFindFirst.mockResolvedValue({ id: "u-old", authUserId: "auth-1", organizationId: "org-old", role: "OWNER" });
     const res = await signupForm();
     expect(res.status).toBe(200);
-    expect(mocks.profileCreate.mock.calls[0][0].data).toMatchObject({ organizationId: "org-old", userId: "u-old", status: "APPROVED" });
+    expect(mocks.profileCreate.mock.calls[0][0].data).toMatchObject({ organizationId: "org-old", userId: "u-old", status: "PENDING_REVIEW" });
   });
 
   it("refuses an incomplete profile before any account is created", async () => {
@@ -212,7 +212,7 @@ describe("POST /api/auth/signup with a shop profile", () => {
   it("stores the profile pending review with all three documents", async () => {
     const res = await signupForm();
     expect(res.status).toBe(200);
-    expect((await res.json()).shop_status).toBe("APPROVED");
+    expect((await res.json()).shop_status).toBe("PENDING_REVIEW");
     const { data } = mocks.profileCreate.mock.calls[0][0];
     expect(data).toMatchObject({ shopName: "Rahim Store", community: "KARWAN_BAZAR", mfsNumber: "01712345678", organizationId: "org-1", userId: "user-1" });
     expect(data.documents.create.map((d: { kind: string; mimeType: string }) => `${d.kind}:${d.mimeType}`)).toEqual([

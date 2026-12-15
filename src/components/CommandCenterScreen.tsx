@@ -320,6 +320,10 @@ export function CommandCenterScreen({
                         ? isBn
                             ? "আপনার দোকানের ডকুমেন্ট গ্রহণ করা হয়নি। ঋণের অনুরোধ বন্ধ আছে।"
                             : "Your shop documents were not accepted. Loan requests are closed."
+                        : shopStatus === "SUSPENDED"
+                          ? isBn
+                            ? "আপনার দোকান স্থগিত। নতুন ঋণের অনুরোধ ও বিড বন্ধ; আগের কিস্তি শোধ চলবে।"
+                            : "Your shop is suspended. New loan requests and bids are paused; repayments continue."
                         : isBn
                           ? "যাচাই চলছে: আপনার দোকানের ডকুমেন্ট অনুমোদনের পর ঋণের অনুরোধ করা যাবে।"
                           : "Verification pending: you can request a loan once your shop documents are approved."}

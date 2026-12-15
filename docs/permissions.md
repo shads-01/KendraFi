@@ -72,6 +72,58 @@ role changes between OWNER/ADMIN peers go through the OWNER). A missing
 - Roles live in `users.role` (DB CHECK: OWNER/ADMIN/MEMBER/VIEWER) and are read
   per request by `getAuthContext()`.
 
+## Platform Admin Matrix (Admin Panel P0, ADR-0010)
+
+Source of truth: `src/lib/admin/rbac.ts` (`ADMIN_PERMISSIONS_MATRIX` + `canAdmin()`).
+This table mirrors that file; a drift test in `tests/part4/admin/admin-rbac.test.ts`
+fails if they diverge. Platform roles are separate from the shop-team roles above —
+shop-team roles never grant platform authority and platform roles never grant
+shop-team actions. Unknown roles and unknown actions fail closed. No resource-aware
+special cases in P0.
+
+| Action | SUPER_ADMIN | REVIEWER | SUPPORT | AUDITOR |
+|---|---|---|---|---|
+| dashboard:read | yes | yes | yes | yes |
+| shop:read | yes | yes | yes | yes |
+| pii:reveal | yes | yes | yes | no |
+| kyb:read | yes | yes | no | yes |
+| kyb:read_document | yes | yes | no | no |
+| kyb:review | yes | yes | no | no |
+| kyb:decide | yes | yes | no | no |
+| shop:suspend | yes | no | yes | no |
+| shop:reinstate | yes | no | no | no |
+| loan:read | yes | yes | yes | yes |
+| kendra:read | yes | yes | yes | yes |
+| ledger:read | yes | no | yes | yes |
+| notice:read | yes | no | yes | no |
+| audit:read | yes | no | no | yes |
+| audit:read_own | yes | yes | yes | yes |
+| system:read | yes | yes | yes | yes |
+| mfa:manage | yes | yes | yes | yes |
+
+Tab map for `/admin/shops/[id]?tab=…` (`ADMIN_TAB_PERMISSIONS`). Page navigation
+hides inaccessible tabs, but the server independently enforces the same rule:
+
+| Tab | Action |
+|---|---|
+| profile | shop:read |
+| documents | shop:read (metadata; byte streaming additionally requires `kyb:read_document`) |
+| team | shop:read |
+| wallet | ledger:read |
+| loans | loan:read |
+| group | kendra:read |
+| evidence | shop:read (metadata-only in P0) |
+| notifications | notice:read |
+| activity | audit:read — roles without `audit:read` see only their own rows via `audit:read_own` |
+
+Notes:
+
+- `mfa:manage` is self-service MFA enrollment/challenge for any valid admin
+  (`/admin/mfa`); production additionally requires AAL2 (`ADMIN_REQUIRE_MFA`,
+  see `.env.example`).
+- Suspension blocks new commitments only — repayment and other existing
+  obligations stay available to a suspended shop.
+
 ## Public Routes
 
 Defined in `src/middleware.ts`; everything else requires an authenticated

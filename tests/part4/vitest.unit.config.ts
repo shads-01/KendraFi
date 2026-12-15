@@ -32,6 +32,7 @@ export default defineConfig({
       "tests/part4/wallet.test.ts",
       "tests/part4/profile.test.ts",
       "tests/part4/grameen.test.ts",
+      "tests/part4/admin/**/*.test.ts",
     ],
     env: {
       NEXT_PUBLIC_SUPABASE_URL: "",

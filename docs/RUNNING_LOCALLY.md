@@ -102,6 +102,44 @@ node --env-file=.env.local scripts/review-shop.mjs approve owner@example.com
 node --env-file=.env.local scripts/review-shop.mjs reject owner@example.com "NID photo unreadable"
 ```
 
+### Platform admin accounts (admin panel P0)
+
+Admin staff sign in with a **dedicated** email. Never reuse a shop owner's or team member's email: the command
+refuses any email or Supabase identity already attached to an account. Each staff member gets an operations-only
+organization with no shop, a `VIEWER` team row (only so sign-in works) and a platform grant in `platform_admins`.
+Platform authority comes only from that grant. Both commands need `DATABASE_URL`, `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, and both write an append-only `admin_audit_log` row in the same
+transaction as the change.
+
+```bash
+# First account: must be SUPER_ADMIN, and only while no active SUPER_ADMIN exists.
+npm run admin:provision -- --email ops-lead@example.com --role SUPER_ADMIN --name "Ops Lead"
+# Later staff (REVIEWER, SUPPORT, AUDITOR) need an active SUPER_ADMIN to exist.
+npm run admin:provision -- --email reviewer@example.com --role REVIEWER --name "KYB Reviewer"
+```
+
+- If the email has no Supabase identity yet, Supabase sends an invitation and the staff member sets their own
+  password. No password or token is ever printed.
+- Provisioning writes `ADMIN_BOOTSTRAP` (system actor; `meta.first` marks the first SUPER_ADMIN).
+- A second SUPER_ADMIN is refused until the P2 admin-management screen exists.
+- Re-provisioning an email whose grant was disabled is refused in P0 (one grant per user row).
+
+Offboarding:
+
+```bash
+npm run admin:disable -- --email reviewer@example.com --reason "Left the KYB team"
+```
+
+- Disabling sets `disabled_at` and writes `ADMIN_DISABLE` with the reason (5–500 characters). It then revokes
+  every Supabase session for that account. The admin guard denies a disabled grant on the very next request.
+- The public user row is never soft-deleted.
+- The last active SUPER_ADMIN is refused. Break-glass only, with the operator accountable for it:
+  `npm run admin:disable -- --email ops-lead@example.com --reason "Account compromised" --force-last-super-admin`
+  records `meta.emergency = true`. Provision a new SUPER_ADMIN straight away, since none is active afterwards.
+
+In production every admin must enrol TOTP MFA at `/admin/mfa` before any other admin page opens.
+`ADMIN_REQUIRE_MFA="false"` is honoured only when `NODE_ENV` is `development` or `test`.
+
 ## 6. Checks before you call a change done
 
 ```bash

@@ -19,6 +19,8 @@
     "spike:aa": "node scripts/spike_aa_provider.mjs",
     "test:aa": "vitest run --config tests/aa/vitest.config.ts",
     "test:ui": "vitest run --config tests/frontend/vitest.config.ts",
+    "admin:provision": "node --env-file=.env.local scripts/admin-provision.mjs provision",
+    "admin:disable": "node --env-file=.env.local scripts/admin-provision.mjs disable",
     "worker:build": "npm --prefix worker ci && tsc -p worker/tsconfig.json",
     "worker:start": "node worker/dist/server.js"
   },

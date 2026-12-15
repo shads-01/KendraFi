@@ -59,6 +59,10 @@ model User {
   organization Organization @relation(fields: [organizationId], references: [id])
   invitesSent  Invite[]     @relation("InviteInviter")
   shopProfile  ShopProfile?
+  // Admin-panel P0: platform authority lives in platform_admins; audit rows
+  // with admin_id = null keep the acting public user for denied-access evidence.
+  platformAdmin PlatformAdmin?
+  auditActions  AdminAuditLog[] @relation("AdminAuditActor")
 
   @@index([organizationId, deletedAt], map: "users_organization_id_deleted_at_idx")
   @@map("users")
@@ -368,11 +372,14 @@ model KybDocument {
   data       Bytes
   createdAt  DateTime  @default(now()) @map("created_at")
   // Re-uploads replace the row and reset it to PENDING_REVIEW; only an admin review sets VERIFIED or REJECTED.
-  status     String    @default("PENDING_REVIEW")
-  fileName   String?   @map("file_name")
-  reviewNote String?   @map("review_note")
-  reviewedAt DateTime? @map("reviewed_at")
-  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+  status       String    @default("PENDING_REVIEW")
+  fileName     String?   @map("file_name")
+  reviewNote   String?   @map("review_note")
+  reviewedAt   DateTime? @map("reviewed_at")
+  // Set by the upload flow when current bytes are replaced; the queue's honest
+  // "re-uploaded" flag (never inferred from a cleared note). timestamptz by design.
+  reuploadedAt DateTime? @map("reuploaded_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
 
   profile ShopProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
@@ -898,4 +905,74 @@ model RescheduleVote {
 
   @@id([rescheduleId, profileId])
   @@map("reschedule_votes")
+}
+
+// ============================================================================
+// ADMIN PANEL P0 (ADR-0010, design §6) — platform staff identity, per-session
+// idle tracking, and the append-only privileged-action evidence trail.
+// Authority comes only from a platform_admins row; role CHECK in SQL (Prisma
+// cannot model CHECKs, same pattern as the Part 4 hand-written sections).
+// ============================================================================
+
+// A dedicated staff account (never a shop account). Offboarding sets
+// disabled_at; rows are never deleted so grants and audit history stay intact.
+model PlatformAdmin {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @unique @map("user_id") @db.Uuid
+  role       String
+  addedById  String?   @map("added_by") @db.Uuid
+  disabledAt DateTime? @map("disabled_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  user     User                   @relation(fields: [userId], references: [id])
+  addedBy  PlatformAdmin?         @relation("AdminAddedBy", fields: [addedById], references: [id])
+  addedOnes PlatformAdmin[]       @relation("AdminAddedBy")
+  sessions AdminSessionActivity[]
+  auditLog AdminAuditLog[]        @relation("AdminAuditAdmin")
+
+  @@map("platform_admins")
+}
+
+// Per-Auth-session idle state: one row per validated Supabase JWT session_id,
+// refreshed at most once per minute. No account-wide last_seen (design §6).
+model AdminSessionActivity {
+  sessionId  String   @id @map("session_id") @db.Uuid
+  adminId    String   @map("admin_id") @db.Uuid
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  admin PlatformAdmin @relation(fields: [adminId], references: [id])
+
+  @@map("admin_session_activity")
+}
+
+// Append-only evidence trail (UPDATE/DELETE/TRUNCATE rejected by triggers in
+// SQL). admin_id and user_id are both null only for system bootstrap; a
+// non-admin denied-access row carries admin_id = null plus the public user_id.
+model AdminAuditLog {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  adminId    String?   @map("admin_id") @db.Uuid
+  userId     String?   @map("user_id") @db.Uuid
+  adminRole  String?   @map("admin_role")
+  action     String
+  targetType String?   @map("target_type")
+  targetId   String?   @map("target_id")
+  before     Json?
+  after      Json?
+  reason     String?
+  meta       Json?
+  requestId  String?   @map("request_id")
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  admin PlatformAdmin? @relation("AdminAuditAdmin", fields: [adminId], references: [id])
+  user  User?          @relation("AdminAuditActor", fields: [userId], references: [id])
+
+  @@index([createdAt], map: "admin_audit_log_created_at_idx")
+  @@index([adminId, createdAt], map: "admin_audit_log_admin_id_created_at_idx")
+  @@index([action, createdAt], map: "admin_audit_log_action_created_at_idx")
+  @@index([targetType, targetId, createdAt], map: "admin_audit_log_target_created_at_idx")
+  @@map("admin_audit_log")
 }

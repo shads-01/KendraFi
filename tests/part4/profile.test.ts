@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   shopFindUnique: vi.fn(),
   shopUpdateMany: vi.fn(),
   userUpdate: vi.fn(),
-  docUpsert: vi.fn(),
+  replaceDoc: vi.fn(),
   docFindFirst: vi.fn(),
   signIn: vi.fn(),
   updateUser: vi.fn(),
@@ -28,11 +28,13 @@ vi.mock("@/lib/auth-context", async (orig) => {
     },
   };
 });
+// The locked replacement + status policy is proven on real PostgreSQL in admin-db/admin-kyb-races.
+vi.mock("@/lib/kyb-documents", () => ({ replaceKybDocument: mocks.replaceDoc }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     shopProfile: { findUnique: mocks.shopFindUnique, updateMany: mocks.shopUpdateMany },
     user: { update: mocks.userUpdate },
-    kybDocument: { upsert: mocks.docUpsert, findFirst: mocks.docFindFirst },
+    kybDocument: { findFirst: mocks.docFindFirst },
   },
 }));
 
@@ -99,13 +101,17 @@ describe("PATCH /api/profile", () => {
 });
 
 describe("POST /api/profile/documents", () => {
-  it("replaces the file and resets it to PENDING_REVIEW", async () => {
+  it("replaces the file through the locked KYB replacement and reports the shop status", async () => {
     mocks.shopFindUnique.mockResolvedValue({ id: "s1" });
+    mocks.replaceDoc.mockResolvedValue({ shopStatus: "PENDING_REVIEW" });
     const res = await upload("TRADE_LICENCE");
     expect(res.status).toBe(201);
-    const call = mocks.docUpsert.mock.calls[0][0];
-    expect(call.where).toEqual({ profileId_kind: { profileId: "s1", kind: "TRADE_LICENCE" } });
-    expect(call.update).toMatchObject({ status: "PENDING_REVIEW", reviewNote: null, reviewedAt: null, mimeType: "image/png", fileName: "licence.png" });
+    expect(await res.json()).toEqual({ ok: true, kind: "TRADE_LICENCE", status: "PENDING_REVIEW", shopStatus: "PENDING_REVIEW" });
+    const [profileId, kind, file] = mocks.replaceDoc.mock.calls[0];
+    expect(profileId).toBe("s1");
+    expect(kind).toBe("TRADE_LICENCE");
+    expect(file).toMatchObject({ mimeType: "image/png", fileName: "licence.png", sizeBytes: PNG.length });
+    expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
   it("refuses unknown kinds, non-image files and viewers", async () => {
     mocks.shopFindUnique.mockResolvedValue({ id: "s1" });
@@ -113,7 +119,7 @@ describe("POST /api/profile/documents", () => {
     expect((await upload("NID_BACK", new Uint8Array([0x4d, 0x5a, 0, 0]))).status).toBe(400);
     mocks.getAuthContext.mockResolvedValue(ctx("VIEWER"));
     expect((await upload("NID_BACK")).status).toBe(403);
-    expect(mocks.docUpsert).not.toHaveBeenCalled();
+    expect(mocks.replaceDoc).not.toHaveBeenCalled();
   });
   it("serves the owner's own file only, never cached", async () => {
     mocks.docFindFirst.mockResolvedValue({ data: Buffer.from(PNG), mimeType: "image/png" });

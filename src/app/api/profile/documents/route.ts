@@ -3,9 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { authzErrorResponse, requirePermission } from "@/lib/auth-context";
 import { prisma } from "@/lib/prisma";
 import { checkDocument, DOCUMENT_KINDS, MAX_DOCUMENT_BYTES } from "@/lib/shop-onboarding";
+import { replaceKybDocument, type DocumentKind } from "@/lib/kyb-documents";
 
-// POST /api/profile/documents — re-upload one KYB document (trade licence, NID front/back). It replaces the old
-// file and goes back to PENDING_REVIEW; only an admin review marks it VERIFIED. The shop's own status is unchanged.
+// POST /api/profile/documents — re-upload one KYB document (trade licence, NID front/back). Under the profile lock it
+// replaces the old file and goes back to PENDING_REVIEW; only an admin review marks it VERIFIED. Shop status policy
+// (admin P0, design §9): APPROVED and REJECTED shops return to PENDING_REVIEW; PENDING_REVIEW and SUSPENDED stay.
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requirePermission("org:update");
@@ -21,16 +23,11 @@ export async function POST(req: NextRequest) {
     const checked = checkDocument(bytes);
     if ("error" in checked) return NextResponse.json(checked, { status: 400 });
 
-    const data = {
+    const { shopStatus } = await replaceKybDocument(shop.id, kind as DocumentKind, {
       mimeType: checked.mimeType, sizeBytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
-      data: Buffer.from(bytes), fileName: file.name.slice(0, 120) || kind, status: "PENDING_REVIEW", reviewNote: null, reviewedAt: null,
-    };
-    await prisma.kybDocument.upsert({
-      where: { profileId_kind: { profileId: shop.id, kind } },
-      create: { profileId: shop.id, kind, ...data },
-      update: data,
+      data: Buffer.from(bytes), fileName: file.name.slice(0, 120) || kind,
     });
-    return NextResponse.json({ ok: true, kind, status: "PENDING_REVIEW" }, { status: 201 });
+    return NextResponse.json({ ok: true, kind, status: "PENDING_REVIEW", shopStatus }, { status: 201 });
   } catch (e) {
     return authzErrorResponse(e);
   }

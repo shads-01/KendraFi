@@ -22,7 +22,8 @@ type FakeAuth = {
   users: Map<string, string>;
   invited: string[];
   revoked: string[];
-  findUserByEmail(email: string): Promise<{ id: string } | null>;
+  unconfirmed: Set<string>;
+  findUserByEmail(email: string): Promise<{ id: string; confirmed: boolean; invited: boolean } | null>;
   inviteUserByEmail(email: string): Promise<{ id: string }>;
   revokeSessions(authUserId: string): Promise<void>;
 };
@@ -31,13 +32,15 @@ function fakeAuth(): FakeAuth {
   const users = new Map<string, string>();
   const invited: string[] = [];
   const revoked: string[] = [];
+  const unconfirmed = new Set<string>();
   return {
     users,
+    unconfirmed,
     invited,
     revoked,
     async findUserByEmail(email) {
       const id = users.get(email.toLowerCase());
-      return id ? { id } : null;
+      return id ? { id, confirmed: !unconfirmed.has(email.toLowerCase()), invited: false } : null;
     },
     async inviteUserByEmail(email) {
       const id = randomUUID();
@@ -142,6 +145,25 @@ describe("provision", () => {
     await provision({ email, role: "SUPER_ADMIN", name: "Existing" });
     expect(auth.invited).toEqual([]);
     expect((await grantFor(email)).auth_user_id).toBe(id);
+  });
+
+  it("refuses an existing Auth identity that is unconfirmed and was never invited", async () => {
+    const email = `selfreg${DOMAIN}`;
+    auth.users.set(email, randomUUID());
+    auth.unconfirmed.add(email);
+    await expect(provision({ email, role: "SUPER_ADMIN", name: "Self" })).rejects.toThrow(/unconfirmed/);
+    expect(await grantFor(email)).toBeUndefined();
+  });
+
+  it("tells the operator an invitation already went out when the transaction later fails", async () => {
+    const email = `orphan${DOMAIN}`;
+    const failing = {
+      query: (sql: string, params?: unknown[]) =>
+        /INSERT INTO platform_admins/.test(sql) ? Promise.reject(new Error("insert failed")) : db.query(sql, params),
+    };
+    await expect(cli.provision(failing, auth, { email, role: "SUPER_ADMIN", name: "O" }, silent)).rejects.toThrow(
+      /invitation was already sent/,
+    );
   });
 
   it("refuses an email attached to a shop user", async () => {

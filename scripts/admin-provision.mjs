@@ -67,6 +67,7 @@ export async function provision(db, auth, args, out = console) {
   const role = args.role;
   const name = normText(args.name, "name", 1, 100);
 
+  let invitedOrphan = false;
   const result = await inTransaction(db, async () => {
     const existing = await db.query(
       `SELECT u.id, sp.id AS shop_id, own.id AS org_shop_id, pa.id AS grant_id, pa.disabled_at
@@ -94,12 +95,17 @@ export async function provision(db, auth, args, out = console) {
     let identity = "existing";
     let authUser = await auth.findUserByEmail(email);
     if (authUser) {
+      // A self-registered, never-confirmed identity could carry a password chosen by someone else.
+      if (!authUser.confirmed && !authUser.invited) {
+        throw new CliError("the existing Auth identity for this email is unconfirmed and was not invited; delete it in Supabase first");
+      }
       const linked = await db.query("SELECT 1 FROM users WHERE auth_user_id = $1::uuid", [authUser.id]);
       if (linked.rowCount) throw new CliError("this Auth identity is already linked to another account");
     } else {
       authUser = await auth.inviteUserByEmail(email);
       identity = "invited";
     }
+    invitedOrphan = identity === "invited";
 
     const org = await db.query("INSERT INTO organizations (name) VALUES ($1) RETURNING id", [`KendraFi Operations (${name})`]);
     const user = await db.query(
@@ -121,6 +127,11 @@ export async function provision(db, auth, args, out = console) {
       ],
     );
     return { adminId, identity };
+  }).catch((e) => {
+    if (invitedOrphan) {
+      throw new CliError(`${e.message}; note: a Supabase invitation was already sent for this email and the identity remains (a re-run reuses it)`);
+    }
+    throw e;
   });
 
   out.log(`provisioned ${role} grant ${result.adminId} for ${email} (${result.identity} Auth identity)`);
@@ -193,7 +204,7 @@ export function supabaseAdminSeam(db, url, serviceKey) {
         const { data, error } = await client.auth.admin.listUsers({ page, perPage: 1000 });
         if (error) throw new CliError("Supabase Admin lookup failed");
         const hit = data.users.find((u) => (u.email ?? "").toLowerCase() === email);
-        if (hit) return { id: hit.id };
+        if (hit) return { id: hit.id, confirmed: Boolean(hit.email_confirmed_at), invited: Boolean(hit.invited_at) };
         if (data.users.length < 1000) return null;
       }
       throw new CliError("Supabase Admin lookup did not terminate");

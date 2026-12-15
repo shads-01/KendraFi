@@ -5,6 +5,7 @@ import { COMMUNITIES } from "@/lib/shop-onboarding";
 import { isUuid, paidOf, planFor } from "@/lib/loan-requests";
 import { post as walletPost, reference, WalletError } from "@/lib/wallet";
 import { callPythonBackend } from "@/lib/zerotrust";
+import { notify } from "@/lib/notifications";
 import RATE_TABLE from "../../docs/superpowers/contracts/rate-table-v1.2.json";
 
 /** ADR-0009 Grameen rules (rate table v1.2 → grameen, PROPOSED). Never re-typed here. */
@@ -23,8 +24,8 @@ export class GroupError extends Error {
   }
 }
 
-type Note = { profileId: string; kind: string; titleEn: string; titleBn: string; bodyEn: string; bodyBn: string; loanRequestId?: string | null };
-export const notify = (tx: Tx, rows: Note[]) => (rows.length ? tx.notification.createMany({ data: rows }) : Promise.resolve({ count: 0 }));
+// notify() moved to @/lib/notifications (admin P0); re-exported for existing importers.
+export { notify };
 
 const tk = (n: number) => `৳${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 

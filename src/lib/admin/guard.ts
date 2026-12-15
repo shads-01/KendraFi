@@ -14,7 +14,8 @@ import { ADMIN_ROLES, canAdmin, type AdminAction, type AdminRole } from "@/lib/a
 
 export type AdminContext = { auth: AuthContext; adminId: string; role: AdminRole; sessionId: string };
 
-export type AdminErrorStatus = 401 | 403 | 404 | 429;
+// 401/403/404/429 come from the guard; 400/409/415/502 are raised by route handlers and actions.
+export type AdminErrorStatus = 400 | 401 | 403 | 404 | 409 | 415 | 429 | 502;
 
 export class AdminError extends Error {
   readonly status: AdminErrorStatus;

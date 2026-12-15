@@ -54,6 +54,8 @@ export function takaDecimal(value: string, lang: FormatLang, decimals = 2): stri
 
 /** One Asia/Dhaka timestamp style for admin surfaces, independent of the browser or server timezone. */
 export function formatDhakaDateTime(value: Date | string, lang: FormatLang): string {
+  // Strings must carry an explicit offset so the instant never depends on the host timezone.
+  if (typeof value === "string" && !/(Z|[+-]\d{2}:\d{2})$/.test(value)) throw new Error("formatDhakaDateTime: string needs a UTC offset");
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) throw new Error("formatDhakaDateTime: invalid date");
   return new Intl.DateTimeFormat(lang === "bn" ? "bn-BD" : "en-GB", {

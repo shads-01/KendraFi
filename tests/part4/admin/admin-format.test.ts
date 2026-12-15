@@ -72,8 +72,19 @@ describe("formatDhakaDateTime", () => {
     expect(out).not.toMatch(/[0-9]/);
   });
 
+  it("rejects strings without an explicit offset (host-timezone dependent)", () => {
+    expect(() => formatDhakaDateTime("2026-12-15T10:00:00", "en")).toThrow();
+    expect(formatDhakaDateTime("2026-12-15T16:30:00+06:00", "en")).toBe(formatDhakaDateTime("2026-12-15T10:30:00Z", "en"));
+  });
+
   it("rejects an invalid date", () => {
     expect(() => formatDhakaDateTime("not a date", "en")).toThrow();
+  });
+
+  it("rejects direction marks and line separators in reasons", () => {
+    expect(parseReason(`bad${String.fromCharCode(0x200f)}reason`)).toBeNull();
+    expect(parseReason(`bad${String.fromCharCode(0x2028)}reason`)).toBeNull();
+    expect(parseReason(`bad${String.fromCharCode(0x061c)}reason`)).toBeNull();
   });
 });
 

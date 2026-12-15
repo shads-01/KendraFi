@@ -4,8 +4,9 @@ import { DOCUMENT_KINDS, type DocumentKind } from "@/lib/shop-onboarding";
 // routes map null to 400 invalid_input. No validator throws on user input.
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// C0 controls except \n, DEL, C1 controls, and bidi embedding/override/isolate characters.
-const UNSAFE_RE = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/;
+// C0 controls except \n, DEL, C1 controls, direction marks, line/paragraph separators,
+// and bidi embedding/override/isolate characters.
+const UNSAFE_RE = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/;
 const BANGLA_RE = /[\u0980-\u09FF]/;
 
 export function parseUuid(v: unknown): string | null {

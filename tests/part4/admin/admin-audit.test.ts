@@ -25,6 +25,7 @@ const ADMIN: AdminContext = {
   sessionId: "55555555-5555-4555-8555-555555555555",
 };
 const DOC = "66666666-6666-4666-8666-666666666666";
+const REQ = { requestId: "req-x", ip: null, userAgent: null };
 const SHA = "a".repeat(64);
 
 beforeEach(() => {
@@ -61,6 +62,12 @@ describe("writeAudit", () => {
     });
   });
 
+  it("refuses an admin-actor row without request metadata", async () => {
+    const { writeAudit } = await audit();
+    await expect(writeAudit(tx, ADMIN, { action: "SHOP_APPROVE" })).rejects.toThrow(/request metadata/);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("records SYSTEM actors with null admin and user", async () => {
     const { writeAudit } = await audit();
     await writeAudit(tx, { kind: "SYSTEM" }, { action: "ADMIN_BOOTSTRAP" });
@@ -73,6 +80,7 @@ describe("writeAudit", () => {
       action: "SHOP_SUSPEND",
       before: { status: "APPROVED", shopName: "Rahim Store", reviewNote: null },
       after: { status: "SUSPENDED", shopName: "Rahim Store", reviewNote: "x" },
+      request: REQ,
     });
     const data = create.mock.calls[0][0].data;
     expect(data.before).toEqual({ status: "APPROVED", reviewNote: null });
@@ -86,6 +94,7 @@ describe("writeAudit", () => {
       action: "DOC_REVIEW",
       before: { reviewedAt: new Date(t), status: "PENDING_REVIEW" },
       after: { reviewedAt: new Date(t), status: "VERIFIED" },
+      request: REQ,
     });
     const data = create.mock.calls[0][0].data;
     expect(data.before).toEqual({ status: "PENDING_REVIEW" });
@@ -94,23 +103,27 @@ describe("writeAudit", () => {
   it("refuses to store raw bytes anywhere in the row", async () => {
     const { writeAudit } = await audit();
     await expect(
-      writeAudit(tx, ADMIN, { action: "DOC_VIEW", meta: { data: Buffer.from("secret") } }),
+      writeAudit(tx, ADMIN, { action: "DOC_VIEW", meta: { data: Buffer.from("secret") }, request: REQ }),
     ).rejects.toThrow(/bytes/);
     await expect(
-      writeAudit(tx, ADMIN, { action: "DOC_REVIEW", after: { nested: { d: new Uint8Array([1]) } } }),
+      writeAudit(tx, ADMIN, { action: "DOC_REVIEW", after: { nested: { d: new Uint8Array([1]) } }, request: REQ }),
     ).rejects.toThrow(/bytes/);
+    await expect(writeAudit(tx, ADMIN, { action: "DOC_VIEW", meta: { a: new ArrayBuffer(2) }, request: REQ })).rejects.toThrow(/bytes/);
+    let deep: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 12; i++) deep = { d: deep };
+    await expect(writeAudit(tx, ADMIN, { action: "DOC_VIEW", meta: deep, request: REQ })).rejects.toThrow(/nested/);
     expect(create).not.toHaveBeenCalled();
   });
 
   it("rejects an unknown action code", async () => {
     const { writeAudit } = await audit();
-    await expect(writeAudit(tx, ADMIN, { action: "SHOP_DELETE" })).rejects.toThrow(/action/);
+    await expect(writeAudit(tx, ADMIN, { action: "SHOP_DELETE", request: REQ })).rejects.toThrow(/action/);
   });
 
   it("propagates insert failure so the caller's transaction rolls back", async () => {
     create.mockRejectedValue(new Error("append-only"));
     const { writeAudit } = await audit();
-    await expect(writeAudit(tx, ADMIN, { action: "SHOP_REJECT" })).rejects.toThrow("append-only");
+    await expect(writeAudit(tx, ADMIN, { action: "SHOP_REJECT", request: REQ })).rejects.toThrow("append-only");
   });
 });
 

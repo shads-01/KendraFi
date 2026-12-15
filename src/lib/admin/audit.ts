@@ -33,13 +33,15 @@ export type AuditEntry = {
   request?: RequestMeta;
 };
 
+/** Target type every DOC_VIEW / DOC_REVIEW row uses; hasDocumentView matches on it. */
+export const KYB_DOCUMENT_TARGET = "kyb_document";
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function assertNoBytes(value: unknown, depth = 0): void {
-  if (value instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(value))) {
-    throw new Error("audit rows must not contain raw bytes");
-  }
-  if (depth > 8 || value === null || typeof value !== "object" || value instanceof Date) return;
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) throw new Error("audit rows must not contain raw bytes");
+  if (value === null || typeof value !== "object" || value instanceof Date) return;
+  if (depth > 8) throw new Error("audit rows must not contain raw bytes or deeply nested values");
   for (const v of Object.values(value as Record<string, unknown>)) assertNoBytes(v, depth + 1);
 }
 
@@ -69,6 +71,8 @@ export async function writeAudit(
   entry: AuditEntry,
 ): Promise<void> {
   if (!(AUDIT_ACTIONS as readonly string[]).includes(entry.action)) throw new Error(`unknown audit action: ${entry.action}`);
+  // Design §7/§12: every admin-actor row carries the request id and request metadata.
+  if ("adminId" in actor && !entry.request?.requestId) throw new Error("admin audit rows require request metadata");
   assertNoBytes(entry.before);
   assertNoBytes(entry.after);
   assertNoBytes(entry.meta);
@@ -108,7 +112,7 @@ export async function hasDocumentView(
     where: {
       adminId,
       action: "DOC_VIEW",
-      targetType: "kyb_document",
+      targetType: KYB_DOCUMENT_TARGET,
       targetId: documentId,
       meta: { path: ["sha256"], equals: sha256 },
     },

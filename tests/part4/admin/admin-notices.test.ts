@@ -53,6 +53,14 @@ describe("bilingual admin notices", () => {
     }
   });
 
+  it("a reason without a full stop never runs into the next sentence", () => {
+    expect(NOTICES.SHOP_REJECTED("Blurry photo").bodyEn).toContain("Reason: Blurry photo. Upload");
+  });
+
+  it("changes-requested refuses an empty kinds list", () => {
+    expect(() => NOTICES.KYB_CHANGES_REQUESTED("Re-upload please.", null, [])).toThrow();
+  });
+
   it("suspension copy tells the shop repayments continue", () => {
     const n = NOTICES.SHOP_SUSPENDED("x".repeat(10));
     expect(n.bodyEn.toLowerCase()).toContain("repay");

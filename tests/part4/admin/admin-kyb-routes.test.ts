@@ -79,7 +79,7 @@ describe("queue", () => {
     expect(res.status).toBe(200);
     expect(m.requireAdmin).toHaveBeenCalledWith("kyb:read", expect.any(Object));
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(m.kybQueue).toHaveBeenCalledWith({ view: "pending" }, null);
+    expect(m.kybQueue).toHaveBeenCalledWith(expect.objectContaining({ view: "pending" }), null);
   });
 
   it("unknown view → 400 and no query", async () => {

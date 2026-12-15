@@ -84,7 +84,7 @@ describe("ADMIN_TAB_PERMISSIONS — shop detail tab map", () => {
       group: "kendra:read",
       evidence: "shop:read",
       notifications: "notice:read",
-      activity: "audit:read",
+      activity: "audit:read_own",
     });
   });
 
@@ -99,14 +99,15 @@ describe("ADMIN_TAB_PERMISSIONS — shop detail tab map", () => {
     expect(canAdmin("SUPPORT", "kyb:read_document")).toBe(false);
   });
 
-  it("activity is audit:read for SA/AUDITOR and audit:read_own otherwise", () => {
-    expect(ADMIN_TAB_PERMISSIONS.activity).toBe("audit:read");
-    for (const role of ["SUPER_ADMIN", "AUDITOR"] as AdminRole[]) {
+  it("activity tab is gated by audit:read_own; the query narrows to own rows without audit:read", () => {
+    // Spec §8: read_own roles see their own rows through the activity tab. The tab gate is therefore the
+    // read_own action; shopDetail narrows the rows to the caller's adminId unless the caller holds audit:read.
+    expect(ADMIN_TAB_PERMISSIONS.activity).toBe("audit:read_own");
+    for (const role of ["SUPER_ADMIN", "AUDITOR", "REVIEWER", "SUPPORT"] as AdminRole[]) {
       expect(canAdmin(role, ADMIN_TAB_PERMISSIONS.activity)).toBe(true);
     }
     for (const role of ["REVIEWER", "SUPPORT"] as AdminRole[]) {
       expect(canAdmin(role, "audit:read")).toBe(false);
-      expect(canAdmin(role, "audit:read_own")).toBe(true);
     }
   });
 });

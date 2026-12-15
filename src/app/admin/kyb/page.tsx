@@ -8,10 +8,10 @@ import { formatDhakaDateTime } from "@/lib/format";
 export const dynamic = "force-dynamic";
 
 export default async function KybQueuePage({ searchParams }: { searchParams: Promise<{ view?: string; cursor?: string }> }) {
-  await requireAdminPage("kyb:read", "/admin/kyb");
+  const ctx = await requireAdminPage("kyb:read", "/admin/kyb");
   const sp = await searchParams;
   const view = sp.view === "backlog" ? "backlog" : "pending";
-  const page = await kybQueue({ view }, sp.cursor ?? null);
+  const page = await kybQueue({ view, orgId: ctx.auth.organization.id }, sp.cursor ?? null);
   return (
     <div className="flex flex-col gap-4">
       <h1 className="font-display text-2xl"><Bi en="KYB review" bn="KYB পর্যালোচনা" /></h1>

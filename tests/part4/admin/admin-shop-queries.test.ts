@@ -68,10 +68,10 @@ describe("shopDetail tab gating", () => {
     expect(m.walletFindUnique).not.toHaveBeenCalled();
   });
 
-  it("a SUPPORT is refused the activity tab (audit:read)", async () => {
+  it("a SUPPORT sees the activity tab only for their own rows (audit:read_own)", async () => {
     const { shopDetail } = await import("@/lib/admin/queries/shops");
-    expect(await err(shopDetail(SHOP, "activity", ctx("SUPPORT")))).toEqual({ status: 403, code: "forbidden" });
-    expect(m.auditFindMany).not.toHaveBeenCalled();
+    await shopDetail(SHOP, "activity", ctx("SUPPORT"));
+    expect(m.auditFindMany.mock.calls[0][0].where).toMatchObject({ adminId: ADMIN_ID });
   });
 
   it("the wallet tab returns the card's last four digits and exact balance, never the full card number", async () => {

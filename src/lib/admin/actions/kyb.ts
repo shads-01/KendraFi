@@ -17,6 +17,7 @@ import { parseDecision, parseDocumentKind, parseOptionalBangla, parseReason, par
 
 type Tx = Prisma.TransactionClient;
 export const SHOP_TARGET = "shop_profile";
+const STREAMABLE_MIME = ["image/jpeg", "image/png", "application/pdf"] as const;
 
 function uuidOr404(v: string): string {
   const id = parseUuid(v);
@@ -92,6 +93,8 @@ export async function viewKybDocument(
     });
     if (!doc) throw new AdminError(404, "not_found");
     if (doc.profile.organizationId === admin.auth.organization.id) throw new AdminError(403, "own_shop");
+    // Checked before the view is recorded: a document that cannot be streamed must not leave a DOC_VIEW row.
+    if (!STREAMABLE_MIME.includes(doc.mimeType as (typeof STREAMABLE_MIME)[number])) throw new AdminError(404, "not_found");
     await writeAudit(tx, admin, {
       action: "DOC_VIEW",
       targetType: KYB_DOCUMENT_TARGET,

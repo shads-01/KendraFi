@@ -120,7 +120,7 @@ describe("writeAudit", () => {
     await expect(writeAudit(tx, ADMIN, { action: "SHOP_DELETE", request: REQ })).rejects.toThrow(/action/);
   });
 
-  it("propagates insert failure so the caller's transaction rolls back", async () => {
+  it("propagates an insert failure to the caller (the rollback itself is proven in admin-db)", async () => {
     create.mockRejectedValue(new Error("append-only"));
     const { writeAudit } = await audit();
     await expect(writeAudit(tx, ADMIN, { action: "SHOP_REJECT", request: REQ })).rejects.toThrow("append-only");

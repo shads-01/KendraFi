@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { latestStatement, type LoanFields } from "@/lib/shop-loan";
 import { ensureWallet, post as walletPost } from "@/lib/wallet";
-import { assertShopsApprovedInTx, ShopStatusError, lockShopsInTx, shopBlockOf } from "@/lib/shop-status";
+import { assertShopsApprovedInTx, commitmentFail, ShopStatusError, lockShopsInTx, shopBlockOf } from "@/lib/shop-status";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import RATE_TABLE from "../../docs/superpowers/contracts/rate-table-v1.2.json";
 
@@ -347,6 +347,8 @@ export async function createLoanRequest(input: {
   const purpose = fields.note.trim();
   const amount = new Prisma.Decimal(fields.amountBdt.toFixed(2));
   return prisma.$transaction(async (tx) => {
+    // Re-checked under lock: a suspension committed after the pre-check above still blocks the insert.
+    await assertShopsApprovedInTx(tx, [shop.id]);
     const row = await tx.loanRequest.create({
       data: {
         borrowerProfileId: shop.id,
@@ -387,6 +389,10 @@ export async function createLoanRequest(input: {
       await event(tx, row.id, 0, "SHOP", "INVITED", { guarantor_id: gid }, shop.id);
     }
     return row;
+  }).catch((e: unknown) => {
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
+    throw e;
   });
 }
 
@@ -396,6 +402,7 @@ export async function createLoanRequest(input: {
 export async function openBidding(id: string, actorProfileId: string | null) {
   const now = new Date();
   return prisma.$transaction(async (tx) => {
+    if (actorProfileId) await assertShopsApprovedInTx(tx, [actorProfileId]);
     const accepted = await tx.guaranteeRequest.count({ where: { loanRequestId: id, status: "ACCEPTED" } });
     if (accepted < BIDDING.min_guarantors) return "too_few_guarantors" as const;
     const moved = await tx.loanRequest.updateMany({
@@ -409,6 +416,10 @@ export async function openBidding(id: string, actorProfileId: string | null) {
     });
     await event(tx, id, 1, actorProfileId ? "SHOP" : "SYSTEM", "BIDDING_OPENED", { members: accepted }, actorProfileId);
     return "ok" as const;
+  }).catch((e: unknown) => {
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
+    throw e;
   }).then(async (r) => {
     if (r === "ok") await applyAutoBids(id).catch((e) => console.error("auto-bid failed", id, e));
     return r;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bi } from "@/components/admin/Bi";
 import { ConfirmActionDialog } from "@/components/admin/ConfirmActionDialog";
 
@@ -20,6 +20,13 @@ export function MaskedField({ profileId, field, labelEn, labelBn, masked, canRev
   const [value, setValue] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A revealed value is masked again after 60 seconds (design §12), without a reload.
+  useEffect(() => {
+    if (value === null) return;
+    const timer = setTimeout(() => setValue(null), 60_000);
+    return () => clearTimeout(timer);
+  }, [value]);
 
   async function reveal(reason: string) {
     setBusy(true);

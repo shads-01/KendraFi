@@ -15,9 +15,9 @@ export async function GET(req: Request) {
   const view = url.searchParams.get("view");
   const cursor = url.searchParams.get("cursor");
   if (view !== null) {
-    return withAdminRoute(req, "kyb:read", async () => {
+    return withAdminRoute(req, "kyb:read", async (admin) => {
       if (!(VIEWS as readonly string[]).includes(view)) throw new AdminError(400, "invalid_input");
-      return kybQueue({ view: view as KybQueueView }, cursor);
+      return kybQueue({ view: view as KybQueueView, orgId: admin.auth.organization.id }, cursor);
     });
   }
   return withAdminRoute(req, "shop:read", async (admin) =>

@@ -205,14 +205,19 @@ export async function recordMeeting(shop: Shop, heldOn: Date, presentIds: string
   if (members.length === 0) return { error: "no_active_groups", status: 409 };
   if (presentIds.some((id) => !members.includes(id))) return { error: "not_a_member", status: 400 };
   try {
-    const meeting = await prisma.centreMeeting.create({
-      data: {
-        centreId: centre.id, heldOn, recordedByProfileId: shop.id, note,
-        attendance: { create: members.map((profileId) => ({ profileId, present: presentIds.includes(profileId) })) },
-      },
+    const meeting = await prisma.$transaction(async (tx) => {
+      await assertShopsApprovedInTx(tx, [shop.id]);
+      return tx.centreMeeting.create({
+        data: {
+          centreId: centre.id, heldOn, recordedByProfileId: shop.id, note,
+          attendance: { create: members.map((profileId) => ({ profileId, present: presentIds.includes(profileId) })) },
+        },
+      });
     });
     return { id: meeting.id };
   } catch (e) {
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "meeting_exists", status: 409 };
     throw e;
   }

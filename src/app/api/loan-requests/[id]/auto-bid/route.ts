@@ -3,6 +3,7 @@ import { authzErrorResponse, requirePermission } from "@/lib/auth-context";
 import { callerShop } from "@/lib/guarantees";
 import { applyAutoBids, isUuid, loadRequest, parseBid, roleOf, toDetailView } from "@/lib/loan-requests";
 import { prisma } from "@/lib/prisma";
+import { assertShopsApprovedInTx, commitmentFail } from "@/lib/shop-status";
 
 type Params = { params: Promise<{ id: string }> };
 const notFound = () => NextResponse.json({ error: "not_found" }, { status: 404 });
@@ -32,11 +33,20 @@ export async function PUT(req: Request, { params }: Params) {
     const m = await member(id);
     if (m.error) return m.error;
     const shopId = m.shopId!;
-    await prisma.loanAutoBid.upsert({
-      where: { loanRequestId_profileId: { loanRequestId: id, profileId: shopId } },
-      create: { loanRequestId: id, profileId: shopId, maxShareBps: bid.shareBps, minRateBps: bid.rateBps },
-      update: { maxShareBps: bid.shareBps, minRateBps: bid.rateBps, active: true },
-    });
+    try {
+      await prisma.$transaction(async (tx) => {
+        await assertShopsApprovedInTx(tx, [shopId]);
+        await tx.loanAutoBid.upsert({
+          where: { loanRequestId_profileId: { loanRequestId: id, profileId: shopId } },
+          create: { loanRequestId: id, profileId: shopId, maxShareBps: bid.shareBps, minRateBps: bid.rateBps },
+          update: { maxShareBps: bid.shareBps, minRateBps: bid.rateBps, active: true },
+        });
+      });
+    } catch (e) {
+      const blocked = commitmentFail(e);
+      if (blocked) return NextResponse.json({ error: blocked.error }, { status: blocked.status });
+      throw e;
+    }
     await applyAutoBids(id).catch((e) => console.error("auto-bid failed", id, e));
     const fresh = await loadRequest(id);
     return NextResponse.json({ request: toDetailView(fresh!, shopId) });

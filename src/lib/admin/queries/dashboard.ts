@@ -28,11 +28,11 @@ export async function dashboardSummary(admin: AdminContext): Promise<DashboardSu
       prisma.shopProfile.findFirst({
         where: { status: "PENDING_REVIEW", organizationId: { not: orgId } }, orderBy: { createdAt: "asc" }, select: { createdAt: true },
       }),
-      prisma.kybDocument.count({ where: { status: "PENDING_REVIEW", profile: { status: { in: ["PENDING_REVIEW", "APPROVED", "SUSPENDED"] } } } }),
+      prisma.kybDocument.count({ where: { status: "PENDING_REVIEW", profile: { status: { in: ["PENDING_REVIEW", "APPROVED", "SUSPENDED"] }, organizationId: { not: orgId } } } }),
       // Legacy backlog predicate (design §9): APPROVED with fewer than three VERIFIED documents, or no SHOP_APPROVE row.
       prisma.$queryRaw<{ n: bigint }[]>`
         SELECT count(*)::bigint AS n FROM shop_profiles p
-         WHERE p.status = 'APPROVED'
+         WHERE p.organization_id <> ${orgId}::uuid AND p.status = 'APPROVED'
            AND ((SELECT count(*) FROM kyb_documents d WHERE d.profile_id = p.id AND d.status = 'VERIFIED') < 3
              OR NOT EXISTS (SELECT 1 FROM admin_audit_log a WHERE a.action = 'SHOP_APPROVE' AND a.target_type = 'shop_profile' AND a.target_id = p.id::text))`,
     ]);
@@ -68,14 +68,14 @@ export async function dashboardSummary(admin: AdminContext): Promise<DashboardSu
     const [fund, advances] = await Promise.all([
       prisma.groupFund.aggregate({ _sum: { balanceBdt: true } }),
       // Plain SQL comparison and aggregate; no arithmetic in TypeScript.
-      prisma.$queryRaw<{ n: bigint; open_balance: unknown }[]>`
-        SELECT count(*)::bigint AS n, COALESCE(SUM(amount_bdt - repaid_bdt), 0)::text AS open_balance
+      prisma.$queryRaw<{ n: bigint; open_balance: string }[]>`
+        SELECT count(*)::bigint AS n, COALESCE(SUM(amount_bdt - repaid_bdt), 0)::numeric(14,2)::text AS open_balance
           FROM group_fund_advances WHERE repaid_bdt < amount_bdt`,
     ]);
     out.groupFund = {
       totalFundBalanceBdt: money(fund._sum.balanceBdt),
       openAdvances: Number(advances[0]?.n ?? 0),
-      openAdvanceBalanceBdt: Number(advances[0]?.open_balance ?? 0).toFixed(2),
+      openAdvanceBalanceBdt: advances[0]?.open_balance ?? "0.00",
     };
   }
   return out;

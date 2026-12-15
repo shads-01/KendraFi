@@ -96,8 +96,23 @@ also needs this environment. **Request:** provide `E2E_ADMIN_*` and a running Su
 
 ## 6. Scoped review and gaps still open
 
-Pending at the time of writing: independent security and test review over `3da0b96..HEAD`. Its verdict and any fixes
-will be recorded here before this document is final.
+Independent security and test review over `3da0b96..HEAD` (read-only, Docker off): verdict CHANGES_REQUIRED, no
+Critical. Its seven Important findings were fixed in the following commit, each with a unit test or an explicit
+route mapping:
+1. Group-fund advance: the shop check moved into `repay()`'s own transaction, under the same lock that writes the advance.
+2. Loan request creation: `assertShopsApprovedInTx` is the first statement of the insert transaction.
+3. Opening bidding: asserts the borrower inside the transaction, and maps the failure to a status code.
+4. Auto-bid rule: the rule write is checked under lock.
+5. Consent route: `shopErrorResponse` before `authzErrorResponse`, so SHOP_SUSPENDED is returned, not a 500.
+6. Meeting recording: asserted inside its transaction (judged an administrative group action under §10).
+7. Own-shop exclusion: added to the KYB queue, backlog and pending-document counts.
+Minor items fixed: activity tab gated by `audit:read_own` with the query narrowed to the caller's rows (spec §8);
+exact "0.00" money text and SQL text pass-through; DOC_VIEW recorded only for streamable MIME types; masked fields
+re-mask after 60 s; two test titles corrected to what they prove, and their assertions aligned with the spec.
+Accepted as-is: the dashboard `SUM(amount_bdt - repaid_bdt)` aggregate (exact NUMERIC, no rate or split involved).
+
+The reviewer ran no real-PostgreSQL suites, so the locking, RLS, trigger and race claims above are still UNVERIFIED at
+runtime. Gates after these fixes: unit 601/601 (30 files), `tsc --noEmit` exit 0, lint clean, `npm run build` exit 0.
 
 Known gaps (not covered by tests in this session):
 - Real-PostgreSQL suspension concurrency tests (Task 10 brief).

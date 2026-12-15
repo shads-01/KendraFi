@@ -27,7 +27,7 @@ import {
   type RepaymentPlan,
   partiesOf,
 } from "@/lib/loan-requests";
-import { assertShopsApprovedInTx, commitmentFail, lockShopsInTx } from "@/lib/shop-status";
+import { assertShopsApprovedInTx, commitmentFail } from "@/lib/shop-status";
 
 const DAY = 86_400_000;
 const WALLET = /^0x[0-9a-fA-F]{40}$/;
@@ -240,6 +240,7 @@ export async function repay(
   const now = new Date();
   try {
     const plan = await prisma.$transaction(async (tx) => {
+      if (fromFund) await assertShopsApprovedInTx(tx, [fromFund.chairId, shopId]);
       await tx.$queryRaw`SELECT id FROM loan_requests WHERE id = ${id}::uuid FOR UPDATE`;
       const still = await tx.loanRequest.findUnique({ where: { id }, select: { status: true } });
       if (still?.status !== "DISBURSED") throw new Error("not_repayable");
@@ -283,6 +284,8 @@ export async function repay(
     }, { timeout: 20_000 });
     return { ok: true, plan };
   } catch (e) {
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
     if (e instanceof Error && e.message === "not_repayable") return { error: "not_repayable", status: 409 };
     if (e instanceof WalletError) return { error: e.code, status: e.status };
     // The engine refuses a payment above what is still owed.
@@ -305,9 +308,8 @@ export async function coverArrears(groupId: string, chairId: string, loanRequest
   if (row.status !== "DISBURSED") return { error: "not_repayable", status: 409 };
   const plan = await planFor(row, await paidOf(row.id));
   if (plan.arrears_bdt <= 0) return { error: "no_arrears", status: 409 };
-  // A new fund advance needs the acting chair and the borrower APPROVED (design §10); repayment does not.
-  const blocked = await prisma.$transaction((tx) => lockShopsInTx(tx, [chairId, row.borrowerProfileId]));
-  if (blocked) return blocked;
+  // A new fund advance needs the chair and the borrower APPROVED (design §10). That check runs inside repay()'s
+  // transaction, under lock, in the same transaction that writes the advance (no check-then-release window).
   const cover = await callPythonBackend<{ cover_bdt: number; uncovered_bdt: number }>("/api/kendra/group-fund-cover", {
     arrears_bdt: plan.arrears_bdt, fund_balance_bdt: Number(group.fund?.balanceBdt ?? 0),
   });

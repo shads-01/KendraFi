@@ -104,6 +104,7 @@ export async function autopilotStep(
       return { id, step: "ACCEPTED", done: false };
     }
     const opened = await openBidding(id, shop.id);
+    if (typeof opened === "object") return { error: opened.error, status: opened.status };
     if (opened !== "ok" && opened !== "not_inviting") return { error: opened, status: 409 };
     return { id, step: "OPENED", done: false };
   }

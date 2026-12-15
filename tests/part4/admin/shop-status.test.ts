@@ -41,7 +41,7 @@ describe("lockShopsInTx", () => {
     expect(await lockShopsInTx(tx, [A, B])).toEqual({ error: "SHOP_VERIFICATION_PENDING", status: 403 });
   });
 
-  it("locks in ascending id order, deduplicated, in one query", async () => {
+  it("passes the ids sorted and de-duplicated to one locking query (DB ORDER BY is not exercised here)", async () => {
     const { lockShopsInTx } = await import("@/lib/shop-status");
     const { tx, queryRaw } = fakeTx([{ id: A, status: "APPROVED" }, { id: B, status: "APPROVED" }]);
     await lockShopsInTx(tx, [B, A, B]);

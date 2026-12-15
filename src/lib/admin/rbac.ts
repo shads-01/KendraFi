@@ -73,7 +73,7 @@ export const ADMIN_TAB_PERMISSIONS: Record<
   group: "kendra:read",
   evidence: "shop:read",
   notifications: "notice:read",
-  activity: "audit:read",
+  activity: "audit:read_own",
 };
 
 /**

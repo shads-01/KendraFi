@@ -46,7 +46,7 @@ type QueueRow = {
  * (created_at DESC, id DESC); a malformed cursor is a 400.
  */
 export async function kybQueue(
-  filters: { view: KybQueueView },
+  filters: { view: KybQueueView; orgId: string },
   cursor?: string | null,
 ): Promise<{ items: KybQueueItem[]; nextCursor: string | null }> {
   const after = cursor ? parseCursor(cursor) : null;
@@ -66,7 +66,7 @@ export async function kybQueue(
            (SELECT json_agg(json_build_object('kind', d.kind, 'status', d.status, 'reuploadedAt', d.reuploaded_at))
               FROM kyb_documents d WHERE d.profile_id = p.id) AS docs
       FROM shop_profiles p
-     WHERE ${predicate} ${keyset}
+     WHERE p.organization_id <> ${filters.orgId}::uuid AND ${predicate} ${keyset}
      ORDER BY p.created_at DESC, p.id DESC
      LIMIT ${PAGE_SIZE + 1}`;
   const page = rows.slice(0, PAGE_SIZE);
@@ -381,7 +381,7 @@ export async function shopDetail(profileIdRaw: string, tab: string, admin: Admin
         wallet: {
           mode: "TEST_LEDGER",
           cardLast4: wallet ? wallet.cardNumber.slice(-4) : null,
-          balanceBdt: money(wallet?.balanceBdt ?? { toFixed: () => "0" }),
+          balanceBdt: money(wallet?.balanceBdt ?? { toFixed: () => "0.00" }),
           entries: entries.map((e) => ({
             id: e.id, kind: e.kind, direction: e.direction, amountBdt: money(e.amountBdt), balanceAfterBdt: money(e.balanceAfterBdt),
             reference: e.reference, createdAt: e.createdAt.toISOString(),
@@ -420,7 +420,7 @@ export async function shopDetail(profileIdRaw: string, tab: string, admin: Admin
       return {
         tab: t, header,
         group: {
-          savingsBalanceBdt: money(savings?.balanceBdt ?? { toFixed: () => "0" }),
+          savingsBalanceBdt: money(savings?.balanceBdt ?? { toFixed: () => "0.00" }),
           memberships: memberships.map((m) => ({
             role: m.role, status: m.status, groupId: m.group.id, groupName: m.group.name, groupStatus: m.group.status,
             isChair: m.group.chairProfileId === id, fundBalanceBdt: money(m.group.fund?.balanceBdt ?? null),
@@ -463,7 +463,9 @@ export async function shopDetail(profileIdRaw: string, tab: string, admin: Admin
     }
     case "activity": {
       const rows = await prisma.adminAuditLog.findMany({
-        where: { targetType: SHOP_TARGET, targetId: id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 100,
+        // Without audit:read a reviewer sees only their own rows for this shop (design §8).
+        where: { targetType: SHOP_TARGET, targetId: id, ...(canAdmin(admin.role, "audit:read") ? {} : { adminId: admin.adminId }) },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 100,
         select: { id: true, action: true, adminRole: true, reason: true, before: true, after: true, createdAt: true },
       });
       return {

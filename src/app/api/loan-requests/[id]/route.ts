@@ -48,7 +48,7 @@ export async function GET(_req: Request, { params }: Params) {
     const reputation = await reputationOf([row.borrowerProfileId, ...row.guarantees.map((g) => g.guarantorProfileId)]);
     return NextResponse.json({ request: toDetailView(row, shop.id, reputation) });
   } catch (e) {
-    return authzErrorResponse(e);
+    return shopErrorResponse(e) ?? authzErrorResponse(e);
   }
 }
 
@@ -78,6 +78,7 @@ export async function POST(req: Request, { params }: Params) {
     if (action === "open") {
       if (role !== "BORROWER") return NextResponse.json({ error: "forbidden" }, { status: 403 });
       const result = await openBidding(id, shop.id);
+      if (typeof result === "object") return NextResponse.json({ error: result.error }, { status: result.status });
       if (result !== "ok") return NextResponse.json({ error: result }, { status: 409 });
     }
 
@@ -115,7 +116,7 @@ export async function POST(req: Request, { params }: Params) {
     const fresh = await loadRequest(id);
     return NextResponse.json({ request: toDetailView(fresh!, shop.id) });
   } catch (e) {
-    return authzErrorResponse(e);
+    return shopErrorResponse(e) ?? authzErrorResponse(e);
   }
 }
 
@@ -180,6 +181,6 @@ async function appeal(params: Params["params"], body: Record<string, unknown>) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       return NextResponse.json({ error: "already_pending" }, { status: 409 });
     }
-    return authzErrorResponse(e);
+    return shopErrorResponse(e) ?? authzErrorResponse(e);
   }
 }

@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { latestStatement, type LoanFields } from "@/lib/shop-loan";
 import { ensureWallet, post as walletPost } from "@/lib/wallet";
+import { assertShopsApprovedInTx, ShopStatusError, lockShopsInTx, shopBlockOf } from "@/lib/shop-status";
 import { callPythonBackend, PythonBackendError } from "@/lib/zerotrust";
 import RATE_TABLE from "../../docs/superpowers/contracts/rate-table-v1.2.json";
 
@@ -282,7 +283,8 @@ export async function createLoanRequest(input: {
   appealOf?: { id: string; note: string };
 }): Promise<{ id: string } | Fail> {
   const { shop, fields, guarantorIds } = input;
-  if (shop.status !== "APPROVED") return { error: "SHOP_VERIFICATION_PENDING", status: 403 };
+  const block = shopBlockOf(shop.status);
+  if (block) return block;
   if (guarantorIds.includes(shop.id)) return { error: "cannot_guarantee_self", status: 400 };
 
   const open = await prisma.loanRequest.count({ where: { borrowerProfileId: shop.id, status: { in: [...OPEN_STATUSES, "AGREED", "DISBURSED"] } } });
@@ -430,6 +432,8 @@ export async function applyAutoBids(id: string): Promise<number> {
       await prisma.$transaction(async (tx) => {
         const still = await tx.loanRequest.count({ where: { id, status: "BIDDING", round: row.round } });
         if (!still) return;
+        // A suspended or unapproved member is skipped, never bid for (design §10).
+        if (await lockShopsInTx(tx, [rule.profileId])) return;
         await tx.guaranteeBid.updateMany({
           where: { loanRequestId: id, guarantorProfileId: rule.profileId, round: { lt: row.round }, status: "ACTIVE" },
           data: { status: "SUPERSEDED" },
@@ -464,6 +468,10 @@ export async function saveBid(
   opts: { autopilot?: boolean } = {},
 ) {
   return prisma.$transaction(async (tx) => {
+    await assertShopsApprovedInTx(tx, [shopId]);
+    await tx.$queryRaw`SELECT id FROM loan_requests WHERE id = ${id}::uuid FOR UPDATE`;
+    const current = await tx.loanRequest.findUnique({ where: { id }, select: { status: true, round: true } });
+    if (!current || current.status !== "BIDDING" || current.round !== round) throw new ShopStatusError("round_closed", 409);
     const replaced = await tx.guaranteeBid.updateMany({
       where: { loanRequestId: id, guarantorProfileId: shopId, round, status: "ACTIVE" },
       data: { status: "SUPERSEDED" },
@@ -499,6 +507,10 @@ export async function signTerms(
 ) {
   const parties = new Set(partiesOf(row));
   await prisma.$transaction(async (tx) => {
+    await assertShopsApprovedInTx(tx, [shopId]);
+    await tx.$queryRaw`SELECT id FROM loan_requests WHERE id = ${row.id}::uuid FOR UPDATE`;
+    const current = await tx.loanRequest.findUnique({ where: { id: row.id }, select: { status: true } });
+    if (current?.status !== "LOCKED") throw new ShopStatusError("terms_not_locked", 409);
     await tx.loanConsent.create({
       data: { loanRequestId: row.id, profileId: shopId, role: shopId === row.borrowerProfileId ? "BORROWER" : "GUARANTOR", termsHash: row.termsHash! },
     });

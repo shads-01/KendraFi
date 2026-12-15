@@ -25,8 +25,15 @@ vi.mock("@/lib/auth-context", async (orig) => {
     },
   };
 });
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+// Shop-approval locks are covered by tests/part4/shop-status.test.ts; these suites test the feature paths with
+// every shop APPROVED, as their fixtures already are.
+vi.mock("@/lib/shop-status", async (orig) => ({
+  ...(await orig<typeof import("@/lib/shop-status")>()),
+  lockShopsInTx: async () => null,
+  assertShopsApprovedInTx: async () => undefined,
+}));
+vi.mock("@/lib/prisma", () => {
+  const client: Record<string, unknown> = {
     shopProfile: { findUnique: mocks.shopFindUnique, findMany: mocks.shopFindMany },
     guaranteeRequest: {
       findMany: mocks.gFindMany,
@@ -35,9 +42,11 @@ vi.mock("@/lib/prisma", () => ({
       findUniqueOrThrow: mocks.gFindUniqueOrThrow,
       updateMany: mocks.gUpdateMany,
     },
-    $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
-  },
-}));
+    $transaction: (arg: unknown): unknown =>
+      typeof arg === "function" ? (arg as (tx: unknown) => unknown)(client) : Promise.all(arg as Promise<unknown>[]),
+  };
+  return { prisma: client };
+});
 
 import { GET, POST } from "@/app/api/guarantees/route";
 import { PATCH } from "@/app/api/guarantees/[id]/route";

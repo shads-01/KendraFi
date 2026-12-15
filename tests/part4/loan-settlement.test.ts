@@ -62,6 +62,13 @@ vi.mock("@/lib/shop-loan", async (orig) => ({
   ...(await orig<typeof import("@/lib/shop-loan")>()),
   latestStatement: mocks.statement,
 }));
+// Shop-approval locks are covered by tests/part4/shop-status.test.ts; these suites test the feature paths with
+// every shop APPROVED, as their fixtures already are.
+vi.mock("@/lib/shop-status", async (orig) => ({
+  ...(await orig<typeof import("@/lib/shop-status")>()),
+  lockShopsInTx: async () => null,
+  assertShopsApprovedInTx: async () => undefined,
+}));
 vi.mock("@/lib/prisma", () => {
   const client = {
     shopProfile: { findUnique: mocks.shopFindUnique, findMany: mocks.shopFindMany },

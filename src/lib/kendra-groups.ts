@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { assertShopsApprovedInTx, commitmentFail } from "@/lib/shop-status";
 import { COMMUNITIES } from "@/lib/shop-onboarding";
 import { isUuid, paidOf, planFor } from "@/lib/loan-requests";
 import { post as walletPost, reference, WalletError } from "@/lib/wallet";
@@ -74,6 +75,7 @@ export async function createGroup(shop: Shop, name: string, memberIds: string[])
   if (await activeMembership(shop.id)) return { error: "already_in_group", status: 409 };
   try {
     return await prisma.$transaction(async (tx) => {
+      await assertShopsApprovedInTx(tx, [shop.id]);
       if (!(await invitable(shop.community, memberIds, tx))) throw new GroupError("member_not_available", 400);
       const centre = await centreFor(tx, shop.community, shop.id);
       const groups = await tx.kendraGroup.count({ where: { centreId: centre.id } });
@@ -93,6 +95,8 @@ export async function createGroup(shop: Shop, name: string, memberIds: string[])
     });
   } catch (e) {
     if (e instanceof GroupError) return { error: e.code, status: e.status };
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "already_in_group", status: 409 };
     throw e;
   }
@@ -107,6 +111,7 @@ export async function respondToInvite(groupId: string, shop: Shop, accept: boole
   const now = new Date();
   try {
     return await prisma.$transaction(async (tx) => {
+      await assertShopsApprovedInTx(tx, [shop.id]);
       await tx.$queryRaw`SELECT id FROM kendra_groups WHERE id = ${groupId}::uuid FOR UPDATE`;
       if (accept) {
         const size = await tx.groupMember.count({ where: { groupId, status: "ACTIVE" } });
@@ -133,6 +138,8 @@ export async function respondToInvite(groupId: string, shop: Shop, accept: boole
     });
   } catch (e) {
     if (e instanceof GroupError) return { error: e.code, status: e.status };
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
     // The one-active-group index: the shop joined another group meanwhile.
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "already_in_group", status: 409 };
     throw e;
@@ -149,7 +156,9 @@ export async function inviteMore(groupId: string, shop: Shop, memberIds: string[
   if (taken.length + memberIds.length > GROUPS.max_members) return { error: "group_full", status: 409 };
   if (!(await invitable(shop.community, memberIds, prisma))) return { error: "member_not_available", status: 400 };
   const chair = await shopName(shop.id);
+  try {
   await prisma.$transaction(async (tx) => {
+    await assertShopsApprovedInTx(tx, [shop.id]);
     for (const profileId of memberIds) {
       await tx.groupMember.upsert({
         where: { groupId_profileId: { groupId, profileId } },
@@ -163,6 +172,11 @@ export async function inviteMore(groupId: string, shop: Shop, memberIds: string[
       bodyEn: `Open Kendra to accept or decline within ${GROUPS.invite_hours} hours.`, bodyBn: `${GROUPS.invite_hours} ঘণ্টার মধ্যে কেন্দ্র পাতায় গিয়ে উত্তর দিন।`,
     })));
   });
+  } catch (e) {
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
+    throw e;
+  }
   return { ok: true };
 }
 

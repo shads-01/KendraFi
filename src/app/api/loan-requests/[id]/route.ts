@@ -20,6 +20,7 @@ import {
 import { autopilotEnabled, autopilotStep } from "@/lib/loan-autopilot";
 import { parseLoanFields } from "@/lib/shop-loan";
 import { prisma } from "@/lib/prisma";
+import { shopErrorResponse } from "@/lib/shop-status";
 
 type Params = { params: Promise<{ id: string }> };
 const notFound = () => NextResponse.json({ error: "not_found" }, { status: 404 });
@@ -139,7 +140,7 @@ async function autopilot(params: Params["params"]) {
     const fresh = await loadRequest(result.id);
     return NextResponse.json({ request: toDetailView(fresh!, shop.id), step: result.step, done: result.done });
   } catch (e) {
-    return authzErrorResponse(e);
+    return shopErrorResponse(e) ?? authzErrorResponse(e);
   }
 }
 

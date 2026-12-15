@@ -16,6 +16,7 @@ import {
   toDetailView,
 } from "@/lib/loan-requests";
 import { prisma } from "@/lib/prisma";
+import { shopErrorResponse } from "@/lib/shop-status";
 import { PythonBackendError } from "@/lib/zerotrust";
 
 type Params = { params: Promise<{ id: string }> };
@@ -73,7 +74,7 @@ export async function POST(req: Request, { params }: Params): Promise<NextRespon
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       return NextResponse.json({ error: "concurrent_bid" }, { status: 409 });
     }
-    return authzErrorResponse(e);
+    return shopErrorResponse(e) ?? authzErrorResponse(e);
   }
 }
 

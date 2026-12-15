@@ -1,5 +1,6 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
+import { assertShopsApprovedInTx, commitmentFail } from "@/lib/shop-status";
 import { prisma } from "@/lib/prisma";
 import { GRAMEEN, notify, type Fail } from "@/lib/kendra-groups";
 import { acceptedOf, event, loadRequest, rescheduleHolds, SETTLEMENT, type Clearing, type LoanRequestRow } from "@/lib/loan-requests";
@@ -32,6 +33,7 @@ export async function requestReschedule(id: string, shopId: string, extraDays: n
   const guarantors = guarantorsOf(row);
   try {
     await prisma.$transaction(async (tx) => {
+      await assertShopsApprovedInTx(tx, [shopId]);
       const r = await tx.loanReschedule.create({
         data: { loanRequestId: id, requestedByProfileId: shopId, extraDays, reason, voteDeadline: new Date(now.getTime() + RESCHEDULE.vote_hours * HOUR) },
       });
@@ -45,6 +47,8 @@ export async function requestReschedule(id: string, shopId: string, extraDays: n
     });
   } catch (e) {
     // The one-pending-reschedule index.
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "reschedule_pending", status: 409 };
     throw e;
   }
@@ -70,6 +74,7 @@ export async function voteReschedule(id: string, shopId: string, approve: boolea
 
   try {
     const status = await prisma.$transaction(async (tx) => {
+      await assertShopsApprovedInTx(tx, [shopId]);
       await tx.$queryRaw`SELECT id FROM loan_reschedules WHERE id = ${open.id}::uuid FOR UPDATE`;
       await tx.rescheduleVote.create({ data: { rescheduleId: open.id, profileId: shopId, approve, note } });
       await event(tx, id, row.round, "SHOP", "RESCHEDULE_VOTE", { reschedule_id: open.id, approve, note }, shopId);
@@ -104,6 +109,8 @@ export async function voteReschedule(id: string, shopId: string, approve: boolea
     });
     return { ok: true, status };
   } catch (e) {
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "already_voted", status: 409 };
     if (e instanceof Error && e.message === "race") return { error: "not_repayable", status: 409 };
     throw e;

@@ -3,6 +3,7 @@ import { authzErrorResponse, requirePermission } from "@/lib/auth-context";
 import { prisma } from "@/lib/prisma";
 import { callerShop, GUARANTEE_SELECT, parseGuaranteeAction, toGuaranteeView } from "@/lib/guarantees";
 import { afterInviteAnswered, event } from "@/lib/loan-requests";
+import { assertShopsApprovedInTx, shopErrorResponse } from "@/lib/shop-status";
 
 type Params = { params: Promise<{ id: string }> };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,13 +34,17 @@ export async function PATCH(request: Request, { params }: Params) {
     if (!mine) return NextResponse.json({ error: "forbidden" }, { status: 403 });
 
     // Atomic: only a still-PENDING request changes, so two answers can never both land.
-    const { count } = await prisma.guaranteeRequest.updateMany({
-      where: { id, status: "PENDING" },
-      data: {
-        status: NEXT_STATUS[parsed.action],
-        respondedAt: new Date(),
-        ...(parsed.action === "cancel" ? {} : { responseNote: parsed.note }),
-      },
+    // Accepting a guarantee commits the shop, so it must be APPROVED under lock (design §10).
+    const { count } = await prisma.$transaction(async (tx) => {
+      if (parsed.action === "accept") await assertShopsApprovedInTx(tx, [shop.id]);
+      return tx.guaranteeRequest.updateMany({
+        where: { id, status: "PENDING" },
+        data: {
+          status: NEXT_STATUS[parsed.action],
+          respondedAt: new Date(),
+          ...(parsed.action === "cancel" ? {} : { responseNote: parsed.note }),
+        },
+      });
     });
     if (count === 0) return NextResponse.json({ error: "not_pending", status: row.status }, { status: 409 });
     if (row.loanRequestId) {
@@ -52,6 +57,6 @@ export async function PATCH(request: Request, { params }: Params) {
     const updated = await prisma.guaranteeRequest.findUniqueOrThrow({ where: { id }, select: GUARANTEE_SELECT });
     return NextResponse.json({ request: toGuaranteeView(updated) });
   } catch (e) {
-    return authzErrorResponse(e);
+    return shopErrorResponse(e) ?? authzErrorResponse(e);
   }
 }

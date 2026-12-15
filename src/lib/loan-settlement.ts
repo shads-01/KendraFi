@@ -25,7 +25,9 @@ import {
   type DefaultSettlement,
   type LoanRequestRow,
   type RepaymentPlan,
+  partiesOf,
 } from "@/lib/loan-requests";
+import { assertShopsApprovedInTx, commitmentFail, lockShopsInTx } from "@/lib/shop-status";
 
 const DAY = 86_400_000;
 const WALLET = /^0x[0-9a-fA-F]{40}$/;
@@ -177,6 +179,7 @@ export async function disburse(id: string, shopId: string, termsHash: string): P
   });
   try {
     await prisma.$transaction(async (tx) => {
+      await assertShopsApprovedInTx(tx, partiesOf(row));
       const moved = await tx.loanRequest.updateMany({
         where: { id, status: "AGREED" },
         data: {
@@ -202,6 +205,8 @@ export async function disburse(id: string, shopId: string, termsHash: string): P
       }, shopId);
     });
   } catch (e) {
+    const blocked = commitmentFail(e);
+    if (blocked) return blocked;
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "already_disbursed", status: 409 };
     if (e instanceof Error && e.message === "race") return { error: "not_agreed", status: 409 };
     throw e;
@@ -300,6 +305,9 @@ export async function coverArrears(groupId: string, chairId: string, loanRequest
   if (row.status !== "DISBURSED") return { error: "not_repayable", status: 409 };
   const plan = await planFor(row, await paidOf(row.id));
   if (plan.arrears_bdt <= 0) return { error: "no_arrears", status: 409 };
+  // A new fund advance needs the acting chair and the borrower APPROVED (design §10); repayment does not.
+  const blocked = await prisma.$transaction((tx) => lockShopsInTx(tx, [chairId, row.borrowerProfileId]));
+  if (blocked) return blocked;
   const cover = await callPythonBackend<{ cover_bdt: number; uncovered_bdt: number }>("/api/kendra/group-fund-cover", {
     arrears_bdt: plan.arrears_bdt, fund_balance_bdt: Number(group.fund?.balanceBdt ?? 0),
   });

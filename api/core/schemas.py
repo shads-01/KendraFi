@@ -180,7 +180,7 @@ class ZKCommitmentProof(BaseModel):
     dscr_verified_ge_125: bool = Field(..., description="Set strictly from cryptographic verification of range proof, NEVER blindly asserted")
     supplier_kyb_verified: bool = Field(..., description="Verification flag confirming supplier is registered in on-chain KYB whitelist")
     collusion_entropy_pass: bool = Field(..., description="Spatio-temporal entropy verification flag (H_st >= 0.65)")
-    fate_survival_prob_p: float = Field(..., ge=0.0, le=1.0, description="Heterogeneous Logistic Regression survival probability from WeBank FATE model")
+    fate_survival_prob_p: float = Field(..., ge=0.0, le=1.0, description="Local two-party logistic survival probability score (not a live federation)")
 
     @model_validator(mode="after")
     def verify_proof_structural_integrity(self) -> "ZKCommitmentProof":

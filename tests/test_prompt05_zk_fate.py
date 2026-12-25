@@ -1,7 +1,7 @@
 """
 tests/test_prompt05_zk_fate.py
 Automated Test Suite for Prompt 05: Layer-4 Cryptographic Privacy, secp256k1 Pedersen Commitments,
-16-Bit CDS94 Range Proofs, Private Set Intersection (PSI), and WeBank FATE Hetero-LR Scorer.
+16-Bit CDS94 Range Proofs, Private Set Intersection (PSI), and local two-party logistic credit scorer.
 International AI Builders Congress 2026 — FinSphere AI / SME Capital Engine.
 
 Verifies:
@@ -11,7 +11,7 @@ Verifies:
 4. Negative excess cash flow (v < T) rejection.
 5. Bit commitment tampering detection via curve-point homomorphic sum sum(2^k * C_bk) == C_excess.
 6. Private Set Intersection (PSI) supplier whitelist verification.
-7. WeBank FATE Hetero-LR survival probability scoring (p_1 = 98.5%).
+7. Local two-party logistic credit survival probability scoring (p_1 = 98.5%).
 8. Strict Pydantic v2 ZKCommitmentProof validation.
 """
 
@@ -27,7 +27,7 @@ from api.core.zk_fate_privacy import (
     GENERATOR_G,
     GENERATOR_H,
     Secp256k1PedersenRangeProver,
-    WeBankFATEHeteroLRScorer,
+    SyndicateLogisticScorer,
     compress_point,
     compute_psi_supplier_token,
     create_zk_solvency_proof,
@@ -290,28 +290,28 @@ def test_psi_supplier_token_verification():
 
 
 # ==============================================================================
-# TEST SUITE 7: WEBANK FATE HETERO-LR CREDIT SCORER
+# TEST SUITE 7: LOCAL TWO-PARTY LOGISTIC CREDIT SCORER
 # ==============================================================================
 
-def test_webank_fate_hetero_lr_scorer_benchmark():
+def test_syndicate_logistic_scorer_benchmark():
     """
-    Validates WeBank FATE Hetero-LR credit scorer output:
+    Validates local two-party logistic credit scorer output:
     p_1 = 0.9850 (98.5%) for standard Rahim Store (AGT-01).
     """
-    p1 = WeBankFATEHeteroLRScorer.compute_survival_probability(agent_id="AGT-01")
+    p1 = SyndicateLogisticScorer.compute_survival_probability(agent_id="AGT-01")
     assert p1 == 0.9850, f"Expected 0.9850, got {p1}"
 
 
-def test_webank_fate_hetero_lr_scorer_dynamic_features():
+def test_syndicate_logistic_scorer_dynamic_features():
     """
     Validates dynamic feature logit calculation: u_A = X_A * theta_A, u_B = X_B * theta_B.
     """
-    p_high = WeBankFATEHeteroLRScorer.compute_survival_probability(
+    p_high = SyndicateLogisticScorer.compute_survival_probability(
         features_a=[1.0, 1.0, 1.0],
         features_b=[1.0, 1.0, 1.0],
         agent_id="CUSTOM",
     )
-    p_low = WeBankFATEHeteroLRScorer.compute_survival_probability(
+    p_low = SyndicateLogisticScorer.compute_survival_probability(
         features_a=[-2.0, -2.0, -2.0],
         features_b=[-2.0, -2.0, -2.0],
         agent_id="CUSTOM",

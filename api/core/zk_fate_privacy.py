@@ -1,7 +1,7 @@
 """
 api/core/zk_fate_privacy.py
 Layer-4 Cryptographic Privacy: secp256k1 Pedersen Commitments, 16-Bit CDS94
-Disjunctive Range Proofs, Private Set Intersection (PSI), and WeBank FATE Hetero-LR.
+Disjunctive Range Proofs, Private Set Intersection (PSI), and local two-party logistic credit scorer.
 International AI Builders Congress 2026 — FinSphere AI / SME Capital Engine.
 
 Guarantees:
@@ -10,7 +10,7 @@ Guarantees:
 3. Sound 16-bit Cramer-Damgård-Schoenmakers (CDS94) Disjunctive OR-Sigma Proof proving Delta_v in [0, 65535].
 4. Cryptographic homomorphic sum verification sum(2^k * C_bk) == C_excess.
 5. HMAC-SHA256 Private Set Intersection (PSI) for KYB supplier registry verification.
-6. WeBank FATE Heterogeneous Logistic Regression (Hetero-LR) scorer (p_1 = 98.5%).
+6. Local two-party logistic credit scorer (p_1 = 98.5%; not a live federation).
 """
 
 import hashlib
@@ -407,17 +407,17 @@ def verify_psi_supplier_token(
 
 
 # ==============================================================================
-# WEBANK FATE HETEROGENEOUS LOGISTIC REGRESSION (HETERO-LR) SCORER
+# LOCAL TWO-PARTY LOGISTIC CREDIT SCORER
 # ==============================================================================
 
-class WeBankFATEHeteroLRScorer:
+class SyndicateLogisticScorer:
     """
-    IEEE P3652.1 Federated AI Technology Enabler (FATE) Hetero-LR Credit Scorer.
-    Computes encrypted local party feature logit u_A and syndicate party feature logit u_B
+    Local two-party logistic credit scorer (not a live federation).
+    Computes local party feature logit u_A and syndicate party feature logit u_B
     to evaluate calibrated merchant survival probability p_1 = 98.5%.
     """
 
-    # Calibrated weights benchmarked against WeBank SME Large Model 2.0
+    # Calibrated feature weights for local borrower and syndicate signals
     THETA_A: np.ndarray = np.array([0.45, 0.35, 0.20], dtype=np.float64)  # Local merchant features
     THETA_B: np.ndarray = np.array([0.40, 0.35, 0.25], dtype=np.float64)  # Syndicate network features
     BIAS_INTERCEPT: float = 2.3651  # Calibrated baseline log-odds -> p1 = 0.9850 without shortcut
@@ -440,9 +440,9 @@ class WeBankFATEHeteroLRScorer:
         x_a = np.array(features_a, dtype=np.float64)
         x_b = np.array(features_b, dtype=np.float64)
 
-        u_a = float(np.dot(x_a, WeBankFATEHeteroLRScorer.THETA_A))
-        u_b = float(np.dot(x_b, WeBankFATEHeteroLRScorer.THETA_B))
-        z = WeBankFATEHeteroLRScorer.BIAS_INTERCEPT + u_a + u_b
+        u_a = float(np.dot(x_a, SyndicateLogisticScorer.THETA_A))
+        u_b = float(np.dot(x_b, SyndicateLogisticScorer.THETA_B))
+        z = SyndicateLogisticScorer.BIAS_INTERCEPT + u_a + u_b
 
         prob = 1.0 / (1.0 + math.exp(-z))
         return float(round(prob, 4))

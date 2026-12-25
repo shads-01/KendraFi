@@ -102,7 +102,7 @@ def generate_synthetic_kendras(
         "mfs_inflow_mean_bdt",
         "dscr_projected_ratio",
         "cashflow_cv_ratio",
-        # X_B (WeBank FATE Enterprise Wholesale Features)
+        # X_B (Enterprise Wholesale KYB Features)
         "fate_supplier_kyb_consistency",
         "fate_invoice_volume_velocity",
         # Layer 2 & 3 (Peer Staking & Zero-Trust Graph)
@@ -149,7 +149,7 @@ def generate_synthetic_kendras(
             mfs_balance = float(np.clip(6000 + 900 * q_i + np.random.normal(0, 2500), 1000, 35000))
             sim_tenure = float(np.clip(np.random.normal(loc=36 + 4 * q_i, scale=14), 6, 84))
             
-            # WeBank FATE Enterprise features (X_B from wholesale KYB supplier)
+            # Enterprise wholesale features (X_B from wholesale KYB supplier)
             fate_supplier_kyb = float(np.clip(0.85 + 0.15 * np.tanh(q_i) - 0.40 * (1 if wash_propensity > 0.5 else 0), 0.0, 1.0))
             fate_invoice_velocity = float(np.clip(np.random.normal(loc=1.2 + 0.3 * q_i, scale=0.2), 0.4, 2.2))
             

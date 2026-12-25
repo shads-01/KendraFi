@@ -226,7 +226,7 @@ export interface KendraAgent {
   cluster: string;
   kyb_wallet_address: string;
   verified_kyb: boolean;
-  credit_score_webank: number;
+  credit_score_syndicate: number;
   buffer_capital_bdt: number;
   base_daily_inflow: number;
   cv_inflow: number;

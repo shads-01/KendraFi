@@ -48,14 +48,21 @@ export async function POST(request: NextRequest) {
   // and invite matching can never diverge on case.
   const email = rawEmail.toLowerCase();
 
-  // Invited team members join an existing shop; everyone else onboards a new shop with KYB documents.
-  const pendingInvite = await prisma.invite.findFirst({
-    where: { email: { equals: email, mode: "insensitive" }, acceptedAt: null, expiresAt: { gt: new Date() } },
+  // Invited team members join an existing shop (including idempotent re-signup after acceptance);
+  // everyone else onboards a new shop with KYB documents.
+  const teamInvite = await prisma.invite.findFirst({
+    where: {
+      email: { equals: email, mode: "insensitive" },
+      OR: [
+        { acceptedAt: null, expiresAt: { gt: new Date() } },
+        { acceptedAt: { not: null } },
+      ],
+    },
     select: { id: true },
   });
   let shop: ShopProfileInput | null = null;
   let documents: UploadedDocument[] = [];
-  if (!pendingInvite) {
+  if (!teamInvite) {
     // Checked (incl. NID uniqueness) before the auth user exists so a duplicate never leaves an orphan identity.
     const checked = await checkNewShop(body, files);
     if ("errors" in checked) {
@@ -134,18 +141,18 @@ export async function POST(request: NextRequest) {
       await tx.invite.update({ where: { id: invite.id }, data: { acceptedAt: new Date() } });
       return "ok" as const;
     }
-    const org = await tx.organization.create({ data: { name: shop?.shopName ?? orgNameFromEmail(email) } });
+    if (!shop) return "missing_shop" as const;
+    const org = await tx.organization.create({ data: { name: shop.shopName ?? orgNameFromEmail(email) } });
     const user = await tx.user.create({
-      data: { organizationId: org.id, email, authUserId: uid, role: "OWNER", name: shop?.fullName },
+      data: { organizationId: org.id, email, authUserId: uid, role: "OWNER", name: shop.fullName },
     });
-    if (shop) {
-      await tx.shopProfile.create({
-        data: { ...shopCreateData(shop, documents), organizationId: org.id, userId: user.id },
-      });
-    }
+    await tx.shopProfile.create({
+      data: { ...shopCreateData(shop, documents), organizationId: org.id, userId: user.id },
+    });
     return "ok" as const;
   });
   if (outcome === "email_taken") return NextResponse.json({ error: "email_taken" }, { status: 409 });
+  if (outcome === "missing_shop") return NextResponse.json({ error: "invalid_shop_profile" }, { status: 400 });
 
   return NextResponse.json({
     ok: true,

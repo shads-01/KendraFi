@@ -103,10 +103,11 @@ beforeEach(async () => {
   signOut.mockClear();
   sessionMock.user = null;
   sessionMock.uids.clear();
-  // FK order: invites reference users. Wipes prior-run state too (the test
+  // FK order: invites and shop_profiles reference users. Wipes prior-run state too (the test
   // container persists between runs); ALL orgs so fixed invite tokens
   // (@unique) never collide across runs.
   await prisma.invite.deleteMany({});
+  await prisma.shopProfile.deleteMany({ where: { user: { email: { endsWith: "@part4.test" } } } });
   await prisma.user.deleteMany({ where: { email: { endsWith: "@part4.test" } } });
   await resetMembers();
 });

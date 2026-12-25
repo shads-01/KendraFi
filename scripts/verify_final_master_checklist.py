@@ -20,7 +20,7 @@ if sys.stdout.encoding.lower() != "utf-8":
 
 def run_master_verification():
     print("=" * 80)
-    print("KENDRAFI (WEIYEDAI-GLOBAL) FINAL MASTER VERIFICATION AUDIT")
+    print("KENDRAFI FINAL MASTER VERIFICATION AUDIT")
     print("Co-Organizer: CloudCamp Bangladesh - Daffodil International University, Dhaka")
     print("=" * 80)
 

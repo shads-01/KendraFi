@@ -111,11 +111,12 @@ const ENDPOINTS: Array<{
 
 beforeEach(async () => {
   authMock.ctx = null;
-  // FK order: invites reference users (invites first), then part4 fixture
+  // FK order: invites and shop_profiles reference users (delete both first), then part4 fixture
   // rows, then restore seed members. Container persists across runs — this is
   // what makes invites/members order- and run-independent. All orgs, so
   // nothing leaks between files.
   await prisma.invite.deleteMany({});
+  await prisma.shopProfile.deleteMany({ where: { user: { email: { endsWith: "@part4.test" } } } });
   await prisma.user.deleteMany({ where: { email: { endsWith: "@part4.test" } } });
   await resetMembers();
 });

@@ -38,13 +38,25 @@ export async function launchScenario(page: Page, preview: "Approved" | "Blocked"
 /** Open the app and run guided Scenario A. */
 export const openWithScenarioA = (page: Page) => launchScenario(page);
 
+function resolveSupabaseUrl(): string {
+  const fromEnv = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (fromEnv) return fromEnv;
+  for (const file of [".env.local", ".env"]) {
+    const full = path.resolve(__dirname, "../..", file);
+    if (!fs.existsSync(full)) continue;
+    const content = fs.readFileSync(full, "utf8");
+    const match = content.match(/^NEXT_PUBLIC_SUPABASE_URL=(.*)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "");
+    if (match) return match;
+  }
+  return "https://placeholder.supabase.co";
+}
+
 /**
  * Pose as a signed-in shop owner in the browser only: a session cookie that supabase-js reads without a network
  * call, and a mocked shop profile. Server routes still see a signed-out visitor.
  */
 export async function fakeSignIn(page: Page, baseURL: string) {
-  const env = fs.readFileSync(path.resolve(__dirname, "../../.env.local"), "utf8");
-  const url = env.match(/^NEXT_PUBLIC_SUPABASE_URL=(.*)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "") || "https://placeholder.supabase.co";
+  const url = resolveSupabaseUrl();
   const ref = new URL(url).hostname.split(".")[0];
   const user = { id: "00000000-0000-4000-8000-000000000e2e", email: "e2e-owner@kendrafi.test", aud: "authenticated", role: "authenticated", app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
   const session = { access_token: "e2e", refresh_token: "e2e", token_type: "bearer", expires_in: 3600, expires_at: 4102444800, user };

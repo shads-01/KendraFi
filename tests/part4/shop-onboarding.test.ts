@@ -33,7 +33,7 @@ vi.mock("@/lib/auth-context", async (orig) => {
 vi.mock("@/lib/prisma", () => {
   const tx = {
     user: { findFirst: mocks.txUserFindFirst, create: vi.fn().mockResolvedValue({ id: "user-1" }), update: vi.fn() },
-    invite: { findFirst: vi.fn().mockResolvedValue(null), update: vi.fn() },
+    invite: { findFirst: mocks.inviteFindFirst, update: vi.fn() },
     organization: { create: vi.fn().mockResolvedValue({ id: "org-1" }) },
     shopProfile: { create: mocks.profileCreate, findFirst: mocks.txShopFindFirst },
   };
@@ -223,7 +223,7 @@ describe("POST /api/auth/signup with a shop profile", () => {
   });
 
   it("lets an invited team member join with email and password only", async () => {
-    mocks.inviteFindFirst.mockResolvedValue({ id: "inv-1" });
+    mocks.inviteFindFirst.mockResolvedValue({ id: "inv-1", organizationId: "org-inv", role: "MEMBER" });
     const res = await signup(new NextRequest("http://localhost/api/auth/signup", {
       method: "POST",
       body: JSON.stringify({ email: "member@example.com", password: "longenough1" }),

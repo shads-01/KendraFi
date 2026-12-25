@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { emitFooterMeta, emitLangSwitching } from "@/components/SiteFooter";
 import { CommandCenterScreen } from "@/components/CommandCenterScreen";
 import { Icon, type IconName } from "@/components/Icons";
 import { HistoryScreen } from "@/components/HistoryScreen";
@@ -131,6 +132,13 @@ export default function HomePage() {
   const [lang, setLang] = useState<UiLang>("bn");
   const [langSwitching, setLangSwitching] = useState<boolean>(false);
   const langTimerRef = useRef<number | null>(null);
+  const langSwapTimerRef = useRef<number | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const [navIndicator, setNavIndicator] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+  });
   const [executionStep, setExecutionStep] = useState<number>(0);
   const [repaidSweep, setRepaidSweep] = useState<boolean>(false);
   const [isSweeping, setIsSweeping] = useState<boolean>(false);
@@ -166,15 +174,75 @@ export default function HomePage() {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (langSwapTimerRef.current !== null) window.clearTimeout(langSwapTimerRef.current);
+      if (langTimerRef.current !== null) window.clearTimeout(langTimerRef.current);
+      emitLangSwitching(false);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+
+    const measure = () => {
+      const active = nav.querySelector<HTMLButtonElement>('[aria-current="page"]');
+      if (!active || active.offsetWidth === 0) {
+        setNavIndicator((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+        return;
+      }
+      const next = { left: active.offsetLeft, width: active.offsetWidth, ready: true };
+      setNavIndicator((prev) =>
+        prev.left === next.left && prev.width === next.width && prev.ready === next.ready
+          ? prev
+          : next,
+      );
+    };
+
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(nav);
+    window.addEventListener("resize", measure);
+    let cancelled = false;
+    void document.fonts?.ready.then(() => {
+      if (!cancelled) measure();
+    });
+
+    return () => {
+      cancelled = true;
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [view, lang, signedIn, biddingWaiting, guaranteesWaiting]);
+
   const handleLanguageChange = (next: UiLang) => {
     if (next === lang) return;
-    if (langTimerRef.current !== null) window.clearTimeout(langTimerRef.current);
+    if (langSwapTimerRef.current !== null) {
+      window.clearTimeout(langSwapTimerRef.current);
+      langSwapTimerRef.current = null;
+    }
+    if (langTimerRef.current !== null) {
+      window.clearTimeout(langTimerRef.current);
+      langTimerRef.current = null;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setLangSwitching(false);
+      emitLangSwitching(false);
+      setLang(next);
+      return;
+    }
     setLangSwitching(true);
-    setLang(next);
+    emitLangSwitching(true);
+    langSwapTimerRef.current = window.setTimeout(() => {
+      setLang(next);
+      langSwapTimerRef.current = null;
+    }, 85);
     langTimerRef.current = window.setTimeout(() => {
       setLangSwitching(false);
+      emitLangSwitching(false);
       langTimerRef.current = null;
-    }, 130);
+    }, 125);
   };
 
   useEffect(() => {
@@ -854,6 +922,22 @@ export default function HomePage() {
           ? "কোনো অনুরোধ চালানো হয়নি"
           : "No request run yet";
   const activeMode = activeReceipt?.txMode;
+  const activeDscr = typeof activeReceipt?.dscr === "number" ? activeReceipt.dscr : null;
+  const activeModeLabel = activeMode ? chainModeLabel(activeMode) : null;
+
+  useEffect(() => {
+    emitFooterMeta({
+      aprPct: network.aprPct,
+      dscr: activeDscr,
+      modeLabel: activeModeLabel,
+    });
+  }, [network.aprPct, activeDscr, activeModeLabel]);
+
+  useEffect(() => {
+    return () => {
+      emitFooterMeta({});
+    };
+  }, []);
 
   return (
     <div className="kf-shell" data-lang-switching={langSwitching ? "true" : "false"}>
@@ -892,6 +976,8 @@ export default function HomePage() {
 
           {/* Primary 3-View Navigation */}
           <nav
+            ref={navRef}
+            data-indicator-ready={navIndicator.ready ? "true" : "false"}
             className={`kf-nav ${mobileMenuOpen ? "is-open" : ""}`}
             aria-label="Primary views"
             data-lenis-prevent
@@ -906,6 +992,15 @@ export default function HomePage() {
                 <Icon name="close" size={18} />
               </button>
             </div>
+
+            <span
+              className="kf-nav-indicator"
+              aria-hidden="true"
+              style={{
+                transform: `translateX(${navIndicator.left}px)`,
+                width: `${navIndicator.width}px`,
+              }}
+            />
 
             {(signedIn ? PAGES : GUEST_PAGES).map((p) => (
               <button
@@ -935,7 +1030,13 @@ export default function HomePage() {
           <div className="kf-header-status">
             <ThemeSwitcher compact />
 
-            <div className="kf-mini-seg" role="group" aria-label="Interface language">
+            <div
+              className="kf-mini-seg kf-lang-seg"
+              data-lang={lang}
+              role="group"
+              aria-label="Interface language"
+            >
+              <span className="kf-lang-thumb" aria-hidden="true" />
               <button
                 type="button"
                 aria-pressed={lang === "en"}
@@ -1079,32 +1180,6 @@ export default function HomePage() {
         )}
 
       </div>
-
-      {/* Minimal Sovereign Footer */}
-      <footer className="kf-footer">
-        <div className="kf-pat-kantha mb-3" aria-hidden="true" />
-        <div className="kf-footer-inner">
-          <span className="inline-flex items-center gap-2.5">
-            <svg width="24" height="32" className="shrink-0" aria-hidden="true">
-              <use href="/sprites/kendrafi-sprite-motifs.svg#m-lantern" />
-            </svg>
-            <span>
-              <strong>KendraFi</strong> · Peer-backed inventory credit &amp; direct supplier payments
-            </span>
-          </span>
-          <span className="kf-tabular">
-            {[
-              network.aprPct !== null ? `${network.aprPct.toFixed(2)}% APR` : null,
-              typeof activeReceipt?.dscr === "number"
-                ? `${activeReceipt.dscr.toFixed(2)}× ${lang === "bn" ? "ক্যাশ-ফ্লো অনুপাত" : "cash-flow ratio"}`
-                : null,
-              activeMode ? chainModeLabel(activeMode) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </div>
-      </footer>
 
       {/* Live Execution Toast */}
       {toast && (

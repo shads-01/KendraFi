@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SiteFooter } from "@/components/SiteFooter";
 import { fontVars } from "./fonts";
 import "./globals.css";
 
@@ -39,10 +40,11 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body
-        className="min-h-screen bg-[var(--kf-bg)] text-[var(--kf-ink)] font-sans antialiased selection:bg-[var(--kf-act)] selection:text-[var(--kf-on-accent)]"
+        className="min-h-screen flex flex-col bg-[var(--kf-bg)] text-[var(--kf-ink)] font-sans antialiased selection:bg-[var(--kf-act)] selection:text-[var(--kf-on-accent)]"
         suppressHydrationWarning
       >
-        {children}
+        <div className="flex-1 flex flex-col">{children}</div>
+        <SiteFooter />
       </body>
     </html>
   );

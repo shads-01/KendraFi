@@ -13,7 +13,7 @@ export default async function TeamPage({
   const { invite_token: inviteToken } = await searchParams;
 
   return (
-    <main className="min-h-screen bg-[var(--kf-bg)] text-[var(--kf-ink)] p-6">
+    <main className="flex-1 bg-[var(--kf-bg)] text-[var(--kf-ink)] p-6">
       <div className="mx-auto w-full max-w-3xl">
         <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--kf-line)]">
           <div className="flex items-center gap-3">

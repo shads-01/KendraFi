@@ -303,44 +303,42 @@
   animation: kfDraw 0.42s var(--ease-out-expo) both;
 }
 
-/* Smooth Non-Resizing Language Dissolve (Zero Scale or Box Shift) */
-.kf-shell .kf-hero-copy,
-.kf-shell .kf-loan,
-.kf-shell .kf-stat__in,
-.kf-shell .kf-case,
-.kf-shell .kf-proof,
-.kf-shell .kf-shop,
+/* Smooth Non-Resizing Language Dissolve */
+.kf-shell .kf-view-container,
 .kf-shell .kf-nav-tab span,
+.kf-shell .kf-fsm-single,
 .kf-shell .kf-header-cta span,
-.kf-shell .kf-stage-card,
-.kf-shell .kf-kpi-card {
-  transition: opacity 0.16s ease-out;
+.kf-footer .kf-footer-inner {
+  transition:
+    opacity 0.24s var(--ease-out-expo),
+    transform 0.24s var(--ease-out-expo);
 }
 
-.kf-shell[data-lang-switching="true"] .kf-hero-copy,
-.kf-shell[data-lang-switching="true"] .kf-loan,
-.kf-shell[data-lang-switching="true"] .kf-stat__in,
-.kf-shell[data-lang-switching="true"] .kf-case,
-.kf-shell[data-lang-switching="true"] .kf-proof,
-.kf-shell[data-lang-switching="true"] .kf-shop,
+.kf-shell[data-lang-switching="true"] .kf-view-container {
+  opacity: 0.25;
+  transform: translateY(3px);
+}
+
 .kf-shell[data-lang-switching="true"] .kf-nav-tab span,
+.kf-shell[data-lang-switching="true"] .kf-fsm-single,
 .kf-shell[data-lang-switching="true"] .kf-header-cta span,
-.kf-shell[data-lang-switching="true"] .kf-stage-card,
-.kf-shell[data-lang-switching="true"] .kf-kpi-card {
-  opacity: 0.72;
+.kf-footer[data-lang-switching="true"] .kf-footer-inner {
+  opacity: 0.25;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kf-shell .kf-hero-copy,
-  .kf-shell .kf-loan,
-  .kf-shell .kf-stat__in,
-  .kf-shell .kf-case,
-  .kf-shell .kf-proof,
-  .kf-shell .kf-shop,
+  .kf-shell .kf-view-container,
+  .kf-shell .kf-nav-tab,
   .kf-shell .kf-nav-tab span,
+  .kf-shell .kf-nav-tab svg,
+  .kf-shell .kf-fsm-pill,
+  .kf-shell .kf-fsm-single,
   .kf-shell .kf-header-cta span,
-  .kf-shell .kf-stage-card,
-  .kf-shell .kf-kpi-card {
+  .kf-nav-indicator,
+  .kf-lang-thumb,
+  .kf-lang-seg button,
+  .kf-footer .kf-footer-inner,
+  .kf-footer-links a {
     transition: none !important;
   }
 

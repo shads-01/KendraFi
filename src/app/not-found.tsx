@@ -5,7 +5,7 @@ import { SigningMark } from "@/components/SigningMark";
 
 export default function NotFound() {
   return (
-    <main className="min-h-screen flex items-center justify-center bg-[var(--kf-bg)] text-[var(--kf-ink)] px-4 py-10">
+    <main className="flex-1 flex items-center justify-center bg-[var(--kf-bg)] text-[var(--kf-ink)] px-4 py-10">
       <article className="kf-loan w-full max-w-md text-center">
         <div className="flex flex-col items-center gap-3 pb-2">
           <SigningMark variant="seal" signed={0} size={72} label="KendraFi seal mark" />
